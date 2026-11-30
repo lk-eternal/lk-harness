@@ -10,7 +10,7 @@ import { buildTaskProtocolSection } from "../src/shared/task-delivery.js"
 import { shouldMountMemoryMcp, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
 import { IDENTITY_BLOCK, buildCapabilityBlock } from "../src/shared/capability-index.js"
 import { readSessionMemory, type SessionMemoryEntry } from "../src/shared/session-memory.js"
-import { MESSAGE_FORMAT_BLOCK, buildTurnEnvelope, type EnvelopeMessage, type EnvelopeNodeRouting, type EnvelopeQuote } from "../src/shared/turn-envelope.js"
+import { MESSAGE_FORMAT_BLOCK, buildTurnEnvelope, type EnvelopeGroup, type EnvelopeMessage, type EnvelopeNodeRouting, type EnvelopeQuote } from "../src/shared/turn-envelope.js"
 import { buildVisitorPromptSection, type VisitorLimits } from "../src/shared/visitor-limits.js"
 import { joinPromptBlocks, promptAttr } from "../src/shared/prompt-markup.js"
 import { readTasksFromFile } from "./cron-scheduler"
@@ -231,12 +231,13 @@ export function planHostPrompt(ctx: PromptAssemblyContext, deliveredHash: string
 export function assembleSdkWorkerTurnPrompt(
   messages: TurnMessage[],
   ctx: PromptAssemblyContext,
-  opts?: { withMemory?: boolean; taskMessage?: string; historyTurns?: HistoryTurn[]; hostPrompt?: string },
+  opts?: { withMemory?: boolean; group?: EnvelopeGroup; taskMessage?: string; historyTurns?: HistoryTurn[]; hostPrompt?: string },
 ): string {
   return joinPromptBlocks([
     opts?.hostPrompt ?? "",
     assembleTurnPrompt(messages, ctx, {
       withMemory: opts?.withMemory,
+      group: opts?.group,
       taskMessage: opts?.taskMessage,
       historyTurns: opts?.historyTurns,
     }),
@@ -292,7 +293,7 @@ function toEnvelopeMessage(m: TurnMessage): EnvelopeMessage {
 export function assembleTurnPrompt(
   messages: TurnMessage[],
   ctx: PromptAssemblyContext,
-  opts?: { withMemory?: boolean; taskMessage?: string; historyTurns?: HistoryTurn[] },
+  opts?: { withMemory?: boolean; group?: EnvelopeGroup; taskMessage?: string; historyTurns?: HistoryTurn[] },
 ): string {
   const channelType = resolvePromptChannel(ctx).channel?.type
   return buildTurnEnvelope({
@@ -300,6 +301,7 @@ export function assembleTurnPrompt(
     channel: channelType ? CHANNEL_TYPE_LABELS[channelType] : undefined,
     now: Date.now(),
     memory: opts?.withMemory ? memoryForTurn(ctx) : undefined,
+    group: opts?.group,
     task: opts?.taskMessage?.trim(),
     history: (opts?.historyTurns ?? []).filter((t) => t.text?.trim()).map(toEnvelopeHistory),
     messages: messages.map(toEnvelopeMessage),

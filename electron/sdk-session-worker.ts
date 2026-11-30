@@ -286,8 +286,13 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
       if (hostDelivery) {
         pushUiLog("SDK", "INFO", `[${sessionKey}] 本轮带上宿主提示词（${hostDelivery.reason === "changed" ? "内容有变化" : "账本新开"}，${hostDelivery.text.length} 字，hash=${hostDelivery.hash}）`)
       }
+      // 新账本的第一轮，项目群会话带上群信息；取不到不挡这一轮
+      const group = state.withMemory
+        ? await import("./group-context.js").then((m) => m.groupForFirstTurn(state.promptCtx)).catch(() => undefined)
+        : undefined
       const prompt = assembleSdkWorkerTurnPrompt(fresh, state.promptCtx, {
         withMemory: state.withMemory,
+        group,
         taskMessage: state.firstTurn ? state.taskMessage : undefined,
         historyTurns: state.firstTurn ? state.historyTurns : undefined,
         hostPrompt: hostDelivery?.text,

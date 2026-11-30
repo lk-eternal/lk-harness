@@ -254,8 +254,13 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
       state.phase = "processing"
       inFlight = fresh
       noteAgentActivity()
+      // 新账本的第一轮，项目群会话带上群信息；取不到不挡这一轮
+      const group = state.withMemory
+        ? await import("./group-context.js").then((m) => m.groupForFirstTurn(state.promptCtx)).catch(() => undefined)
+        : undefined
       const prompt = assembleTurnPrompt(fresh, state.promptCtx, {
         withMemory: state.withMemory,
+        group,
         taskMessage: state.firstTurn ? state.taskMessage : undefined,
         historyTurns: state.firstTurn ? state.historyTurns : undefined,
       })

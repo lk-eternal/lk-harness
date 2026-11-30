@@ -14,7 +14,7 @@ export function promptAttr(value: string): string {
 }
 
 /** 每轮信封里用到的标签：原文里出现它们的结束标签会提前截断标签，要中和 */
-const ENVELOPE_TAGS = ["turn", "message", "quote", "memory", "item", "history", "task", "node-routing"]
+const ENVELOPE_TAGS = ["turn", "message", "quote", "memory", "group", "item", "history", "task", "node-routing"]
 const ENVELOPE_CLOSING_TAG = new RegExp(`</(${ENVELOPE_TAGS.join("|")})(?=[\\s>])`, "gi")
 
 /** 放进标签里的原文：不转义，只把信封标签的结束标签写成 `<\/名字`，其余原样 */

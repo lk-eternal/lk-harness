@@ -10,6 +10,7 @@ import {
   setDaemonSchedulerLogger,
 } from "./daemon-scheduled-tasks.js";
 import { stripProxyEnv, localTimestamp, createLarkClient, LarkSender, LarkMessageEvent, LarkCardActionEvent, CardButton, CardInput, CardTitle, QuestionMultiForm, cleanupMediaCache } from "./shared/lark-core.js";
+import type { GroupInfoReply } from "./shared/group-info.js";
 import { readImageFileSize } from "./shared/image-size.js";
 import { WeChatManager } from "./wechat-manager.js";
 import { AppChat } from "./app-channel.js";
@@ -1778,6 +1779,29 @@ async function lookupContactName(client: NonNullable<ChannelRuntime["client"]>, 
     log("WARN", `用户名解析失败 ${openId}@${channelName}: ${msg}${hint}`);
   }
   return undefined;
+}
+
+/**
+ * 群信息（项目群会话第一轮给 AI 的名单）：群名、成员、机器人自己、主用户。
+ * 群成员接口不返回机器人，单独带上；主用户只在通道开着主用户时才有。
+ */
+export async function loadGroupInfo(rt: ChannelRuntime | undefined, chatId: string): Promise<GroupInfoReply> {
+  if (!rt?.client || !rt.sender) return { ok: false, error: "通道没连上，或不是飞书通道" };
+  const names = await rt.sender.fetchChatMemberNames(chatId);
+  if (!names) return { ok: false, error: "拉取群成员失败（需开通读取群成员的权限，且机器人在群里）" };
+  let name: string | undefined;
+  try {
+    const r: any = await rt.client.im.chat.get({ path: { chat_id: chatId } });
+    name = r?.data?.name || r?.data?.chat?.name;
+  } catch { /* 群名只是锦上添花 */ }
+  const mainUser = rt.cfg.mainUserEnabled ? rt.cfg.mainUserOpenId?.trim() : undefined;
+  return {
+    ok: true,
+    ...(name ? { name } : {}),
+    members: Object.entries(names).map(([id, memberName]) => ({ id, name: memberName })),
+    ...(rt.botOpenId ? { bot: { id: rt.botOpenId, ...(rt.botName ? { name: rt.botName } : {}) } } : {}),
+    ...(mainUser ? { mainUser } : {}),
+  };
 }
 
 export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
@@ -6443,6 +6467,14 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
       } catch { /* ignore */ }
     }
     json(res, { ok: true, names });
+    return true;
+  }
+
+  // ── 群信息（项目群会话第一轮给 AI 的名单，按 chatKey 路由到对应通道）──
+  if (pathname === "/api/group-info" && method === "POST") {
+    const body = JSON.parse(await readBody(req));
+    const { channelId, chatId } = parseChatKey(typeof body.chatId === "string" ? body.chatId : "");
+    json(res, await loadGroupInfo(channelId ? channels.get(channelId) : undefined, chatId));
     return true;
   }
 

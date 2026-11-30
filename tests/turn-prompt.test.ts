@@ -22,7 +22,7 @@ vi.mock("../electron/daemon-client", () => ({ readLockFile: () => null }))
 vi.mock("../electron/cron-scheduler", () => ({ readTasksFromFile: () => [] }))
 vi.mock("../electron/ui-logger", () => ({ broadcastLog: () => {} }))
 
-import { assembleProtocolBlocks, assembleTurnPrompt } from "../electron/prompt-assembler.js"
+import { assembleProtocolBlocks, assembleSdkWorkerTurnPrompt, assembleTurnPrompt } from "../electron/prompt-assembler.js"
 import { MESSAGE_FORMAT_BLOCK } from "../src/shared/turn-envelope.js"
 import { joinPromptBlocks } from "../src/shared/prompt-markup.js"
 
@@ -63,6 +63,21 @@ describe("turn 标签的环境信息", () => {
     const p = assembleTurnPrompt([{ text: "早", messageId: "m1", timestamp: sent }, { text: "晚", messageId: "m2" }], {})
     expect(p).toContain('<message id="m1" at="2026-11-25 09:05:07">\n早\n</message>')
     expect(p).toContain('<message id="m2">\n晚\n</message>')
+  })
+})
+
+describe("群信息", () => {
+  const GROUP = { id: "oc_g1", name: "测试群", at: new Date(2026, 10, 25, 10, 0, 0).getTime(), mainUser: "ou_main", members: [{ id: "ou_main", name: "李安" }] }
+
+  it("给了就放进这一轮；没给就没有", () => {
+    const p = assembleTurnPrompt(MSGS, {}, { group: GROUP })
+    expect(p).toContain("<group>\n群：测试群（oc_g1）\n群成员（取自 2026-11-25 10:00:00，之后可能有变动）：\n- 李安 ou_main（主用户）\n</group>")
+    expect(assembleTurnPrompt(MSGS, {})).not.toContain("<group>")
+  })
+
+  it("SDK worker 的一轮同样带上", () => {
+    expect(assembleSdkWorkerTurnPrompt(MSGS, {}, { group: GROUP })).toContain("<group>\n群：测试群（oc_g1）")
+    expect(assembleSdkWorkerTurnPrompt(MSGS, {})).not.toContain("<group>")
   })
 })
 
