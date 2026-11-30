@@ -140,3 +140,17 @@ describe("createSenderNameResolver：边界", () => {
     }
   })
 })
+
+describe("createSenderNameResolver：peek", () => {
+  it("只看已经取到的姓名：没取过是 undefined 且不联网；这个群有人取过之后，全群成员都能读到", async () => {
+    const { resolver, groupMembers, contact } = setup()
+    expect(resolver.peek("ou_a")).toBeUndefined()
+    expect(groupMembers).not.toHaveBeenCalled()
+    expect(contact).not.toHaveBeenCalled()
+    await resolver.resolve("ou_b", GROUP)
+    expect(resolver.peek("ou_a")).toBe("陈禄江")
+    expect(resolver.peek("ou_nobody")).toBeUndefined()
+    expect(resolver.peek(undefined)).toBeUndefined()
+    expect(groupMembers).toHaveBeenCalledTimes(1)
+  })
+})

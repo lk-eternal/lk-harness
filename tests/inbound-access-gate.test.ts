@@ -39,6 +39,7 @@ const CH = "ch_gate"
 const WS = "D:\\ws\\gate-main"
 
 let onMsg: (ev: any) => void
+let onCard: (ev: any) => Promise<unknown>
 const sendMessage = vi.fn(async (..._a: unknown[]) => "om_sent")
 const replyMessage = vi.fn(async (..._a: unknown[]) => "om_sent")
 let seq = 0
@@ -83,7 +84,7 @@ const commandFiles = () => {
 
 beforeAll(() => {
   initFileQueue()
-  vi.spyOn(LarkSender.prototype, "startConnection").mockImplementation(async (...args: any[]) => { onMsg = args[3] })
+  vi.spyOn(LarkSender.prototype, "startConnection").mockImplementation(async (...args: any[]) => { onMsg = args[3]; onCard = args[4] })
   vi.spyOn(LarkSender.prototype, "sendMessage").mockImplementation(sendMessage as any)
   vi.spyOn(LarkSender.prototype, "replyMessage").mockImplementation(replyMessage as any)
   vi.spyOn(LarkSender.prototype, "fetchChatMemberNames").mockResolvedValue({ ou_other: "某人" })
@@ -267,6 +268,26 @@ describe("飞书：群聊策略", () => {
     const q = queued()
     expect(q).toHaveLength(1)
     expect(q[0].sessionKey).toContain("oc_group_all_and_bot")
+  })
+
+  it("点选卡片的答案带点选者的姓名：用发言时已取到的群成员列表；没取到的人没有姓名", async () => {
+    await startFeishu({ othersDm: false, groupPolicy: "all", allowedGroups: [] })
+    onMsg(group("oc_group_pick"))
+    await flush()
+    const sessionKey = queued().find((q) => q.sessionKey?.includes("oc_group_pick"))!.sessionKey!
+    const answerMeta = async (messageId: string, operatorOpenId: string) => {
+      clearAllQueueMessages()
+      await onCard({ messageId, chatId: "oc_group_pick", operatorOpenId, value: { kind: "question", opt: "方案 B", sk: sessionKey } })
+      const claimed = claimSessionMessages(sessionKey)
+      expect(claimed).toHaveLength(1)
+      return claimed[0].meta
+    }
+    const listed = await answerMeta("om_card_a", "ou_other")
+    expect(listed?.senderOpenId).toBe("ou_other")
+    expect(listed?.senderName).toBe("某人")
+    const unlisted = await answerMeta("om_card_b", "ou_unlisted")
+    expect(unlisted?.senderOpenId).toBe("ou_unlisted")
+    expect(unlisted?.senderName).toBeUndefined()
   })
 
   it("群里入队的消息带发送者姓名：按群成员列表取；不在列表里的人没有姓名", async () => {

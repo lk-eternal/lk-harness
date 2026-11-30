@@ -21,6 +21,8 @@ export interface SenderNameSources {
 export interface SenderNameResolver {
   /** chat.type 为 "p2p" 按通讯录取，其余按群成员列表取；没有 open_id 直接返回 undefined */
   resolve(openId: string | undefined, chat: { type?: string; id: string }): Promise<string | undefined>;
+  /** 只看已经取到的姓名，不联网、不等待：入队路径是同步的地方用（点选卡片的答案） */
+  peek(openId: string | undefined): string | undefined;
 }
 
 /** 等 task 做完，最多等 ms；到点就放行，task 在后台继续（做完了照样记下姓名） */
@@ -71,6 +73,9 @@ export function createSenderNameResolver(sources: SenderNameSources): SenderName
       if (pending) await pending;
       else if (!names.has(openId)) await ask(key, () => (isGroup ? fetchGroup(chat.id) : fetchContact(openId)));
       return names.get(openId);
+    },
+    peek(openId) {
+      return openId ? names.get(openId) : undefined;
     },
   };
 }

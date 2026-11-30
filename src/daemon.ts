@@ -24,7 +24,7 @@ import { CARD_OVER_SIZE_CODE, streamCardBackoffMs, tightenByteBudget } from "./s
 import { buildTurnFooter } from "./shared/turn-footer.js";
 import { createReplyTargetTracker, sendReplyWithBackoff } from "./shared/inbound-reply-target.js";
 import { resolveInboundTexts } from "./shared/lark-mentions.js";
-import { createSenderNameResolver } from "./sender-names.js";
+import { createSenderNameResolver, type SenderNameResolver } from "./sender-names.js";
 import { isPollStopReason, POLL_BLOCK_TIMEOUT_MS, type PollPhaseReason } from "./shared/poll-protocol.js";
 import { COMMANDS, commandTextWithImages, isImageCarryingCommand } from "./shared/command-catalog.js";
 import {
@@ -419,6 +419,8 @@ interface ChannelRuntime {
   botIdentityFailures?: number;
   /** 上次因身份未知而丢弃群消息的告警时间（限频用） */
   botIdentityDropWarnedAt?: number;
+  /** 飞书发送者姓名的取名器：入队的消息和点选卡片的答案共用，缓存跟着通道走 */
+  senderNames?: SenderNameResolver;
   feishuConnected?: boolean;
   // wechat
   wechat?: WeChatManager;
@@ -1799,6 +1801,7 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
     groupMembers: (chatId) => sender.fetchChatMemberNames(chatId),
     contact: (openId) => lookupContactName(client, rt.cfg.name, openId),
   });
+  rt.senderNames = senderNames;
   const wsLifecycle = {
     onReady: () => { rt.feishuConnected = true; },
     onReconnecting: () => { rt.feishuConnected = false; },
@@ -3491,6 +3494,12 @@ function clickerMayAnswer(rt: ChannelRuntime, evt: LarkCardActionEvent, owner: s
   return mayAnswerQuestion(owner, evt.operatorOpenId, isMainUserSender(makeChatKey(rt.cfg.id, evt.chatId), evt.operatorOpenId));
 }
 
+/** 点选答案的消息元数据：姓名只取发言时已经取到的（入队路径是同步的，不联网），没取到就没有 */
+function clickerMeta(rt: ChannelRuntime | undefined, openId: string | undefined): QueueMessageMeta {
+  const senderName = rt?.senderNames?.peek(openId);
+  return { senderType: "user", ...(senderName ? { senderName } : {}) };
+}
+
 /** 把一张卡上的答案（问题和回答）作为用户消息排进会话队列 */
 function enqueueCardAnswers(card: {
   messageId: string; sessionKey?: string; chatKey?: string; operatorOpenId?: string; summary: string;
@@ -3503,7 +3512,7 @@ function enqueueCardAnswers(card: {
   // 同一毫秒可能连着交好几张卡，id 里带随机后缀防重复被队列丢掉
   const internalId = `internal_card_${Date.now()}_${randomUUID().slice(0, 8)}`;
   trackInternalMsgChat(internalId, chatKey);
-  pushMessage(summary, internalId, chatKey, chatType, card.operatorOpenId, messageId, { senderType: "user" });
+  pushMessage(summary, internalId, chatKey, chatType, card.operatorOpenId, messageId, clickerMeta(ch?.type === "feishu" ? ch.rt : undefined, card.operatorOpenId));
 }
 
 /**
@@ -3784,7 +3793,7 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
       scheduleCardQuestionSave();
     }
     const answerText = formatQuestionBatchSummary([{ text: entry?.text ?? "（题干未登记）", answered: opt }]);
-    pushMessage(answerText, internalId, chatKey, chatType, evt.operatorOpenId, evt.messageId, { senderType: "user" });
+    pushMessage(answerText, internalId, chatKey, chatType, evt.operatorOpenId, evt.messageId, clickerMeta(rt, evt.operatorOpenId));
 
     const body = entry?.displayBody ?? questionDisplayBody(entry?.text ?? "问题");
     const title = entry?.title;
