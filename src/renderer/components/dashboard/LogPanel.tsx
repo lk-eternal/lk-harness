@@ -5,6 +5,9 @@ import { useStickToBottom } from "../../hooks/useStickToBottom"
 
 const LOG_RE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) \[(\w+)\] (\w+) (.*)$/
 
+/** 日志框最多显示的行数 */
+const LOG_WINDOW = 300
+
 /** 与主进程 escapeLogContentSingleLine 对应：展示时把 ⏎ 标记还原为换行 */
 function displayLogMessageBody(msg: string): string {
   return msg.replace(/⏎/g, "\n")
@@ -82,19 +85,25 @@ export default function LogPanel({
   const [exportingDiag, setExportingDiag] = useState(false)
   const logRef = useRef<HTMLDivElement>(null)
   const logBufRef = useRef<string[]>([])
+  /** 离开底部期间到的新日志：显示的列表保持快照，回到底部时再并入 */
+  const logPendingRef = useRef<string[]>([])
   const logFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { sentinelRef: logSentinelRef, atBottom: logAtBottom, stickRef: logStickRef, scrollToBottom: scrollLogToBottom } =
     useStickToBottom(logRef, [logLines])
 
-  /** 回到底部后再裁到窗口大小；阅读中只增不裁 */
   useEffect(() => {
     if (!logAtBottom) return
-    setLogLines((prev) => (prev.length > 300 ? prev.slice(-300) : prev))
+    const pending = logPendingRef.current
+    logPendingRef.current = []
+    setLogLines((prev) => {
+      const next = pending.length > 0 ? prev.concat(pending) : prev
+      return next.length > LOG_WINDOW ? next.slice(-LOG_WINDOW) : next
+    })
   }, [logAtBottom])
 
   useEffect(() => {
     window.electronAPI.getLogBuffer().then((buf) => {
-      if (buf.length > 0) setLogLines(buf.slice(-300))
+      if (buf.length > 0) setLogLines(buf.slice(-LOG_WINDOW))
     })
     const unsubLog = window.electronAPI.onDaemonLog((line) => {
       // 攒批 250ms 再 setState：聊天时 thinking/工具日志逐行刷屏会打爆渲染
@@ -105,13 +114,11 @@ export default function LogPanel({
         const batch = logBufRef.current
         logBufRef.current = []
         if (!batch.length) return
-        setLogLines((prev) => {
-          const next = prev.concat(batch)
-          // 置顶浏览历史时也封顶（此前无上限，久聊会堆内存）
-          const cap = logStickRef.current ? 300 : 1000
-          if (next.length > cap) return next.slice(-cap)
-          return next
-        })
+        if (!logStickRef.current) {
+          logPendingRef.current = logPendingRef.current.concat(batch).slice(-LOG_WINDOW)
+          return
+        }
+        setLogLines((prev) => prev.concat(batch).slice(-LOG_WINDOW))
       }, 250)
     })
     return () => {
@@ -230,7 +237,10 @@ export default function LogPanel({
           )}
           {logLines.length > 0 && (
             <button
-              onClick={() => setLogLines([])}
+              onClick={() => {
+                logPendingRef.current = []
+                setLogLines([])
+              }}
               className="rounded px-2 py-0.5 text-xs text-fg-muted transition hover:bg-raised hover:text-fg-2"
             >
               清空
