@@ -240,6 +240,37 @@ export class LarkSender {
     }
   }
 
+  /**
+   * 群成员 open_id → 姓名。接口不返回机器人；大群只取前 500 人，没取到的人不带姓名。
+   * 失败返回 null（不抛出），由调用方决定多久后再试。
+   */
+  async fetchChatMemberNames(chatId: string): Promise<Record<string, string> | null> {
+    const names: Record<string, string> = {};
+    const hint = "（需开通读取群成员的权限，且机器人在群里）";
+    try {
+      let pageToken: string | undefined;
+      for (let page = 0; page < 5; page++) {
+        const res: any = await this.client.im.chatMembers.get({
+          path: { chat_id: chatId },
+          params: { member_id_type: "open_id", page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) },
+        });
+        if (res?.code) {
+          this.log("WARN", `拉取群成员失败 (${chatId}): code=${res.code} ${res.msg ?? ""}${hint}`);
+          return null;
+        }
+        for (const m of res?.data?.items ?? []) {
+          if (m?.member_id && m?.name) names[m.member_id] = m.name;
+        }
+        pageToken = res?.data?.has_more ? res.data.page_token : undefined;
+        if (!pageToken) break;
+      }
+      return names;
+    } catch (e: any) {
+      this.log("WARN", `拉取群成员失败 (${chatId}): ${e?.response?.data?.msg ?? e?.message ?? e}${hint}`);
+      return null;
+    }
+  }
+
   async fetchMessageContent(messageId: string): Promise<string | null> {
     try {
       const res = await this.client.im.message.get({

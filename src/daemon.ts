@@ -24,6 +24,7 @@ import { CARD_OVER_SIZE_CODE, streamCardBackoffMs, tightenByteBudget } from "./s
 import { buildTurnFooter } from "./shared/turn-footer.js";
 import { createReplyTargetTracker, sendReplyWithBackoff } from "./shared/inbound-reply-target.js";
 import { resolveInboundTexts } from "./shared/lark-mentions.js";
+import { createSenderNameResolver } from "./sender-names.js";
 import { isPollStopReason, POLL_BLOCK_TIMEOUT_MS, type PollPhaseReason } from "./shared/poll-protocol.js";
 import { COMMANDS, commandTextWithImages, isImageCarryingCommand } from "./shared/command-catalog.js";
 import {
@@ -1752,6 +1753,31 @@ async function startChannelRuntime(cfg: DaemonChannelConfig): Promise<void> {
   log("INFO", `[${cfg.name}] 通道已启用`);
 }
 
+/** 通讯录里一个人的姓名；查不到返回 undefined，原因打 WARN。open_id 是应用维度的，只能用签发它的应用查 */
+async function lookupContactName(client: NonNullable<ChannelRuntime["client"]>, channelName: string, openId: string): Promise<string | undefined> {
+  const hint = "（需 contact:contact.base:readonly 且用户在应用通讯录可见范围内；外部用户无法解析，将以“通道名·访客”展示）";
+  try {
+    const r: any = await client.contact.user.get({
+      path: { user_id: openId },
+      params: { user_id_type: "open_id" },
+    });
+    const user = r?.data?.user ?? r?.user;
+    const name = user?.name || user?.nickname || user?.en_name;
+    if (name) return name;
+    // code=0 仅表示接口通了，不等于拿到姓名（可见范围外常返回空 user）
+    const code = r?.code ?? "?";
+    const msg = r?.msg ?? "返回为空";
+    const detail = user
+      ? `code=${code} ${msg}，user 无 name/nickname/en_name`
+      : `code=${code} ${msg}，data.user 为空（多半不在通讯录可见范围）`;
+    log("WARN", `用户名解析失败 ${openId}@${channelName}: ${detail}${hint}`);
+  } catch (e: any) {
+    const msg = e?.response?.data?.msg ?? e?.message ?? String(e);
+    log("WARN", `用户名解析失败 ${openId}@${channelName}: ${msg}${hint}`);
+  }
+  return undefined;
+}
+
 export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
   const { appId, appSecret } = rt.cfg;
   if (!appId || !appSecret) { log("ERROR", `[${rt.cfg.name}] 飞书凭据未配置`); return; }
@@ -1768,6 +1794,11 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
   await ensureBotIdentity(rt);
 
   const sender = rt.sender;
+  const client = rt.client;
+  const senderNames = createSenderNameResolver({
+    groupMembers: (chatId) => sender.fetchChatMemberNames(chatId),
+    contact: (openId) => lookupContactName(client, rt.cfg.name, openId),
+  });
   const wsLifecycle = {
     onReady: () => { rt.feishuConnected = true; },
     onReconnecting: () => { rt.feishuConnected = false; },
@@ -1836,6 +1867,9 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
       const meta: QueueMessageMeta = {
         senderType: ev.senderType === "bot" || ev.senderType === "app" ? "bot" : "user",
       };
+      const chat = { type: chatType, id: chatId };
+      const senderName = meta.senderType === "user" ? await senderNames.resolve(senderOpenId, chat) : undefined;
+      if (senderName) meta.senderName = senderName;
       if (parentId) {
         let original = await sender.fetchQuotedMessage(parentId);
         if (!original) {
@@ -1845,7 +1879,10 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
             if (original) break;
           }
         }
-        if (original) meta.quoted_message = original;
+        if (original) {
+          const quotedName = original.sender_type === "user" ? await senderNames.resolve(original.sender_open_id, chat) : undefined;
+          meta.quoted_message = quotedName ? { ...original, sender_name: quotedName } : original;
+        }
       }
       pushMessage(content, messageId, chatKey, chatType, senderOpenId, parentId, meta);
     };
@@ -6414,27 +6451,8 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
       return true;
     }
     for (const oid of openIds) {
-      try {
-        const r: any = await owner.client.contact.user.get({
-          path: { user_id: oid },
-          params: { user_id_type: "open_id" },
-        });
-        const user = r?.data?.user ?? r?.user;
-        const name = user?.name || user?.nickname || user?.en_name;
-        if (name) { names[oid] = name; continue; }
-        // code=0 仅表示接口通了，不等于拿到姓名（可见范围外常返回空 user）
-        const code = r?.code ?? "?";
-        const msg = r?.msg ?? "返回为空";
-        const detail = user
-          ? `code=${code} ${msg}，user 无 name/nickname/en_name`
-          : `code=${code} ${msg}，data.user 为空（多半不在通讯录可见范围）`;
-        log("WARN", `用户名解析失败 ${oid}@${owner.cfg.name}: ${detail}`
-          + "（需 contact:contact.base:readonly 且用户在应用通讯录可见范围内；外部用户无法解析，将以“通道名·访客”展示）");
-      } catch (e: any) {
-        const msg = e?.response?.data?.msg ?? e?.message ?? String(e);
-        log("WARN", `用户名解析失败 ${oid}@${owner.cfg.name}: ${msg}`
-          + "（需 contact:contact.base:readonly 且用户在应用通讯录可见范围内；外部用户无法解析，将以“通道名·访客”展示）");
-      }
+      const name = await lookupContactName(owner.client, owner.cfg.name, oid);
+      if (name) names[oid] = name;
     }
     json(res, { ok: true, names });
     return true;

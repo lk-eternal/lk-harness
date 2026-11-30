@@ -118,6 +118,27 @@ describe("投递与镜像带引用", () => {
     )
   })
 
+  it("发送者和被引用者的姓名带在 message、quote 标签上；没有姓名就没有这一项", () => {
+    const out = assembleTurnPrompt(
+      [
+        {
+          text: "按你推荐的来",
+          messageId: "om_a",
+          meta: {
+            senderType: "user",
+            senderOpenId: "ou_a",
+            senderName: "陈禄江",
+            quoted_message: { message_id: "om_q", sender_type: "user", sender_open_id: "ou_q", sender_name: "李安", text: "方案 B" },
+          },
+        },
+        { text: "好的", messageId: "om_b", meta: { senderType: "user", senderOpenId: "ou_b" } },
+      ],
+      { sessionKey: "sk" },
+    )
+    expect(out).toContain('<message id="om_a" from="user" sender="ou_a" name="陈禄江">\n<quote id="om_q" from="user" sender="ou_q" name="李安">')
+    expect(out).toContain('<message id="om_b" from="user" sender="ou_b">\n好的\n</message>')
+  })
+
   it("mirror 往返保留引用", () => {
     appendMirrorTurns("sk", [
       {

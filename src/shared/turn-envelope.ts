@@ -13,8 +13,8 @@ export const MESSAGE_FORMAT_BLOCK = [
   "每轮的用户消息由应用包成下面的标签交给你。标签里是原文，没有转义；原文里出现这些标签的结束标签时，写成 `<\\/message>` 这样，按字面文字看。",
   "",
   "- `<turn chat channel now>`：一轮对话。chat 是会话类型，channel 是消息来自的通道，now 是现在的本机日期、星期、时间和时区。",
-  "- `<message id at from sender>`：一条消息。id 是消息 ID，回复这条消息时传给工具的 message_id（应用内部下发的消息没有 id）；at 是发送时间；from 是发送者类型；sender 是发送者标识。",
-  "- `<quote id from sender>`：这条消息引用的另一条消息，放在消息正文之前。",
+  "- `<message id at from sender name>`：一条消息。id 是消息 ID，回复这条消息时传给工具的 message_id（应用内部下发的消息没有 id）；at 是发送时间；from 是发送者类型；sender 是发送者标识；name 是发送者在飞书里的姓名（取不到时没有）。",
+  "- `<quote id from sender name>`：这条消息引用的另一条消息，放在消息正文之前，属性同 message。",
   "- `<memory>`：你之前记下的会话记忆，每条 `<item>` 带创建时间和修改时间。",
   "- `<history>`：上一个会话搬来的最近几轮，只作背景。",
   "- `<task>`：这个会话的任务说明。",
@@ -25,6 +25,8 @@ export interface EnvelopeQuote {
   id: string
   from: string
   sender?: string
+  /** 发送者在飞书里的姓名 */
+  name?: string
   text: string
 }
 
@@ -34,6 +36,8 @@ export interface EnvelopeMessage {
   at?: number
   from?: string
   sender?: string
+  /** 发送者在飞书里的姓名 */
+  name?: string
   text: string
   quote?: EnvelopeQuote
 }
@@ -69,11 +73,11 @@ function wrap(name: string, body: string): string {
 }
 
 function renderQuote(q: EnvelopeQuote): string {
-  return `${openTag("quote", { id: q.id, from: q.from, sender: q.sender })}\n${promptText(q.text)}\n</quote>`
+  return `${openTag("quote", { id: q.id, from: q.from, sender: q.sender, name: q.name })}\n${promptText(q.text)}\n</quote>`
 }
 
 function renderMessage(m: EnvelopeMessage): string {
-  const open = openTag("message", { id: m.id, at: m.at ? promptTime(m.at) : undefined, from: m.from, sender: m.sender })
+  const open = openTag("message", { id: m.id, at: m.at ? promptTime(m.at) : undefined, from: m.from, sender: m.sender, name: m.name })
   return [open, ...(m.quote ? [renderQuote(m.quote)] : []), promptText(m.text), "</message>"].join("\n")
 }
 

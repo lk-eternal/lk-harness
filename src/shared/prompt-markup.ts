@@ -8,9 +8,9 @@ export function joinPromptBlocks(blocks: readonly string[]): string {
   return blocks.map((b) => b.trim()).filter((b) => b.length > 0).join("\n\n")
 }
 
-/** 标签属性值：双引号换成单引号，标签不会被值本身截断 */
+/** 标签属性值：双引号换成单引号、尖括号换成全角、换行压成空格，标签不会被值本身截断或改写 */
 export function promptAttr(value: string): string {
-  return value.replace(/"/g, "'")
+  return value.replace(/"/g, "'").replace(/</g, "＜").replace(/>/g, "＞").replace(/\s*[\r\n]+\s*/g, " ")
 }
 
 /** 每轮信封里用到的标签：原文里出现它们的结束标签会提前截断标签，要中和 */

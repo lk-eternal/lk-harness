@@ -2,7 +2,7 @@
  * 入口准入：驱动 daemon 里真实的飞书 / 微信收消息回调，看哪些消息进队列、哪些被拦。
  *
  * 真实的 startFeishuChannel / initWeChatChannel + 真实文件队列（临时目录），只把「连飞书」和「微信 SDK」换成假的：
- * LarkSender.startConnection 只记下回调，WeChatManager 换成只记下回调的壳。
+ * LarkSender.startConnection 只记下回调，WeChatManager 换成只记下回调的壳；入队时取发送者姓名的两个出口（群成员列表、通讯录）也是假的。
  *
  * 准入规则：其他人私聊、群聊默认全关；主用户私聊、主用户在未开通的群里发 /group 例外；
  * 被拒的消息不入队、不起 Agent，私聊回一句固定的话（24 小时一次），群聊和微信静默。
@@ -32,7 +32,7 @@ vi.mock("../src/wechat-manager.js", () => ({
 
 import { channels, initWeChatChannel, startFeishuChannel, updateChannelFlags } from "../src/daemon.js"
 import { LarkSender } from "../src/shared/lark-core.js"
-import { clearAllQueueMessages, getQueueMessages, initFileQueue } from "../src/file-queue.js"
+import { claimSessionMessages, clearAllQueueMessages, getQueueMessages, initFileQueue } from "../src/file-queue.js"
 import { ensureGlobalCommandsDir } from "../src/shared/session-entry-paths.js"
 
 const CH = "ch_gate"
@@ -60,6 +60,7 @@ async function startFeishu(extra: Record<string, unknown> = {}) {
   const rt = makeRt(extra)
   channels.set(CH, rt)
   await startFeishuChannel(rt)
+  vi.spyOn(rt.client.contact.user, "get").mockResolvedValue({ data: { user: { name: "某人" } } } as any)
   return rt
 }
 
@@ -85,6 +86,7 @@ beforeAll(() => {
   vi.spyOn(LarkSender.prototype, "startConnection").mockImplementation(async (...args: any[]) => { onMsg = args[3] })
   vi.spyOn(LarkSender.prototype, "sendMessage").mockImplementation(sendMessage as any)
   vi.spyOn(LarkSender.prototype, "replyMessage").mockImplementation(replyMessage as any)
+  vi.spyOn(LarkSender.prototype, "fetchChatMemberNames").mockResolvedValue({ ou_other: "某人" })
 })
 afterAll(() => {
   vi.restoreAllMocks()
@@ -210,6 +212,33 @@ describe("飞书：开放其他人私聊", () => {
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
+  it("入队的消息带发送者姓名：私聊按通讯录取", async () => {
+    await startFeishu({ othersDm: true, groupPolicy: "off", allowedGroups: [] })
+    onMsg(dm("oc_stranger_name"))
+    await flush()
+    const [msg] = claimSessionMessages(queued()[0].sessionKey)
+    expect(msg.meta?.senderName).toBe("某人")
+  })
+
+  it("引用别人的消息：被引用者的姓名也带上；引用机器人的消息不取姓名", async () => {
+    await startFeishu({ othersDm: true, groupPolicy: "off", allowedGroups: [] })
+    const quoted = vi.spyOn(LarkSender.prototype, "fetchQuotedMessage").mockImplementation(async (id: string) => (
+      id === "om_q_user"
+        ? { message_id: id, sender_type: "user", sender_open_id: "ou_other", text: "方案 B" }
+        : { message_id: id, sender_type: "bot", sender_open_id: "ou_bot", text: "结论" }
+    ))
+    try {
+      onMsg(dm("oc_stranger_q1", { parentId: "om_q_user" }))
+      onMsg(dm("oc_stranger_q2", { parentId: "om_q_bot" }))
+      await flush()
+      const quoteIn = (chat: string) => claimSessionMessages(queued().find((q) => q.sessionKey?.includes(chat))?.sessionKey)[0].meta?.quoted_message
+      expect(quoteIn("oc_stranger_q1")?.sender_name).toBe("某人")
+      expect(quoteIn("oc_stranger_q2")?.sender_name).toBeUndefined()
+    } finally {
+      quoted.mockRestore()
+    }
+  })
+
   it("只开私聊不等于开群：群里 @ 仍被拦", async () => {
     await startFeishu({ othersDm: true, groupPolicy: "off", allowedGroups: [] })
     onMsg(group("oc_group_e"))
@@ -227,6 +256,16 @@ describe("飞书：群聊策略", () => {
     const q = queued()
     expect(q).toHaveLength(1)
     expect(q[0].sessionKey).toContain("oc_group_f")
+  })
+
+  it("群里入队的消息带发送者姓名：按群成员列表取；不在列表里的人没有姓名", async () => {
+    await startFeishu({ othersDm: false, groupPolicy: "all", allowedGroups: [] })
+    onMsg(group("oc_group_name_a"))
+    onMsg(group("oc_group_name_b", { senderOpenId: "ou_unlisted" }))
+    await flush()
+    const nameIn = (chat: string) => claimSessionMessages(queued().find((q) => q.sessionKey?.includes(chat))?.sessionKey)[0].meta?.senderName
+    expect(nameIn("oc_group_name_a")).toBe("某人")
+    expect(nameIn("oc_group_name_b")).toBeUndefined()
   })
 
   it("仅我开通的群：只有名单里的群能用", async () => {

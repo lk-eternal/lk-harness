@@ -268,11 +268,14 @@ export interface QueueMessageMeta {
   chatId?: string;
   chatType?: string;
   senderOpenId?: string;
+  /** 发送者在飞书里的姓名（入队时取，取不到就没有） */
+  senderName?: string;
   senderType?: string;
   quoted_message?: {
     message_id: string;
     sender_type: string;
     sender_open_id?: string;
+    sender_name?: string;
     text: string;
   };
 }
