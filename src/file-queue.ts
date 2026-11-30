@@ -271,11 +271,15 @@ export interface QueueMessageMeta {
   /** 发送者在飞书里的姓名（入队时取，取不到就没有） */
   senderName?: string;
   senderType?: string;
+  /** 消息所在的飞书话题 ID；不在话题里没有 */
+  threadId?: string;
   quoted_message?: {
     message_id: string;
     sender_type: string;
     sender_open_id?: string;
     sender_name?: string;
+    /** 被引用消息的发送时间（毫秒） */
+    at?: number;
     text: string;
   };
 }

@@ -139,6 +139,23 @@ describe("投递与镜像带引用", () => {
     expect(out).toContain('<message id="om_b" from="user" sender="ou_b">\n好的\n</message>')
   })
 
+  it("话题 ID 带在 message 标签上，被引用消息的发送时间带在 quote 标签上", () => {
+    const out = assembleTurnPrompt(
+      [{
+        text: "按这个来",
+        messageId: "om_a",
+        meta: {
+          senderType: "user",
+          senderOpenId: "ou_a",
+          threadId: "omt_1",
+          quoted_message: { message_id: "om_q", sender_type: "user", sender_open_id: "ou_q", at: new Date(2026, 10, 25, 10, 5, 11).getTime(), text: "方案 B" },
+        },
+      }],
+      { sessionKey: "sk" },
+    )
+    expect(out).toContain('<message id="om_a" from="user" sender="ou_a" thread="omt_1">\n<quote id="om_q" at="2026-11-25 10:05:11" from="user" sender="ou_q">')
+  })
+
   it("mirror 往返保留引用", () => {
     appendMirrorTurns("sk", [
       {

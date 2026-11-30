@@ -46,6 +46,8 @@ export interface QuotedMessagePayload {
   sender_open_id?: string
   /** 发送者在飞书里的姓名 */
   sender_name?: string
+  /** 被引用消息的发送时间（毫秒） */
+  at?: number
   text: string
 }
 
@@ -59,6 +61,8 @@ export interface TurnMessage {
     senderOpenId?: string
     /** 发送者在飞书里的姓名 */
     senderName?: string
+    /** 消息所在的话题 ID */
+    threadId?: string
     senderType?: string
     quoted_message?: QuotedMessagePayload
   }
@@ -263,7 +267,7 @@ function memoryForTurn(ctx: PromptAssemblyContext): SessionMemoryEntry[] | undef
 }
 
 function toEnvelopeQuote(q: QuotedMessagePayload): EnvelopeQuote {
-  return { id: q.message_id, from: q.sender_type, sender: q.sender_open_id, name: q.sender_name, text: q.text }
+  return { id: q.message_id, at: q.at, from: q.sender_type, sender: q.sender_open_id, name: q.sender_name, text: q.text }
 }
 
 function toEnvelopeHistory(t: HistoryTurn): EnvelopeMessage {
@@ -278,6 +282,7 @@ function toEnvelopeMessage(m: TurnMessage): EnvelopeMessage {
     from: m.meta?.senderType,
     sender: m.meta?.senderOpenId,
     name: m.meta?.senderName,
+    thread: m.meta?.threadId,
     text: m.text.trim(),
     quote: m.meta?.quoted_message ? toEnvelopeQuote(m.meta.quoted_message) : undefined,
   }

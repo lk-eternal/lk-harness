@@ -4,6 +4,7 @@ import { MESSAGE_FORMAT_BLOCK, buildTurnEnvelope, turnMessageTexts, type TurnEnv
 
 const NOW = new Date(2026, 10, 25, 10, 19, 42).getTime()
 const SENT = new Date(2026, 10, 25, 10, 18, 7).getTime()
+const QUOTED = new Date(2026, 10, 25, 10, 5, 11).getTime()
 const NOW_ATTR = "2026-11-25 周三 10:19:42 (UTC+8)"
 
 beforeEach(() => { vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-480) })
@@ -24,8 +25,8 @@ describe("buildTurnEnvelope", () => {
       task: "项目专属会话",
       history: [{ from: "user", text: "旧问题" }, { from: "assistant", text: "旧回答" }],
       messages: [{
-        id: "om_1", at: SENT, from: "user", sender: "ou_u", name: "张三", text: "帮忙看下",
-        quote: { id: "om_q", from: "user", sender: "ou_q", name: "李四", text: "慢sql表" },
+        id: "om_1", at: SENT, from: "user", sender: "ou_u", name: "张三", thread: "omt_1", text: "帮忙看下",
+        quote: { id: "om_q", at: QUOTED, from: "user", sender: "ou_q", name: "李四", text: "慢sql表" },
       }],
       nodeRouting: { projectId: "p1", nodes: [{ id: "plan", label: "规划" }, { id: "build", label: "实现" }] },
     }))
@@ -45,8 +46,8 @@ describe("buildTurnEnvelope", () => {
       "旧回答",
       "</message>",
       "</history>",
-      '<message id="om_1" at="2026-11-25 10:18:07" from="user" sender="ou_u" name="张三">',
-      '<quote id="om_q" from="user" sender="ou_q" name="李四">',
+      '<message id="om_1" at="2026-11-25 10:18:07" from="user" sender="ou_u" name="张三" thread="omt_1">',
+      '<quote id="om_q" at="2026-11-25 10:05:11" from="user" sender="ou_q" name="李四">',
       "慢sql表",
       "</quote>",
       "帮忙看下",
@@ -130,5 +131,16 @@ describe("MESSAGE_FORMAT_BLOCK", () => {
   it.each(["turn", "message", "quote", "memory", "item", "history", "task", "node-routing"])("说明了 %s 标签", (tag) => {
     const items = tag === "item" ? "`<item>`" : `\`<${tag}`
     expect(MESSAGE_FORMAT_BLOCK).toContain(items)
+  })
+
+  it("channel 讲的是平台，不叫通道（通道是管理工具里具体账号的叫法）", () => {
+    expect(MESSAGE_FORMAT_BLOCK).toContain("channel 是消息来自的平台")
+    expect(MESSAGE_FORMAT_BLOCK).not.toContain("通道")
+  })
+
+  it("说明了 message 的 thread 和 quote 的 at", () => {
+    expect(MESSAGE_FORMAT_BLOCK).toContain("`<message id at from sender name thread>`")
+    expect(MESSAGE_FORMAT_BLOCK).toContain("thread 是消息所在的话题 ID")
+    expect(MESSAGE_FORMAT_BLOCK).toContain("`<quote id at from sender name>`")
   })
 })

@@ -1873,6 +1873,7 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
       const chat = { type: chatType, id: chatId };
       const senderName = meta.senderType === "user" ? await senderNames.resolve(senderOpenId, chat) : undefined;
       if (senderName) meta.senderName = senderName;
+      if (ev.threadId) meta.threadId = ev.threadId;
       if (parentId) {
         let original = await sender.fetchQuotedMessage(parentId);
         if (!original) {

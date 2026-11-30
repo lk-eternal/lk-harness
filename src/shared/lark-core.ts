@@ -233,7 +233,14 @@ export class LarkSender {
       const text = result ? result.replace(/@_user_\d+\s?/g, "").trim() || null : null;
       if (!text) return null;
       const { senderType, senderOpenId } = LarkSender.normalizeSender(item?.sender);
-      return { message_id: messageId, sender_type: senderType, ...(senderOpenId ? { sender_open_id: senderOpenId } : {}), text };
+      const sentAt = Number(item?.create_time);
+      return {
+        message_id: messageId,
+        sender_type: senderType,
+        ...(senderOpenId ? { sender_open_id: senderOpenId } : {}),
+        ...(sentAt > 0 ? { at: sentAt } : {}),
+        text,
+      };
     } catch (e: any) {
       this.log("DEBUG", `拉取引用消息失败 (${messageId}): ${e?.message ?? e}`);
       return null;
@@ -2652,7 +2659,7 @@ export class LarkSender {
           this.log("DEBUG", `sender raw: ${JSON.stringify(senderObj)}`);
           const parentId: string = msg?.parent_id ?? "";
           const mentions: LarkMention[] = (msg?.mentions ?? []).map((m: any) => ({ key: m.key ?? "", id: m.id?.open_id ?? "", name: m.name ?? "" }));
-          onMessage({ text, messageId, chatId, chatType, messageType, rawContent, senderOpenId, senderType, parentId: parentId || undefined, mentions });
+          onMessage({ text, messageId, chatId, chatType, messageType, rawContent, senderOpenId, senderType, parentId: parentId || undefined, threadId: msg?.thread_id || undefined, mentions });
         } catch (e: any) {
           this.log("ERROR", `事件处理异常: ${e?.message ?? e}`);
         }
@@ -2762,6 +2769,8 @@ export interface QuotedMessage {
   message_id: string;
   sender_type: "user" | "bot";
   sender_open_id?: string;
+  /** 被引用消息的发送时间（毫秒） */
+  at?: number;
   text: string;
 }
 
@@ -2805,5 +2814,7 @@ export interface LarkMessageEvent {
   /** "user" | "app"（app = 其他机器人发送） */
   senderType?: string;
   parentId?: string;
+  /** 消息所在的话题 ID；不在话题里没有 */
+  threadId?: string;
   mentions: LarkMention[];
 }

@@ -240,6 +240,22 @@ describe("飞书：开放其他人私聊", () => {
     }
   })
 
+  it("话题里的消息带话题 ID；引用消息带被引用消息的发送时间", async () => {
+    await startFeishu({ othersDm: true, groupPolicy: "off", allowedGroups: [] })
+    const quoted = vi.spyOn(LarkSender.prototype, "fetchQuotedMessage").mockImplementation(async (id: string) => (
+      { message_id: id, sender_type: "user", sender_open_id: "ou_other", at: 1_795_831_511_000, text: "方案 B" }
+    ))
+    try {
+      onMsg(dm("oc_stranger_thread", { threadId: "omt_1", parentId: "om_q_user" }))
+      await flush()
+      const [msg] = claimSessionMessages(queued()[0].sessionKey)
+      expect(msg.meta?.threadId).toBe("omt_1")
+      expect(msg.meta?.quoted_message?.at).toBe(1_795_831_511_000)
+    } finally {
+      quoted.mockRestore()
+    }
+  })
+
   it("只开私聊不等于开群：群里 @ 仍被拦", async () => {
     await startFeishu({ othersDm: true, groupPolicy: "off", allowedGroups: [] })
     onMsg(group("oc_group_e"))
