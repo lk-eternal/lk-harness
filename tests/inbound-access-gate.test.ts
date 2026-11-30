@@ -258,6 +258,17 @@ describe("飞书：群聊策略", () => {
     expect(q[0].sessionKey).toContain("oc_group_f")
   })
 
+  it("群里只 @所有人、没 @ 机器人：不入队；同时 @ 了机器人才入队", async () => {
+    await startFeishu({ othersDm: false, groupPolicy: "all", allowedGroups: [] })
+    const everyone = { key: "@_all", id: "", name: "所有人" }
+    onMsg(group("oc_group_all_only", { text: "@_all 今晚发布", mentions: [everyone] }))
+    onMsg(group("oc_group_all_and_bot", { text: "@_all @_user_1 今晚发布", mentions: [everyone, { key: "@_user_1", id: "ou_bot", name: "bot" }] }))
+    await flush()
+    const q = queued()
+    expect(q).toHaveLength(1)
+    expect(q[0].sessionKey).toContain("oc_group_all_and_bot")
+  })
+
   it("群里入队的消息带发送者姓名：按群成员列表取；不在列表里的人没有姓名", async () => {
     await startFeishu({ othersDm: false, groupPolicy: "all", allowedGroups: [] })
     onMsg(group("oc_group_name_a"))

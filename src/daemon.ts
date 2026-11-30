@@ -1703,7 +1703,7 @@ function warnDroppedForUnknownBotIdentity(rt: ChannelRuntime, chatId: string): v
 
 function isBotMentioned(rt: ChannelRuntime, ev: LarkMessageEvent): boolean {
   if (!rt.botOpenId) return false;
-  return ev.mentions.some((m) => m.id === rt.botOpenId || m.key === "@_all");
+  return ev.mentions.some((m) => m.id === rt.botOpenId); // @所有人不算点名机器人
 }
 
 function sanitizePollMessages(messages: QueueMessage[]): QueueMessage[] {
