@@ -10,6 +10,7 @@ import ChatItemList from "../components/chat/ChatItemList"
 import Composer from "../components/chat/Composer"
 import { composerDraftKey, discardComposerDraft } from "../components/chat/composer-drafts"
 import QueuedStrip from "../components/chat/QueuedStrip"
+import TodoStrip from "../components/chat/TodoStrip"
 import PreviewPanel from "../components/preview/PreviewPanel"
 import { PreviewContext, usePreviewController } from "../components/preview/PreviewContext"
 import { sendNowOutcome, type SendNowOutcome } from "../components/chat/queued-strip-text"
@@ -859,6 +860,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                         />
                       )}
                       <SessionSchedules sessionKey={selected} active={active} confirm={showConfirm} onOpenSettings={() => onSettings("tasks")} />
+                      <TodoStrip key={selected} items={items} />
                       <QueuedStrip items={queuedItems} onEdit={editQueued} onRemove={removeQueued} onSendNow={sendQueuedNow} />
                     </>
                   }

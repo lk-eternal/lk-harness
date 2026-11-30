@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react"
-import { Brain, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Layers, ListChecks, Loader2, Wrench, XCircle } from "lucide-react"
-import type { AppChatAssistantItem, AppChatSegment, AppChatTodo, AppChatTool } from "../../../shared/app-chat-types"
+import { Brain, Check, ChevronDown, ChevronRight, Circle, Layers, Loader2, Wrench, XCircle } from "lucide-react"
+import type { AppChatAssistantItem, AppChatSegment, AppChatTool } from "../../../shared/app-chat-types"
 import { buildTurnFooter, type TurnFooterPart } from "../../../shared/turn-footer"
 import { MessageTime } from "./ItemViews"
 import Markdown, { CopyButton } from "./Markdown"
@@ -121,38 +121,6 @@ function ProcessGroup({ segs, live, renderSegment }: { segs: ProcessSegment[]; l
   )
 }
 
-function TodoIcon({ status }: { status: string }) {
-  if (status === "completed") return <CheckCircle2 size={13} className="shrink-0 text-success" />
-  if (status === "in_progress") return <Loader2 size={13} className="shrink-0 animate-spin text-accent" />
-  if (status === "cancelled") return <XCircle size={13} className="shrink-0 text-fg-faint" />
-  return <Circle size={13} className="shrink-0 text-fg-faint" />
-}
-
-function TodosBlock({ items }: { items: AppChatTodo[] }) {
-  const done = items.filter((t) => t.status === "completed").length
-  const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0
-  return (
-    <div className="rounded-lg border border-line-subtle bg-surface/40 px-3 py-2">
-      <div className="flex items-center gap-2 text-xs text-fg-3">
-        <ListChecks size={13} />
-        <span>任务清单</span>
-        <span className="tabular-nums text-fg-muted">{done}/{items.length}</span>
-        <div className="ml-auto h-1 w-24 overflow-hidden rounded bg-raised">
-          <div className="h-full bg-success transition-all" style={{ width: `${pct}%` }} />
-        </div>
-      </div>
-      <ul className="mt-2 space-y-1">
-        {items.map((t, i) => (
-          <li key={i} className="flex items-start gap-2 text-xs">
-            <span className="mt-0.5"><TodoIcon status={t.status} /></span>
-            <span className={t.status === "completed" || t.status === "cancelled" ? "text-fg-faint line-through" : t.status === "in_progress" ? "text-fg-soft" : "text-fg-3"}>{t.content}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
 function FooterPart({ part }: { part: TurnFooterPart }) {
   switch (part.kind) {
     case "status": return <span className={part.status === "interrupted" ? "text-warning" : "text-accent"}>{part.text}</span>
@@ -195,23 +163,24 @@ function lastStreamedIndex(segments: AppChatSegment[]): number {
 
 /** renderInline：画这个回合里引用的那条记录（问题、图片、文件）；找不到记录时什么都不画 */
 export default function AssistantTurn({ item, renderInline }: { item: AppChatAssistantItem; renderInline: (itemId: string) => ReactNode }) {
-  const last = lastStreamedIndex(item.segments)
-  const lastThinking = lastIndexOfType(item.segments, "thinking")
-  const lastTools = lastIndexOfType(item.segments, "tools")
-  const replyText = item.segments.flatMap((s) => (s.type === "reply" ? [s.text] : [])).join("\n\n")
+  // 任务清单画在输入框上方（TodoStrip），不在回合里；先滤掉，免得它把前后的思考/工具行拆开
+  const segments = item.segments.filter((s) => s.type !== "todos")
+  const last = lastStreamedIndex(segments)
+  const lastThinking = lastIndexOfType(segments, "thinking")
+  const lastTools = lastIndexOfType(segments, "tools")
+  const replyText = segments.flatMap((s) => (s.type === "reply" ? [s.text] : [])).join("\n\n")
   const renderSegment = (seg: AppChatSegment, i: number): ReactNode => {
     const live = !item.finished && i === last
     switch (seg.type) {
       case "thinking": return <ThinkingBlock key={i} text={seg.text} ms={seg.ms} live={live} expanded={!item.finished && i === lastThinking} />
       case "tools": return <ToolsBlock key={i} tools={seg.tools} live={live} expanded={!item.finished && i === lastTools} />
-      case "todos": return <TodosBlock key={i} items={seg.items} />
       case "reply": return <Markdown key={i} text={seg.text} />
       case "item": return <Fragment key={i}>{renderInline(seg.itemId)}</Fragment>
     }
   }
   return (
     <div className="space-y-2">
-      {groupSegments(item.segments).map((block) => {
+      {groupSegments(segments).map((block) => {
         if (block.kind === "single") return renderSegment(block.seg, block.index)
         const end = block.start + block.segs.length - 1
         return (
@@ -223,7 +192,7 @@ export default function AssistantTurn({ item, renderInline }: { item: AppChatAss
           />
         )
       })}
-      {!item.finished && item.segments.length === 0 && (
+      {!item.finished && segments.length === 0 && (
         <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>
       )}
       {item.finished && <TurnFooter item={item} replyText={replyText} />}

@@ -43,6 +43,7 @@ import { projectIdOfSessionKey, type ProjectCreateResult } from "../shared/proje
 import { isTempChatWorkspace, tempWorkspaceCreatedAt } from "../shared/temp-workspace"
 import { ImageLightbox } from "../renderer/components/chat/ImageLightbox"
 import QueuedStrip from "../renderer/components/chat/QueuedStrip"
+import TodoStrip from "../renderer/components/chat/TodoStrip"
 import { sendNowOutcome, type SendNowOutcome } from "../renderer/components/chat/queued-strip-text"
 import { sameChatSession } from "../renderer/components/chat/useAppChatItems"
 import { useSessionGroupControl } from "../renderer/components/chat/session-groups-state"
@@ -1299,6 +1300,9 @@ export default function MobileApp() {
       <footer className="relative shrink-0 border-t border-line-subtle bg-surface/95 px-3 pt-2 pb-safe backdrop-blur">
         {/* `/` 指令菜单：贴着输入栏上沿向上展开 */}
         <SlashMenu items={slashItems} onPick={pickSlash} />
+
+        {/* 任务清单：折叠成当前进度一行（和电脑端同一个组件） */}
+        <TodoStrip key={selected ?? ""} items={items} touch />
 
         {/* 暂存区：排队中、还没交给 Agent 的消息（和电脑端同一个组件） */}
         <QueuedStrip

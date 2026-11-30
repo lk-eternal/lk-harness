@@ -15,7 +15,7 @@ function isProcess(seg: AppChatSegment): seg is ProcessSegment {
   return seg.type === "thinking" || seg.type === "tools"
 }
 
-/** 把连续的思考/工具分段归成一组，其余分段（回复、任务清单）保持原位 */
+/** 把连续的思考/工具分段归成一组，其余分段（回复、引用的记录）保持原位 */
 export function groupSegments(segments: AppChatSegment[]): SegmentBlock[] {
   const blocks: SegmentBlock[] = []
   let i = 0

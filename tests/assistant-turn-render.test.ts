@@ -82,6 +82,26 @@ describe("AssistantTurn 折叠", () => {
     ]
     expect(render(segs, true)).not.toContain("animate-spin")
   })
+
+  it("任务清单不画在回合里，也不把前后的思考和工具拆成两行", () => {
+    const segs: AppChatSegment[] = [
+      { type: "thinking", text: "a", ms: 10 },
+      { type: "tools", tools: [{ name: "read", status: "done" }] },
+      { type: "todos", items: [{ content: "读代码", status: "in_progress" }] },
+      { type: "thinking", text: "b", ms: 10 },
+      { type: "tools", tools: [{ name: "grep", status: "done" }] },
+    ]
+    const html = render(segs)
+    expect(text(html)).not.toContain("读代码")
+    expect(text(html)).not.toContain("任务清单")
+    expect(text(html).match(/思考 2 · 工具 2/g)).toHaveLength(1)
+  })
+
+  it("回合里目前只有任务清单时，仍显示正在处理", () => {
+    const t = text(render([{ type: "todos", items: [{ content: "读代码", status: "pending" }] }], false))
+    expect(t).toContain("Agent 正在处理")
+    expect(t).not.toContain("读代码")
+  })
 })
 
 describe("AssistantTurn 内联记录", () => {
