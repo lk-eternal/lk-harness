@@ -147,3 +147,18 @@ body {
   background: var(--color-strong);
   border-radius: 3px;
 }
+
+/*
+ * 转圈（lucide 的 Loader2 + animate-spin）转的是 svg 里面的图形，不是 svg 元素本身。
+ * 转整个 svg 元素时，Chromium 会把它提升成独立的合成层再旋转位图；设备像素比不是整数
+ *（系统缩放 125%、网页缩放、远程桌面）时，层一重建，旋转支点就会偏出最多一个物理像素，转起来摇摆，
+ * 偏不偏还是随机的。svg 外框不带动画，就不会成为合成层，支点和静态图标一样稳。
+ * 12px 12px 是 lucide 24×24 viewBox 的中心；不是 svg 的 animate-spin（如启动页的 div）不受影响。
+ */
+svg.animate-spin {
+  animation: none;
+}
+svg.animate-spin > * {
+  transform-origin: 12px 12px;
+  animation: var(--animate-spin);
+}
