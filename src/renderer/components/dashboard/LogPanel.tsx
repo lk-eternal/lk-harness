@@ -87,6 +87,8 @@ export default function LogPanel({
   const logBufRef = useRef<string[]>([])
   /** 离开底部期间到的新日志：显示的列表保持快照，回到底部时再并入 */
   const logPendingRef = useRef<string[]>([])
+  /** 待并入的新日志条数（队列只留最新 LOG_WINDOW 条，这里记实际到了多少条） */
+  const [logPendingCount, setLogPendingCount] = useState(0)
   const logFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const { sentinelRef: logSentinelRef, atBottom: logAtBottom, stickRef: logStickRef, scrollToBottom: scrollLogToBottom } =
     useStickToBottom(logRef, [logLines])
@@ -95,6 +97,7 @@ export default function LogPanel({
     if (!logAtBottom) return
     const pending = logPendingRef.current
     logPendingRef.current = []
+    setLogPendingCount(0)
     setLogLines((prev) => {
       const next = pending.length > 0 ? prev.concat(pending) : prev
       return next.length > LOG_WINDOW ? next.slice(-LOG_WINDOW) : next
@@ -116,6 +119,7 @@ export default function LogPanel({
         if (!batch.length) return
         if (!logStickRef.current) {
           logPendingRef.current = logPendingRef.current.concat(batch).slice(-LOG_WINDOW)
+          setLogPendingCount((n) => n + batch.length)
           return
         }
         setLogLines((prev) => prev.concat(batch).slice(-LOG_WINDOW))
@@ -239,6 +243,7 @@ export default function LogPanel({
             <button
               onClick={() => {
                 logPendingRef.current = []
+                setLogPendingCount(0)
                 setLogLines([])
               }}
               className="rounded px-2 py-0.5 text-xs text-fg-muted transition hover:bg-raised hover:text-fg-2"
@@ -278,7 +283,7 @@ export default function LogPanel({
             title="恢复自动滚动"
           >
             <ChevronDown size={12} />
-            回到底部
+            回到底部{logPendingCount > 0 && ` · ${logPendingCount} 条新日志`}
           </button>
         )}
       </div>
