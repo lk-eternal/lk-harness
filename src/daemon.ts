@@ -4953,11 +4953,14 @@ function startHttpServer(): Promise<number> {
           const rt = channelId ? channels.get(channelId) : pickChannel();
           if (!rt || rt.cfg.type !== "feishu" || !rt.client) { json(res, { ok: false, error: "无可用飞书通道" }); return; }
           try {
-            await rt.client.im.chat.update({ path: { chat_id: chatId }, data: { name: newName.slice(0, 60) } as any });
+            const r: any = await rt.client.im.chat.update({ path: { chat_id: chatId }, data: { name: newName.slice(0, 60) } as any });
+            if (r?.code) throw new Error(`code=${r.code} ${r.msg ?? ""}`);
             log("INFO", `[Project] 项目群已归档改名: ${chatKey} → ${newName}`);
             json(res, { ok: true });
           } catch (e: any) {
-            json(res, { ok: false, error: e?.response?.data?.msg || e?.message || String(e) });
+            const err = e?.response?.data?.msg || e?.message || String(e);
+            log("WARN", `[Project] 项目群归档改名失败: ${chatKey}: ${err}`);
+            json(res, { ok: false, error: err });
           }
           return;
         }

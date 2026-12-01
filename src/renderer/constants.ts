@@ -7,6 +7,7 @@ export const REQUIRED_FEISHU_SCOPES: { scope: string; desc: string }[] = [
   { scope: "im:chat:read", desc: "获取群聊名称" },
   { scope: "im:chat.members:read", desc: "获取群成员姓名（消息里的发送者姓名、项目群成员名单）" },
   { scope: "im:chat:create", desc: "创建项目独立群" },
+  { scope: "im:chat:update", desc: "给项目专属群改名（项目归档、删除时标「已归档」）" },
   { scope: "contact:contact.base:readonly", desc: "获取通讯录基本信息（需同时配置通讯录数据范围）" },
   { scope: "contact:user.base:readonly", desc: "获取用户基本信息（姓名/昵称，私聊会话显示）" },
   { scope: "cardkit:card:write", desc: "创建与更新 CardKit 流式卡片（Agent SDK 进度卡）" },
