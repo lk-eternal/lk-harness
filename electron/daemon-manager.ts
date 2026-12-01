@@ -1319,7 +1319,7 @@ async function checkAndExecutePendingCommands(): Promise<void> {
         }
 
         case "/f": {
-          // 打断：先入队再掐旧进程，调度器自动拉起并一并处理积压（含本条）
+          // 打断：先入队，再走「立即发送」流程：被打断那一回合的消息放弃，本条成为下一批
           if (!isAdmin && !isProjectGroup && !isMainUserSender) { await denyNonAdmin(); break }
           const content = cmdTokens.slice(1).join(" ").trim()
           if (!content) {
@@ -1349,8 +1349,8 @@ async function checkAndExecutePendingCommands(): Promise<void> {
             break
           }
           if (isSessionAgentRunning(matchedKey)) {
-            await stopSessionAgent(matchedKey)
-            broadcastLog(`[指令] /f 已打断 ${matchedKey}，新指示已入队等重开`)
+            const sent = await sendQueuedNow(matchedKey)
+            broadcastLog(`[指令] /f ${matchedKey}：${sent.ok ? `已打断（${sent.via}）` : sent.error}`)
           } else {
             broadcastLog(`[指令] /f 已入队 ${matchedKey}（无进行中对话）`)
           }
