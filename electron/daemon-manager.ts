@@ -115,6 +115,7 @@ import {
   enforceChannelAccess,
   applyChannelPolicyChanges,
   resetSessionConversation,
+  stopSessionByUser,
 } from "./session-dispatcher"
 import { resolveSessionWorkspaceDir } from "../src/shared/session-workspace.js"
 import {
@@ -1305,8 +1306,8 @@ async function checkAndExecutePendingCommands(): Promise<void> {
               && (s.sessionKey === claimed.chatId || s.sessionKey.startsWith(`${claimed.chatId}::`))
             )?.sessionKey
           if (matchedKey) {
-            const cleared = clearQueue ? await clearSessionQueue(matchedKey) : 0
-            await stopSessionAgent(matchedKey)
+            const { dropped } = await stopSessionByUser(matchedKey, { clearQueue })
+            const cleared = clearQueue ? dropped : 0
             await reply(true, cleared > 0 ? `✅ 已停止当前对话（已清除 ${cleared} 条排队消息）` : "✅ 已停止当前对话")
           } else if (isAdmin) {
             const wasRunning = activeAgentSessionCount() > 0
@@ -1999,8 +2000,7 @@ export function initDaemonManager(): void {
   ipcMain.handle("feishu:app-info", (_e, appId: string, appSecret: string) =>
     fetchLarkBotInfo(appId?.trim() ?? "", appSecret?.trim() ?? ""))
   ipcMain.handle("agent:stop-session", async (_e, sessionKey: string, clearQueue?: boolean) => {
-    if (clearQueue) await clearSessionQueue(sessionKey)
-    await stopSessionAgent(sessionKey)
+    await stopSessionByUser(sessionKey, { clearQueue })
     return { ok: true }
   })
   ipcMain.handle("agent:send-queued-now", (_e, sessionKey: string) => sendQueuedNow(sessionKey))

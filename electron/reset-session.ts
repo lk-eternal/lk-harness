@@ -14,16 +14,20 @@ import type { QueuedMessageRef } from "./send-queued-now"
  * - 只丢已投递的：还在排队、没投递的（pending）是重置之后才该处理的，留着，新会话会领到。
  */
 
-export interface ResetSessionDeps {
+/** 丢队列消息只用到这几个：读队列、删一条、会话键归一、记日志 */
+export interface DropSessionMessagesDeps {
   getQueue(): Promise<QueuedMessageRef[]>
   /** 删掉一条队列消息；删成功返回 true */
   deleteMessage(fileId: string): Promise<boolean>
   normalizeKey(sessionKey: string | undefined): string
+  log(level: "INFO" | "WARN", msg: string): void
+}
+
+export interface ResetSessionDeps extends DropSessionMessagesDeps {
   isRunning(sessionKey: string): boolean
   stopAgent(sessionKey: string): Promise<void>
   /** 清 resume、账本、镜像和待搬运块 */
   resetContext(sessionKey: string): void
-  log(level: "INFO" | "WARN", msg: string): void
 }
 
 export interface ResetSessionResult {
@@ -33,25 +37,35 @@ export interface ResetSessionResult {
   dropped: number
 }
 
-/** 这个会话里已投递给 Agent、还没确认的消息；读队列失败（daemon 不可达等）当作没有，不挡住重置本身 */
-async function listDeliveredMessages(sessionKey: string, deps: ResetSessionDeps): Promise<QueuedMessageRef[]> {
+/** 丢哪些：delivered = 已投递给 Agent、还没确认的（processing）；all = 连还在排队的（pending）也算 */
+export type DropScope = "delivered" | "all"
+
+/**
+ * 丢掉这个会话在队列里的消息，返回丢掉几条。重置和叫停（stop-session.ts）共用。
+ * 读队列失败（daemon 不可达等）当作没有，不挡住后面的停止 / 重置；某一条没删掉不挡住别的，残留的最多让调度器再重投一次。
+ */
+export async function dropSessionMessages(sessionKey: string, deps: DropSessionMessagesDeps, scope: DropScope): Promise<number> {
   const target = deps.normalizeKey(sessionKey) || sessionKey
+  let queue: QueuedMessageRef[]
   try {
-    return (await deps.getQueue())
-      .filter((m) => m.status === "processing" && (deps.normalizeKey(m.sessionKey) || m.sessionKey) === target)
+    queue = await deps.getQueue()
   } catch (e: unknown) {
-    deps.log("WARN", `[${sessionKey}] 重置：读不到队列，已投递的旧消息没能清掉: ${e instanceof Error ? e.message : String(e)}`)
-    return []
+    deps.log("WARN", `[${sessionKey}] 读不到队列，旧消息没能清掉: ${e instanceof Error ? e.message : String(e)}`)
+    return 0
   }
+  let dropped = 0
+  for (const m of queue) {
+    if ((deps.normalizeKey(m.sessionKey) || m.sessionKey) !== target) continue
+    if (scope === "delivered" && m.status !== "processing") continue
+    try {
+      if (await deps.deleteMessage(m.fileId)) dropped++
+    } catch { /* 这一条没删掉不挡住别的 */ }
+  }
+  return dropped
 }
 
 export async function resetSessionFlow(sessionKey: string, deps: ResetSessionDeps): Promise<ResetSessionResult> {
-  let dropped = 0
-  for (const m of await listDeliveredMessages(sessionKey, deps)) {
-    try {
-      if (await deps.deleteMessage(m.fileId)) dropped++
-    } catch { /* 这一条没删掉不挡住别的；残留的最多让调度器再重投一次 */ }
-  }
+  const dropped = await dropSessionMessages(sessionKey, deps, "delivered")
   if (dropped > 0) deps.log("INFO", `[${sessionKey}] 重置：丢弃 ${dropped} 条已投递给旧 Agent 的消息，不再重投`)
 
   const stopped = deps.isRunning(sessionKey)

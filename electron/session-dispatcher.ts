@@ -35,6 +35,7 @@ import {
 import type { InterruptTurnResult } from "./agent-engine/types"
 import { interruptRunningEngine } from "./send-queued-now"
 import { resetSessionFlow, type ResetSessionResult } from "./reset-session"
+import { stopSessionFlow, type StopSessionResult } from "./stop-session"
 import { cleanupWorkspaceDir } from "./workspace-injector"
 import { pushChannelRuntimeToDaemon } from "./workspace-switch"
 import { shouldIncludeAdminMcp } from "../src/shared/harness-mcp-store.js"
@@ -495,6 +496,20 @@ export function resetSessionConversation(sessionKey: string): Promise<ResetSessi
     resetContext: resetAllSessionContext,
     log: (level, msg) => broadcastLog(`[Reset] ${msg}`, level),
   })
+}
+
+/**
+ * 用户主动叫停（/x、/c stop、会话列表的停止）：丢掉已投递给旧 Agent 的消息 → 停 Agent。顺序和为什么要丢，见 stop-session.ts。
+ * 所有「叫停」入口都走这一个，别各自调 stopSessionAgent；切模型这类停了要接着做的不走这里。
+ */
+export function stopSessionByUser(sessionKey: string, opts?: { clearQueue?: boolean }): Promise<StopSessionResult> {
+  return stopSessionFlow(sessionKey, {
+    getQueue: getQueueMessages,
+    deleteMessage: deleteQueueMessage,
+    normalizeKey: normalizeSessionKey,
+    stopAgent: stopSessionAgent,
+    log: (level, msg) => broadcastLog(`[Stop] ${msg}`, level),
+  }, opts)
 }
 
 // ── 准入：别人的会话还能不能进来 ─────────────────────────────
@@ -1731,7 +1746,7 @@ export async function handleChatCommand(
       await reply(false, `❌ #${idx} 未在运行`)
       return
     }
-    await stopSessionAgent(entry.sessionKey)
+    await stopSessionByUser(entry.sessionKey)
     if (patchMessageId) {
       await handleChatCommand(["/c", "ls"], port, messageId, chatId, patchMessageId)
       return
