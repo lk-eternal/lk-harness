@@ -1,11 +1,11 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
 import { ensureSessionLayoutMigrated } from "../src/shared/session-layout-migrate.js"
+import { appendMirrorRows, clearMirrorFile, readMirrorRows } from "../src/shared/session-mirror.js"
 import { turnMessageTexts } from "../src/shared/turn-envelope.js"
 import {
   ensureSessionEntry,
   sessionCarryoverPath,
-  sessionMirrorPath,
 } from "../src/shared/session-entry-paths.js"
 import type { TranscriptTurn } from "./agent-engine/types"
 
@@ -13,7 +13,6 @@ import type { TranscriptTurn } from "./agent-engine/types"
 
 export const CARRYOVER_TURNS = 30
 export const CARRYOVER_CHARS = 128 * 1024
-export const MIRROR_MAX_BYTES = 128 * 1024
 
 interface PiContentBlock {
   type?: string
@@ -104,58 +103,28 @@ export function replyTexts(segments: { type?: string; text?: string }[]): string
 }
 
 // ── 逐回合镜像（双引擎统一 transcript 源：用户原文 + 助手正文，落盘 JSONL）──
+// 存取在 src/shared/session-mirror.ts（daemon 的历史查询工具也读它）；存多少和搬运取多少是两回事，这里只管搬运取多少。
 
 const MIRROR_FILE_PREFIX = "transcript-"
-/** 滚动存储：只留最近 N 轮，切了直接整包注入，不用临时提取 */
-const MIRROR_KEEP_TURNS = CARRYOVER_TURNS
 
-function trimMirrorLines(lines: string[], maxTurns: number, maxBytes: number): string[] {
-  let next = lines.slice(-maxTurns)
-  while (next.length > 0 && Buffer.byteLength(`${next.join("\n")}\n`, "utf8") > maxBytes) {
-    next = next.slice(1)
-  }
-  return next
-}
-
-function mirrorPath(sessionKey: string): string {
+function mirrorRoot(sessionKey: string): string {
   const root = resolveDataDir()
   ensureSessionLayoutMigrated(root)
   ensureSessionEntry(root, sessionKey)
-  return sessionMirrorPath(root, sessionKey)
+  return root
 }
 
-/** 回合结束记一笔（用户轮 + 助手轮，含引用）；失败只记用户轮 */
+/** 回合结束记一笔（用户轮 + 助手轮，含引用和发送者）；失败只记用户轮 */
 export function appendMirrorTurns(sessionKey: string, turns: TranscriptTurn[]): void {
-  const fresh = turns.filter((t) => t.text?.trim()).map((t) => ({ role: t.role, text: t.text.trim(), ...(t.quoted_message ? { quoted_message: t.quoted_message } : {}), at: Date.now() }))
-  if (fresh.length === 0) return
   try {
-    const p = mirrorPath(sessionKey)
-    fs.mkdirSync(path.dirname(p), { recursive: true })
-    const prev: string[] = fs.existsSync(p) ? fs.readFileSync(p, "utf8").split("\n").filter((l) => l.trim()) : []
-    const next = trimMirrorLines(
-      [...prev, ...fresh.map((t) => JSON.stringify(t))],
-      MIRROR_KEEP_TURNS,
-      MIRROR_MAX_BYTES,
-    )
-    fs.writeFileSync(p, next.join("\n") + "\n", "utf8")
+    appendMirrorRows(mirrorRoot(sessionKey), sessionKey, turns)
   } catch { /* 镜像失败不影响正事 */ }
 }
 
+/** 镜像里存着的全部轮次（最多 MIRROR_KEEP_TURNS 条）；搬运要取最近几轮，用 takeLastTurns */
 export function readMirrorTurns(sessionKey: string): TranscriptTurn[] {
   try {
-    const p = mirrorPath(sessionKey)
-    if (!fs.existsSync(p)) return []
-    return fs.readFileSync(p, "utf8").split("\n")
-      .filter((l) => l.trim())
-      .flatMap((l) => {
-        try {
-          const r = JSON.parse(l) as { role?: unknown; text?: unknown; quoted_message?: TranscriptTurn["quoted_message"] }
-          if ((r.role === "user" || r.role === "assistant") && typeof r.text === "string" && r.text.trim()) {
-            return [{ role: r.role, text: r.text.trim(), ...(r.quoted_message ? { quoted_message: r.quoted_message } : {}) }]
-          }
-        } catch { /* 坏行跳过 */ }
-        return []
-      })
+    return readMirrorRows(mirrorRoot(sessionKey), sessionKey).map((r) => r.turn)
   } catch { return [] }
 }
 
@@ -167,8 +136,7 @@ export function clearMirror(sessionKey: string): void {
   try {
     const root = resolveDataDir()
     ensureSessionLayoutMigrated(root)
-    const p = sessionMirrorPath(root, sessionKey)
-    if (fs.existsSync(p)) fs.unlinkSync(p)
+    clearMirrorFile(root, sessionKey)
   } catch { /* ignore */ }
 }
 

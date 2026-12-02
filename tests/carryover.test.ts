@@ -5,6 +5,7 @@ import * as os from "node:os"
 import {
   turnsFromPiMessages,
   takeLastTurns,
+  CARRYOVER_TURNS,
   replyTexts,
   mergeLegacyTurns,
   appendMirrorTurns,
@@ -18,6 +19,7 @@ import {
   pendingHistoryTurns,
 } from "../electron/carryover.js"
 import { sessionEntryDir } from "../src/shared/session-entry-paths.js"
+import { MIRROR_MAX_BYTES } from "../src/shared/session-mirror.js"
 import {
   initSessionResourceStore,
   resetSessionResourceStoreForTests,
@@ -131,7 +133,7 @@ describe("mirror", () => {
       { role: "assistant", text: "在" },
       { role: "user", text: "  " },
     ])
-    expect(readMirrorTurns("sk")).toEqual([
+    expect(readMirrorTurns("sk")).toMatchObject([
       { role: "user", text: "你好" },
       { role: "assistant", text: "在" },
     ])
@@ -145,6 +147,18 @@ describe("mirror", () => {
     clearMirror("ch_a|oc_gone::D:\\ws\\a")
     expect(fs.existsSync(entry)).toBe(false)
     expect(fs.readdirSync(path.join(dataDir, "sessions")).filter((n) => !n.startsWith(".") && n !== "_global")).toEqual([])
+  })
+
+  it("镜像存得比搬运窗口多：存 100 轮全在，搬运仍只取最近 30 轮", () => {
+    appendMirrorTurns("sk", Array.from({ length: 100 }, (_, i) => ({
+      role: i % 2 === 0 ? ("user" as const) : ("assistant" as const),
+      text: `第${i + 1}轮`,
+    })))
+    expect(readMirrorTurns("sk")).toHaveLength(100)
+    const carried = takeLastTurns(readMirrorTurns("sk"))
+    expect(carried).toHaveLength(CARRYOVER_TURNS)
+    expect(carried[0].text).toBe("第71轮")
+    expect(carried.at(-1)?.text).toBe("第100轮")
   })
 
   it("清空已有的镜像：只删镜像文件，会话目录和里面别的文件还在", () => {
@@ -187,7 +201,7 @@ describe("carryover store", () => {
     // 生产端（force 失败 catch 内同款逻辑）
     const history = takeLastTurns(readMirrorTurns(sk))
     expect(history).toHaveLength(30)
-    expect(history[0]).toEqual({ role: "user", text: "第11轮" })
+    expect(history[0]).toMatchObject({ role: "user", text: "第11轮" })
     stashCarryover(sk, {
       turns: history.length,
       fromLabel: "poisoned-resume",
@@ -201,8 +215,9 @@ describe("carryover store", () => {
     expect(consumeCarryover(sk)).toBeUndefined()
   })
   it("mirror 字节封顶砍最旧行", () => {
-    appendMirrorTurns("sk", [{ role: "user", text: "a".repeat(80_000) }])
-    appendMirrorTurns("sk", [{ role: "assistant", text: "b".repeat(80_000) }])
+    const half = MIRROR_MAX_BYTES / 2 + 100
+    appendMirrorTurns("sk", [{ role: "user", text: "a".repeat(half) }])
+    appendMirrorTurns("sk", [{ role: "assistant", text: "b".repeat(half) }])
     expect(readMirrorTurns("sk")).toHaveLength(1)
   })
 })

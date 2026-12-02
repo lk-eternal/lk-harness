@@ -16,6 +16,7 @@ import {
 } from "./poll-host"
 import { assembleSdkWorkerTurnPrompt, planHostPrompt, type HistoryTurn, type PromptAssemblyContext } from "./prompt-assembler"
 import { appendMirrorTurns, replyTexts } from "./carryover"
+import { mirrorUserTurns } from "./mirror-turns"
 import { pushUiLog } from "./ui-logger"
 import { noteAgentActivity } from "./agent-activity"
 import { classifyAgentFailure, type AgentFailureKind } from "./agent-failure"
@@ -336,7 +337,7 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
       try {
         const at = replyTexts(session.streamAgg?.segments ?? []).join("\n\n").trim()
         appendMirrorTurns(sessionKey, [
-          ...fresh.map((m) => ({ role: "user" as const, text: m.text, ...(m.meta?.quoted_message ? { quoted_message: m.meta.quoted_message } : {}) })),
+          ...mirrorUserTurns(fresh),
           ...(at ? [{ role: "assistant" as const, text: at }] : []),
         ])
       } catch { /* ignore */ }

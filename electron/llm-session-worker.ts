@@ -19,6 +19,7 @@ import {
 import { classifyAgentFailure, type AgentFailureKind } from "./agent-failure"
 import { reportAgentFailure } from "./agent-failure-notice"
 import { appendMirrorTurns, replyTexts } from "./carryover"
+import { mirrorUserTurns } from "./mirror-turns"
 import { assembleTurnPrompt, type HistoryTurn, type PromptAssemblyContext } from "./prompt-assembler"
 import { pushUiLog } from "./ui-logger"
 import { noteAgentActivity } from "./agent-activity"
@@ -316,7 +317,7 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
         }
         // 镜像：用户原文 + 引用（兜底文本不记，避免污染）
         try {
-          appendMirrorTurns(sessionKey, fresh.map((m) => ({ role: "user" as const, text: m.text, ...(m.meta?.quoted_message ? { quoted_message: m.meta.quoted_message } : {}) })))
+          appendMirrorTurns(sessionKey, mirrorUserTurns(fresh))
         } catch { /* ignore */ }
         try { await hostTouchSessionReply(sessionKey) } catch { /* best-effort */ }
         await markMessagesProcessed(session, sessionKey, fresh)
@@ -344,7 +345,7 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
       try {
         const at = (replyText || replyTexts(session.streamAgg?.segments ?? []).join("\n\n")).trim()
         appendMirrorTurns(sessionKey, [
-          ...fresh.map((m) => ({ role: "user" as const, text: m.text, ...(m.meta?.quoted_message ? { quoted_message: m.meta.quoted_message } : {}) })),
+          ...mirrorUserTurns(fresh),
           ...(at ? [{ role: "assistant" as const, text: at }] : []),
         ])
       } catch { /* ignore */ }

@@ -146,7 +146,7 @@ describe("Resume 回退全新会话时的历史", () => {
 
     expect((await launchSdkAgent(opts())).ok).toBe(true)
     expect(h.create).toHaveBeenCalledTimes(1)
-    expect(launchedHistory()).toEqual(history)
+    expect(launchedHistory()).toMatchObject(history)
   })
 
   it("Resume 成功：不带历史（上下文本来就在，重复灌入会让模型看到两遍）", async () => {
@@ -203,7 +203,7 @@ describe("旧版 SDK 存储（ndjson）", () => {
 
     expect((await launchSdkAgent(opts())).ok).toBe(true)
     expect(fs.existsSync(legacy)).toBe(false)
-    expect(launchedHistory()).toEqual(history)
+    expect(launchedHistory()).toMatchObject(history)
   })
 
   it("存储初始化失败：如实报错，不带着坏存储去拉起", async () => {

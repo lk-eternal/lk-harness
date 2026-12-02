@@ -156,20 +156,33 @@ describe("投递与镜像带引用", () => {
     expect(out).toContain('<message id="om_a" from="user" sender="ou_a" thread="omt_1">\n<quote id="om_q" at="2026-11-25 10:05:11" from="user" sender="ou_q">')
   })
 
-  it("mirror 往返保留引用", () => {
-    appendMirrorTurns("sk", [
+  it("搬运来的历史：用户轮带发送时间和发送者，助手轮带时间；老记录没有这些就没有这几项", () => {
+    const out = assembleTurnPrompt(
+      [{ text: "新问题", messageId: "om_n", meta: { senderType: "user", senderOpenId: "ou_a" } }],
+      { sessionKey: "sk" },
       {
-        role: "user",
-        text: "结合昨天那批一起看",
-        quoted_message: { message_id: "om_q", sender_type: "bot", text: "旧表" },
+        historyTurns: [
+          { role: "user", text: "旧问题", at: new Date(2026, 10, 25, 10, 5, 11).getTime(), sender_open_id: "ou_b", sender_name: "陈禄江" },
+          { role: "assistant", text: "旧回答", at: new Date(2026, 10, 25, 10, 5, 40).getTime() },
+          { role: "user", text: "更老的问题" },
+        ],
       },
-    ])
-    expect(readMirrorTurns("sk")).toEqual([
-      {
-        role: "user",
-        text: "结合昨天那批一起看",
-        quoted_message: { message_id: "om_q", sender_type: "bot", text: "旧表" },
-      },
-    ])
+    )
+    expect(out).toContain('<message at="2026-11-25 10:05:11" from="user" sender="ou_b" name="陈禄江">\n旧问题\n</message>')
+    expect(out).toContain('<message at="2026-11-25 10:05:40" from="assistant">\n旧回答\n</message>')
+    expect(out).toContain('<message from="user">\n更老的问题\n</message>')
+  })
+
+  it("mirror 往返保留引用、发送者和时间", () => {
+    const turn = {
+      role: "user" as const,
+      text: "结合昨天那批一起看",
+      at: new Date(2026, 10, 25, 10, 5, 11).getTime(),
+      sender_open_id: "ou_a",
+      sender_name: "陈禄江",
+      quoted_message: { message_id: "om_q", sender_type: "bot", text: "旧表" },
+    }
+    appendMirrorTurns("sk", [turn])
+    expect(readMirrorTurns("sk")).toEqual([turn])
   })
 })

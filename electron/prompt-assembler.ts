@@ -68,10 +68,15 @@ export interface TurnMessage {
   }
 }
 
-/** 跨账本搬运历史：role + text + 可选引用，无 message_id，不进 poll 去重 */
+/** 跨账本搬运历史：role + text + 可选引用、时间、发送者，无 message_id，不进 poll 去重 */
 export interface HistoryTurn {
   role: "user" | "assistant"
   text: string
+  /** 发生时间（毫秒）：用户轮是消息的发送时间，助手轮是回合结束的时间 */
+  at?: number
+  /** 用户轮的发送者 */
+  sender_open_id?: string
+  sender_name?: string
   quoted_message?: QuotedMessagePayload
 }
 
@@ -272,7 +277,7 @@ function toEnvelopeQuote(q: QuotedMessagePayload): EnvelopeQuote {
 }
 
 function toEnvelopeHistory(t: HistoryTurn): EnvelopeMessage {
-  return { from: t.role, text: t.text.trim(), quote: t.quoted_message ? toEnvelopeQuote(t.quoted_message) : undefined }
+  return { from: t.role, at: t.at, sender: t.sender_open_id, name: t.sender_name, text: t.text.trim(), quote: t.quoted_message ? toEnvelopeQuote(t.quoted_message) : undefined }
 }
 
 /** internal_ 开头的是应用内部下发的队列 id，不是真实消息 id，不交给 AI */

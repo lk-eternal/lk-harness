@@ -68,10 +68,17 @@ export interface AgentSessionDiagnostics {
 export interface TranscriptTurn {
   role: "user" | "assistant"
   text: string
+  /** 发生时间（毫秒）：用户轮是消息的发送时间，助手轮是回合结束的时间 */
+  at?: number
+  /** 用户轮的发送者 */
+  sender_open_id?: string
+  sender_name?: string
   quoted_message?: {
     message_id: string
     sender_type: string
     sender_open_id?: string
+    sender_name?: string
+    at?: number
     text: string
   }
 }
