@@ -1863,6 +1863,12 @@ function sessionLaunchBusy(sessionKey: string): boolean {
   return isSessionAgentRunning(sessionKey)
 }
 
+/** 拉起前重读队列：从读快照到拉起之间这批消息可能已被确认，按过期快照拉起的 Agent 无活可干 */
+async function sessionStillQueued(sessionKey: string): Promise<boolean> {
+  const sessions = await getQueueSessions()
+  return sessions.some((s) => s.sessionKey === sessionKey)
+}
+
 /** 规划 + launch 全程互斥，避免 tick 重叠重复拉起 */
 export async function dispatchSessionAgents(): Promise<void> {
   if (dispatching) return
@@ -1905,6 +1911,11 @@ async function _planSessionLaunches(): Promise<Promise<void>[]> {
       } else {
         continue
       }
+    }
+
+    if (!(await sessionStillQueued(sessionKey))) {
+      broadcastLog(`[Agent] ${sessionKey} 拉起前重读队列已空，放弃本次拉起（调度快照已过期）`)
+      continue
     }
 
     const chatId = extractChatId(sessionKey)
