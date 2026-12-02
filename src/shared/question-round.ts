@@ -72,3 +72,11 @@ export class QuestionRounds {
 export function mayAnswerQuestion(owner: string | undefined, who: string | undefined, isAdmin: boolean): boolean {
   return !owner || !who || who === owner || isAdmin;
 }
+
+/**
+ * 这个人能不能停这一轮：这一轮的发言人本人，或通道主用户。
+ * 和 mayAnswerQuestion 不同，没有发言人（系统消息、定时任务）、认不出点击人都不放行：停止会丢掉进行中的活，不能默认放行。
+ */
+export function mayStopTurn(owner: string | undefined, who: string | undefined, isMainUser: boolean): boolean {
+  return isMainUser || (!!owner && !!who && who === owner);
+}

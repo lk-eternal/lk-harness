@@ -51,13 +51,15 @@ function seedCard(opts: { withQuestion?: boolean } = {}) {
   } as any)
 }
 
-/** 整卡最后一个元素就是页脚（固定 element_id，孤儿卡收口时靠它单独改写） */
+/** 整卡最后一个元素就是页脚行（固定 element_id，孤儿卡收口时靠它单独改写）；页脚文字在第一列 */
 const footerOf = (card: El): string => {
   const last = card.body.elements.at(-1)
-  expect(last.tag).toBe("markdown")
-  expect(last.text_size).toBe("notation")
+  expect(last.tag).toBe("column_set")
   expect(last.element_id).toBe("turn_footer")
-  return last.content
+  const [text] = last.columns[0].elements
+  expect(text.tag).toBe("markdown")
+  expect(text.text_size).toBe("notation")
+  return text.content
 }
 /** 页脚末尾的完成时间：HH:mm，本机时区（测试机时区不固定，所以按本地时间算期望值） */
 const clock = (ms: number): string => {

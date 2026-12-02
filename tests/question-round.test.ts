@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { QuestionRounds, mayAnswerQuestion } from "../src/shared/question-round"
+import { QuestionRounds, mayAnswerQuestion, mayStopTurn } from "../src/shared/question-round"
 
 const SESSION = "ch_a|oc_1::D:\\ws\\a"
 
@@ -130,5 +130,25 @@ describe("mayAnswerQuestion", () => {
 
   it("认不出是谁（回调没带点击人）不拦", () => {
     expect(mayAnswerQuestion("ou_a", undefined, false)).toBe(true)
+  })
+})
+
+describe("mayStopTurn", () => {
+  it("这一轮的发言人本人能停，别人不能", () => {
+    expect(mayStopTurn("ou_a", "ou_a", false)).toBe(true)
+    expect(mayStopTurn("ou_a", "ou_b", false)).toBe(false)
+  })
+
+  it("主用户能停任何人的这一轮", () => {
+    expect(mayStopTurn("ou_a", "ou_main", true)).toBe(true)
+  })
+
+  it("没有发言人（系统消息、定时任务）：只有主用户能停", () => {
+    expect(mayStopTurn(undefined, "ou_b", false)).toBe(false)
+    expect(mayStopTurn(undefined, "ou_main", true)).toBe(true)
+  })
+
+  it("认不出是谁（回调没带点击人）：不放行", () => {
+    expect(mayStopTurn("ou_a", undefined, false)).toBe(false)
   })
 })

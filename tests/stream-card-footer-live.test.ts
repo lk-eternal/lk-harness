@@ -62,11 +62,18 @@ function seedCard(extra: Record<string, unknown> = {}) {
   return state
 }
 
-const footerOf = (card: El): string => {
+/** 页脚是一行（column_set）：第一列放页脚文字，运行中的卡第二列放停止按钮 */
+const footerRowOf = (card: El): El => {
   const last = card.body.elements.at(-1)
+  expect(last.tag).toBe("column_set")
   expect(last.element_id).toBe("turn_footer")
-  expect(last.text_size).toBe("notation")
-  return last.content
+  return last
+}
+const footerOf = (card: El): string => {
+  const [text] = footerRowOf(card).columns[0].elements
+  expect(text.tag).toBe("markdown")
+  expect(text.text_size).toBe("notation")
+  return text.content
 }
 const lastFooter = () => footerOf(updates.at(-1)!)
 
@@ -112,6 +119,28 @@ describe("运行中的页脚：模型 · 运行中… · 耗时", () => {
     const els = updates.at(-1)!.body.elements
     expect(els.at(-2).tag).toBe("hr")
     expect(els.at(-1).element_id).toBe("turn_footer")
+  })
+
+  it("运行中：页脚行右侧有灰色纯图标的停止按钮，点击回调 stop_turn；整卡因此不再是流式模式（流式期间按钮点不了）", async () => {
+    seedCard()
+    await updateAgentStreamCard(SESSION, reply("正在处理"), ch, CARD, MODEL)
+    const card = updates.at(-1)!
+    const row = footerRowOf(card)
+    expect(row.columns).toHaveLength(2)
+    const [btn] = row.columns[1].elements
+    expect(btn).toMatchObject({
+      tag: "button",
+      icon: { token: "stop_outlined", color: "grey" },
+      behaviors: [{ type: "callback", value: { kind: "stop_turn" } }],
+    })
+    expect(btn.text).toBeUndefined() // 纯图标
+    expect(card.config.streaming_mode).toBe(false)
+  })
+
+  it("收口后：页脚行里没有停止按钮", async () => {
+    seedCard()
+    await finishAgentStreamCard(SESSION, reply("好了"), ch, CARD, MODEL)
+    expect(footerRowOf(updates.at(-1)!).columns).toHaveLength(1)
   })
 
   it("运行中还没收到 finish 下发的模型名：用会话拉起时登记的兜底", async () => {
@@ -272,7 +301,10 @@ describe("孤儿卡收口：把停在「运行中…」的页脚改成「已中�
     const [cardId, elementId, element] = sender.replaceCardElement.mock.calls[0]
     expect(cardId).toBe(ORPHAN)
     expect(elementId).toBe("turn_footer")
-    expect(element).toEqual({ tag: "markdown", element_id: "turn_footer", content: INTERRUPTED, text_size: "notation" })
+    // 飞书不让改元素的 tag：要和运行中的页脚同类型（一行 column_set），只是右边的停止按钮没了
+    expect(element).toMatchObject({ tag: "column_set", element_id: "turn_footer" })
+    expect(element.columns).toHaveLength(1)
+    expect(element.columns[0].elements).toEqual([{ tag: "markdown", content: INTERRUPTED, text_size: "notation" }])
     expect(updates).toHaveLength(0) // 不全量 update，免得把正文冲掉
   })
 

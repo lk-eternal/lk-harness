@@ -917,9 +917,28 @@ export class LarkSender {
   /** 流式卡：回合页脚（≤20 字符）；孤儿卡收口时要按这个 id 单独把它改写成「已中断」 */
   static readonly TURN_FOOTER_ID = "turn_footer";
 
-  /** 回合页脚元素。整卡构建和单独改写都从这里取，免得两处各写一份形状 */
-  static turnFooterElement(content: string): Record<string, unknown> {
-    return { tag: "markdown", element_id: LarkSender.TURN_FOOTER_ID, content, text_size: "notation" };
+  /**
+   * 回合页脚元素。整卡构建和单独改写都从这里取，免得两处各写一份形状。
+   * 页脚始终是一个分栏行：飞书不许把组件换成别的类型，孤儿卡收口时单独替换页脚，新旧必须是同一种组件。
+   * 带不带停止按钮只是多一列；stopValue 是点按钮时回传给 daemon 的数据。
+   */
+  static turnFooterElement(content: string, opts?: { stopValue?: Record<string, unknown> }): Record<string, unknown> {
+    const columns: Record<string, unknown>[] = [{
+      tag: "column", width: "weighted", weight: 1, vertical_align: "center",
+      elements: [{ tag: "markdown", content, text_size: "notation" }],
+    }];
+    if (opts?.stopValue) {
+      columns.push({
+        tag: "column", width: "auto", vertical_align: "center",
+        elements: [{
+          tag: "button", type: "text", size: "tiny",
+          icon: { tag: "standard_icon", token: "stop_outlined", color: "grey" },
+          hover_tips: { tag: "plain_text", content: "停止" },
+          behaviors: [{ type: "callback", value: opts.stopValue }],
+        }],
+      });
+    }
+    return { tag: "column_set", element_id: LarkSender.TURN_FOOTER_ID, flex_mode: "none", horizontal_spacing: "8px", columns };
   }
 
   /**
@@ -1607,6 +1626,8 @@ export class LarkSender {
     buttons?: CardButton[];
     input?: CardInput;
     footer?: string;
+    /** 运行中的卡：页脚行带停止按钮，点击回传这份数据。有它整卡就不再是流式模式（流式期间点不了按钮） */
+    stopValue?: Record<string, unknown>;
     /** @deprecated 旧卡末尾问题区；新卡用 segments 内联 question */
     questionText?: string;
     panelState?: { knownPanelIds: Set<string>; expandedPanelIds?: Set<string> };
@@ -1765,7 +1786,7 @@ export class LarkSender {
         } else if (foot) {
           els.push({ tag: "hr" });
         }
-        if (foot && !qText) els.push(LarkSender.turnFooterElement(foot));
+        if (foot && !qText) els.push(LarkSender.turnFooterElement(foot, { stopValue: opts?.stopValue }));
       }
       return els;
     };
@@ -1796,7 +1817,7 @@ export class LarkSender {
         }
       }
     }
-    const interactive = (opts?.buttons?.length ?? 0) > 0 || !!opts?.input
+    const interactive = (opts?.buttons?.length ?? 0) > 0 || !!opts?.input || !!opts?.stopValue
       || (segments ?? []).some((s) => s.type === "question" && ((s as { buttons?: CardButton[] }).buttons?.length || (s as { form?: QuestionMultiForm }).form));
     const cardOf = (els: Record<string, unknown>[]): Record<string, unknown> => ({
       schema: "2.0",

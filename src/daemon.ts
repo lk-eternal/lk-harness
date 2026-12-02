@@ -18,7 +18,7 @@ import { appChatSessionId, type AppChatButton, type AppChatEvent } from "./share
 import { pageChatHistory, parseHistoryQuery } from "./shared/app-chat-history-page.js";
 import { searchChatItems } from "./shared/app-chat-search.js";
 import { formatQuestionBatchSummary } from "./shared/question-summary.js";
-import { QuestionRounds, mayAnswerQuestion } from "./shared/question-round.js";
+import { QuestionRounds, mayAnswerQuestion, mayStopTurn } from "./shared/question-round.js";
 import { WITHDRAW_NOTE, formatWithdrawReport, withdrawOutcome, type WithdrawResult } from "./shared/question-withdraw.js";
 import { MULTI_ANSWER_SEP, joinChoices, readFormChoices } from "./shared/question-multi.js";
 import { CARD_OVER_SIZE_CODE, streamCardBackoffMs, tightenByteBudget } from "./shared/stream-card-failure.js";
@@ -2514,6 +2514,7 @@ function buildAgentStreamCardJson(
     segments: cardSegs,
     panelState: state,
     ...(footer ? { footer } : {}),
+    ...(terminal ? {} : { stopValue: { kind: "stop_turn" } }),
   });
   return { cardJson };
 }
@@ -2998,6 +2999,8 @@ const MULTI_QUESTION_CARD_HINT = "<font color='grey'>可多选：勾选后点「
 const QUESTION_WAIT_TOAST_SUFFIX = "，AI 说完后一起提交";
 /** 群里别人点了不是问他的题：只提示，不改卡、不入队 */
 const NOT_YOUR_QUESTION_TOAST = "这道题是问另一位成员的，请让他本人选择";
+const STOP_TURN_DENIED_TOAST = "只有提问的人和主用户能停止";
+const STOP_TURN_ENDED_TOAST = "这一轮已经结束";
 /** 独立多选卡（不在流式卡里）只有一道题，勾选框 name 前缀固定即可 */
 const STANDALONE_MULTI_PREFIX = "qm";
 const MULTI_LEGACY_CARD_TOAST = "这张多选卡是旧版样式，已失效，请直接回复选项文字，或让 Agent 重新提问";
@@ -3865,6 +3868,19 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
 
   if (value?.kind === "dismiss") {
     return { card: { type: "raw", data: LarkSender.buildDismissedCard() } };
+  }
+
+  if (value?.kind === "stop_turn") {
+    const hit = findStreamCardByMessageId(evt.messageId);
+    if (!hit) return { toast: { type: "warning", content: STOP_TURN_ENDED_TOAST } };
+    const owner = questionRounds.owner(hit.sessionKey);
+    if (!mayStopTurn(owner, evt.operatorOpenId, isMainUserSender(chatKey, evt.operatorOpenId))) {
+      return { toast: { type: "warning", content: STOP_TURN_DENIED_TOAST } };
+    }
+    log("INFO", `[${rt.cfg.name}] 卡片停止点击 session=${hit.sessionKey} operator=${evt.operatorOpenId ?? "-"}`);
+    const chatType = resolveCardActionChatType(rt, chatKey, evt.chatId);
+    handleCommand("/x", evt.messageId, chatKey, chatType, true, evt.operatorOpenId).catch((e: any) => log("ERROR", `卡片停止失败: ${e?.message ?? e}`));
+    return { toast: { type: "info", content: "正在停止…" } };
   }
 
   if (value?.kind === "cmd") {
