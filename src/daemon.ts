@@ -2076,6 +2076,10 @@ interface AgentStreamCardState {
   lastRefreshAt?: number;
   /** 页脚走表已经排了一次刷新、还没跑完：上一次没完成前不再重复排，避免慢网络下队列堆积 */
   footerTickPending?: boolean;
+  /** 卡现在是否处于流式模式（最近一次整卡覆盖或收口之后）：只有流式中，推送增量才有打字机 */
+  streamingOn?: boolean;
+  /** reply_md 元素在卡上现有的正文：新正文以它为前缀，推送的增量才会逐字出现 */
+  replyOnCard?: string;
 }
 
 const agentStreamCards = new Map<string, AgentStreamCardState>();
@@ -2527,6 +2531,20 @@ function buildAgentStreamCardJson(
   return { cardJson };
 }
 
+/**
+ * 回复正文变长时，整卡覆盖之前先把完整新正文推给 reply_md，这一段才会逐字出现（整卡覆盖本身没有打字机）。
+ * 只在卡处于流式、且新正文以卡上现有正文为前缀时推送；其余情况（第一块正文、前缀变了、流式已被飞书关掉）
+ * 不推，随后的整卡覆盖本来就带完整正文，最差只是这一段整段出现，所以推送失败不用补救。
+ */
+async function pushReplyDelta(sender: LarkSender, state: AgentStreamCardState, cardJson: Record<string, unknown>): Promise<void> {
+  const { streaming, replyText } = LarkSender.readTypewriterTarget(cardJson);
+  const onCard = state.replyOnCard;
+  if (!state.streamingOn || !streaming || !replyText || onCard === undefined) return;
+  if (replyText === onCard || !replyText.startsWith(onCard)) return;
+  state.sequence += 1;
+  if (await sender.streamCardElementContent(state.cardId, replyText, state.sequence)) state.replyOnCard = replyText;
+}
+
 /** 全量刷新流式卡（PUT 整卡）。仅允许在 enqueueCardOp 链内调用：与内部 inflight 链双重串行，直接并发调会撞 sequence。 */
 async function refreshAgentStreamCard(
   sessionKey: string,
@@ -2547,11 +2565,13 @@ async function refreshAgentStreamCard(
       if (closed) {
         // 关卡即终态：即使随后的 update 失败，也不能再把 streaming_mode 写回 true
         state.finished = true;
+        state.streamingOn = false;
       } else {
         // cardJson 已带 streaming_mode:false；close 失败仍继续全量 update，避免卡死
         log("WARN", `[StreamCard] close 失败仍继续 update session=${sessionKey} seq=${state.sequence}`);
       }
     }
+    await pushReplyDelta(sender, state, cardJson);
     state.sequence += 1;
     let failure: { code?: number; msg?: string } = {};
     let ok = await sender.updateStreamingCard(state.cardId, cardJson, state.sequence, (f) => { failure = f; });
@@ -2573,6 +2593,9 @@ async function refreshAgentStreamCard(
       state.updateFailures = 0;
       state.retryNotBefore = undefined;
       state.lastRefreshAt = Date.now();
+      const sent = LarkSender.readTypewriterTarget(cardJson);
+      state.streamingOn = sent.streaming;
+      state.replyOnCard = sent.replyText;
       if (opts.finish) {
         state.finished = true;
         rememberFinalizedStreamCard(state.cardId);

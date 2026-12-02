@@ -912,6 +912,15 @@ export class LarkSender {
   static readonly STREAM_TOOL_ID = "tool_panel";
   /** Hermes 流式卡：回复 markdown（仅此组件走 stream content 打字机） */
   static readonly STREAM_REPLY_ID = "reply_md";
+  /**
+   * 打字机上屏参数：每 30ms 出 2 个字。fast 策略下新文本到达时，没打完的旧文本立刻上屏，积压不会越攒越多，
+   * 排在打字后面的更新（页脚、工具面板、收口）延迟有上限。飞书要求流式期间参数保持不变，所以是常量。
+   */
+  static readonly STREAM_PRINT_CONFIG = {
+    print_frequency_ms: { default: 30 },
+    print_step: { default: 2 },
+    print_strategy: "fast",
+  } as const;
   /** 流式卡：未决问题题干（与 reply_md 分离，避免并卡 Duplicate ID） */
   static readonly STREAM_QUESTION_ID = "question_md";
   /** 流式卡：回合页脚（≤20 字符）；孤儿卡收口时要按这个 id 单独把它改写成「已中断」 */
@@ -1599,6 +1608,17 @@ export class LarkSender {
     };
   }
 
+  /**
+   * 从构建好的整卡 JSON 里读出打字机要用的两样东西：这一帧是否处于流式模式，以及 reply_md 元素当前的正文。
+   * 推送增量和整卡覆盖必须用同一份文字，所以从成品卡里取，而不是另外再算一遍。
+   */
+  static readTypewriterTarget(card: Record<string, unknown>): { streaming: boolean; replyText: string | undefined } {
+    const config = card.config as { streaming_mode?: boolean } | undefined;
+    const elements = (card.body as { elements?: Array<{ element_id?: string; content?: string }> } | undefined)?.elements ?? [];
+    const reply = elements.find((el) => el.element_id === LarkSender.STREAM_REPLY_ID);
+    return { streaming: config?.streaming_mode === true, replyText: reply?.content };
+  }
+
   /** 构建流式卡 JSON；会话横幅 + 时间线 segments */
   static buildStreamingCardJson(opts?: {
     status?: "streaming" | "completed" | "error";
@@ -1626,7 +1646,7 @@ export class LarkSender {
     buttons?: CardButton[];
     input?: CardInput;
     footer?: string;
-    /** 运行中的卡：页脚行带停止按钮，点击回传这份数据。有它整卡就不再是流式模式（流式期间点不了按钮） */
+    /** 运行中的卡：页脚行带停止按钮，点击回传这份数据 */
     stopValue?: Record<string, unknown>;
     /** @deprecated 旧卡末尾问题区；新卡用 segments 内联 question */
     questionText?: string;
@@ -1817,12 +1837,17 @@ export class LarkSender {
         }
       }
     }
-    const interactive = (opts?.buttons?.length ?? 0) > 0 || !!opts?.input || !!opts?.stopValue
-      || (segments ?? []).some((s) => s.type === "question" && ((s as { buttons?: CardButton[] }).buttons?.length || (s as { form?: QuestionMultiForm }).form));
+    const interactive = (opts?.buttons?.length ?? 0) > 0 || !!opts?.input;
+    // 打字机：时间线末尾是正文（正在写）才开流式；末尾是思考、工具，或卡上有问题块（正文就不是 reply_md）时关掉，右键、转发才可用
+    const tail = visibleSegments[visibleSegments.length - 1];
+    const typing = tail?.type === "reply" && tail.text.trim() !== ""
+      && !opts?.questionText?.trim() && !visibleSegments.some((s) => s.type === "question");
+    const streaming = status === "streaming" && typing && !interactive;
     const cardOf = (els: Record<string, unknown>[]): Record<string, unknown> => ({
       schema: "2.0",
       config: {
-        streaming_mode: status === "streaming" && !interactive,
+        streaming_mode: streaming,
+        ...(streaming ? { streaming_config: LarkSender.STREAM_PRINT_CONFIG } : {}),
         update_multi: true,
         width_mode: "fill",
         summary: { content: status === "streaming" ? "思考中…" : status === "completed" ? "已完成" : "出错" },

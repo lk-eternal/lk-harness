@@ -121,7 +121,7 @@ describe("运行中的页脚：模型 · 运行中… · 耗时", () => {
     expect(els.at(-1).element_id).toBe("turn_footer")
   })
 
-  it("运行中：页脚行右侧有灰色纯图标的停止按钮，点击回调 stop_turn；整卡因此不再是流式模式（流式期间按钮点不了）", async () => {
+  it("运行中：页脚行右侧有灰色纯图标的停止按钮，点击回调 stop_turn", async () => {
     seedCard()
     await updateAgentStreamCard(SESSION, reply("正在处理"), ch, CARD, MODEL)
     const card = updates.at(-1)!
@@ -134,7 +134,6 @@ describe("运行中的页脚：模型 · 运行中… · 耗时", () => {
       behaviors: [{ type: "callback", value: { kind: "stop_turn" } }],
     })
     expect(btn.text).toBeUndefined() // 纯图标
-    expect(card.config.streaming_mode).toBe(false)
   })
 
   it("收口后：页脚行里没有停止按钮", async () => {
