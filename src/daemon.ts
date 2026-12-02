@@ -3910,7 +3910,8 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
     }
     log("INFO", `[${rt.cfg.name}] 卡片停止点击 session=${hit.sessionKey} operator=${evt.operatorOpenId ?? "-"}`);
     const chatType = resolveCardActionChatType(rt, chatKey, evt.chatId);
-    handleCommand("/x", evt.messageId, chatKey, chatType, true, evt.operatorOpenId).catch((e: any) => log("ERROR", `卡片停止失败: ${e?.message ?? e}`));
+    // 流式卡自己会收口成「已中断」：不回写这张卡（fromCard），成功也不再另发结果（quiet），失败才发
+    handleCommand("/x", evt.messageId, chatKey, chatType, undefined, evt.operatorOpenId, true).catch((e: any) => log("ERROR", `卡片停止失败: ${e?.message ?? e}`));
     return { toast: { type: "info", content: "正在停止…" } };
   }
 
@@ -4330,7 +4331,7 @@ function commandQueueDir(): string | null {
   return ensureGlobalCommandsDir(APP_DATA_DIR);
 }
 
-function pushCommandToQueue(command: string, messageId: string, source: string, chatId?: string, chatType?: string, fromCard?: boolean, senderOpenId?: string, senderIsMainUser?: boolean): boolean {
+function pushCommandToQueue(command: string, messageId: string, source: string, chatId?: string, chatType?: string, fromCard?: boolean, senderOpenId?: string, senderIsMainUser?: boolean, quiet?: boolean): boolean {
   const queueDir = commandQueueDir();
   if (!queueDir) return false;
   const ts = Date.now();
@@ -4342,7 +4343,7 @@ function pushCommandToQueue(command: string, messageId: string, source: string, 
   } catch { /* ignore */ }
 
   try {
-    const data = JSON.stringify({ command, messageId, timestamp: ts, source, chatId, chatType, fromCard, senderOpenId, senderIsMainUser });
+    const data = JSON.stringify({ command, messageId, timestamp: ts, source, chatId, chatType, fromCard, senderOpenId, senderIsMainUser, quiet });
     const filename = `${ts}_${safeId}.fcmd`;
     const tmpPath = path.join(queueDir, filename + ".tmp");
     const finalPath = path.join(queueDir, filename);
@@ -4355,7 +4356,7 @@ function pushCommandToQueue(command: string, messageId: string, source: string, 
   } catch { return false; }
 }
 
-interface CmdEntry { id: string; command: string; messageId: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean }
+interface CmdEntry { id: string; command: string; messageId: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean }
 
 function getPendingCommands(): CmdEntry[] {
   const queueDir = commandQueueDir();
@@ -4366,7 +4367,7 @@ function getPendingCommands(): CmdEntry[] {
       try {
         const raw = fs.readFileSync(path.join(queueDir, f), "utf-8");
         const p = JSON.parse(raw);
-        return { id: f, command: p.command, messageId: p.messageId, chatId: p.chatId, chatType: p.chatType, fromCard: p.fromCard, senderOpenId: p.senderOpenId, senderIsMainUser: p.senderIsMainUser };
+        return { id: f, command: p.command, messageId: p.messageId, chatId: p.chatId, chatType: p.chatType, fromCard: p.fromCard, senderOpenId: p.senderOpenId, senderIsMainUser: p.senderIsMainUser, quiet: p.quiet };
       } catch { return null; }
     }).filter(Boolean) as CmdEntry[];
   } catch { return []; }
@@ -4384,7 +4385,7 @@ function claimCommand(fileId: string): Omit<CmdEntry, "id"> | null {
     const raw = fs.readFileSync(claimedPath, "utf-8");
     fs.unlinkSync(claimedPath);
     const p = JSON.parse(raw);
-    return { command: p.command, messageId: p.messageId, chatId: p.chatId, chatType: p.chatType, fromCard: p.fromCard, senderOpenId: p.senderOpenId, senderIsMainUser: p.senderIsMainUser };
+    return { command: p.command, messageId: p.messageId, chatId: p.chatId, chatType: p.chatType, fromCard: p.fromCard, senderOpenId: p.senderOpenId, senderIsMainUser: p.senderIsMainUser, quiet: p.quiet };
   } catch { return null; }
 }
 
@@ -4410,13 +4411,13 @@ function cleanExpiredCommands(): void {
   } catch { /* ignore */ }
 }
 
-async function handleCommand(text: string, messageId: string, chatId?: string, chatType?: string, fromCard?: boolean, senderOpenId?: string): Promise<void> {
+async function handleCommand(text: string, messageId: string, chatId?: string, chatType?: string, fromCard?: boolean, senderOpenId?: string, quiet?: boolean): Promise<void> {
   const trimmed = text.trim();
   const head = trimmed.split(/\s+/)[0]?.toLowerCase() ?? "";
   if (chatId && (head === "/stop" || head === "/x" || trimmed.toLowerCase() === "/restart")) {
     terminateSessionsByChat(chatId);
   }
-  pushCommandToQueue(trimmed, messageId, `daemon-${process.pid}`, chatId, chatType, fromCard, senderOpenId, isMainUserSender(chatId, senderOpenId));
+  pushCommandToQueue(trimmed, messageId, `daemon-${process.pid}`, chatId, chatType, fromCard, senderOpenId, isMainUserSender(chatId, senderOpenId), quiet);
 }
 
 // ── HTTP Server ──────────────────────────────────────────

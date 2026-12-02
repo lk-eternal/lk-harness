@@ -47,6 +47,12 @@ describe("叫停入口", () => {
     expect(body).not.toContain("clearSessionQueue")
   })
 
+  it("/x、/stop 停成功的结果回复都走 replyStopped（受 quiet 控制），不直接 reply(true, ✅…)", () => {
+    const body = sliceFrom(managerSrc, 'case "/x":', 'case "/f":')
+    expect(body).toMatch(/const replyStopped = \(msg: string\) => \(claimed\.quiet \?/)
+    expect(body).not.toMatch(/reply\(true, [^\n]*✅/)
+  })
+
   it("桌面端会话列表、对话页的「停止」（agent:stop-session）：同一条路", () => {
     const body = sliceFrom(managerSrc, 'ipcMain.handle("agent:stop-session"', 'ipcMain.handle("agent:send-queued-now"')
     expect(body).toMatch(/await stopSessionByUser\(sessionKey, \{ clearQueue \}\)/)

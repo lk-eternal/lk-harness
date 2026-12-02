@@ -1259,12 +1259,12 @@ async function checkAndExecutePendingCommands(): Promise<void> {
   if (!cmds || cmds.length === 0) return
 
   for (const cmd of cmds) {
-    let claimed: { command: string; messageId: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean } | null
+    let claimed: { command: string; messageId: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean } | null
     try {
       const claimRes = await httpPost(`http://127.0.0.1:${lock.port}/commands/claim`, { id: cmd.id }) as
-        { ok: boolean; command?: string; messageId?: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean }
+        { ok: boolean; command?: string; messageId?: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean }
       if (!claimRes.ok) continue
-      claimed = { command: claimRes.command!, messageId: claimRes.messageId!, chatId: claimRes.chatId, chatType: claimRes.chatType, fromCard: claimRes.fromCard, senderOpenId: claimRes.senderOpenId, senderIsMainUser: claimRes.senderIsMainUser }
+      claimed = { command: claimRes.command!, messageId: claimRes.messageId!, chatId: claimRes.chatId, chatType: claimRes.chatType, fromCard: claimRes.fromCard, senderOpenId: claimRes.senderOpenId, senderIsMainUser: claimRes.senderIsMainUser, quiet: claimRes.quiet }
     } catch { continue }
 
     const rawCmd = claimed.command.trim()
@@ -1297,6 +1297,8 @@ async function checkAndExecutePendingCommands(): Promise<void> {
         case "/x":
         case "/stop": {
           const clearQueue = cmdTokens.slice(1).some((t) => t === "-c" || t === "--clear")
+          // quiet：来源（流式卡的停止按钮）自己已有反馈，停成功就不再回结果；没停成的仍回
+          const replyStopped = (msg: string) => (claimed.quiet ? Promise.resolve() : reply(true, msg))
           const sessionKey = cmdSessionKey
             ?? (routingSession && projectIdFromSessionKey(routingSession) ? routingSession : undefined)
           const sessions = getSessionAgentList()
@@ -1308,11 +1310,12 @@ async function checkAndExecutePendingCommands(): Promise<void> {
           if (matchedKey) {
             const { dropped } = await stopSessionByUser(matchedKey, { clearQueue })
             const cleared = clearQueue ? dropped : 0
-            await reply(true, cleared > 0 ? `✅ 已停止当前对话（已清除 ${cleared} 条排队消息）` : "✅ 已停止当前对话")
+            await replyStopped(cleared > 0 ? `✅ 已停止当前对话（已清除 ${cleared} 条排队消息）` : "✅ 已停止当前对话")
           } else if (isAdmin) {
             const wasRunning = activeAgentSessionCount() > 0
             await stopAgent()
-            await reply(true, wasRunning ? "✅ 已停止" : "❌ 当前没有进行中的对话")
+            if (wasRunning) await replyStopped("✅ 已停止")
+            else await reply(true, "❌ 当前没有进行中的对话")
           } else {
             await reply(false, "❌ 当前没有进行中的对话")
           }

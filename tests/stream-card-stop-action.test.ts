@@ -80,7 +80,9 @@ describe("流式卡停止按钮：谁点有效", () => {
     expect(r.toast).toMatchObject({ type: "info", content: "正在停止…" })
     const cmds = commandFiles()
     expect(cmds).toHaveLength(1)
-    expect(cmds[0]).toMatchObject({ command: "/x", messageId: MESSAGE, fromCard: true, senderOpenId: OWNER })
+    // 不回写这张流式卡（fromCard 不设），停成功也不另发结果（quiet）
+    expect(cmds[0]).toMatchObject({ command: "/x", messageId: MESSAGE, senderOpenId: OWNER, quiet: true })
+    expect(cmds[0].fromCard).toBeFalsy()
   })
 
   it("主用户点（不是提问者）：放行", async () => {
