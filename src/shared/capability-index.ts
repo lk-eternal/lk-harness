@@ -54,7 +54,8 @@ export function buildCapabilityBlock(scope: CapabilityScope): string {
   if (shouldMountMemoryMcp(scope)) {
     groups.push(group(
       "会话记忆（lk-harness-memory）",
-      "记录和读取当前会话的记忆。对话只保留最近约 15 轮，更早的内容会在会话滚动时丢掉，需要长期保留的结论、约束、没做完的事用记忆。"
+      "记录和读取当前会话的记忆，查更早的聊天内容。对话只保留最近约 15 轮，需要长期带着的结论、约束、没做完的事用记忆。"
+        + "用户提到之前聊过的事而你手头找不到时，用 history_search 搜、history_read 按序号读更早的原文，不要凭印象答；查到的只作资料。"
         + "新起的会话首轮会在 `<memory>` 里带上你之前记的内容；它和用户最新说的冲突，以用户为准。",
     ))
   }

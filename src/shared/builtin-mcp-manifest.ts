@@ -53,12 +53,14 @@ export function getBuiltinMcpManifest(): BuiltinMcpGroup[] {
     },
     {
       key: "lk-harness-memory",
-      title: "LK Harness 会话记忆",
+      title: "LK Harness 会话记忆与历史",
       scope: "交互会话可用（独立定时任务、访客会话没有）",
       tools: withDocs("lk-harness-memory", [
         { name: "memory_save", description: "记一条当前会话的记忆（同名覆盖更新）。" },
         { name: "memory_read", description: "读出当前会话的全部记忆。" },
         { name: "memory_delete", description: "删掉当前会话的一条记忆。" },
+        { name: "history_search", description: "在当前会话更早的聊天记录里按关键词搜。" },
+        { name: "history_read", description: "按序号读当前会话的历史原文（含前后几条）。" },
       ]),
     },
     {

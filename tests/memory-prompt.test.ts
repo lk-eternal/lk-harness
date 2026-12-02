@@ -70,6 +70,7 @@ describe("提示词里的「会话记忆」组跟着工具挂载走", () => {
     (_n, ctx) => {
       const t = protocol(ctx)
       expect(t).not.toContain("memory_save")
+      expect(t).not.toContain("history_search")
       expect(t).not.toContain("lk-harness-memory")
     },
   )
@@ -92,10 +93,12 @@ describe("提示词里的「会话记忆」组跟着工具挂载走", () => {
     }
   })
 
-  it("会话记忆组把关键规则交代清楚：只保留约 15 轮、记忆随首轮带入、用户最新说法优先", () => {
+  it("会话记忆组把关键规则交代清楚：只保留约 15 轮、更早的用 history_search 查、记忆随首轮带入、用户最新说法优先", () => {
     const t = protocol(MAIN)
     const part = t.slice(t.indexOf(MEMORY_GROUP))
     expect(part).toContain("最近约 15 轮")
+    expect(part).toContain("history_search")
+    expect(part).toContain("history_read")
     expect(part).toContain("首轮")
     expect(part).toContain("以用户为准")
   })

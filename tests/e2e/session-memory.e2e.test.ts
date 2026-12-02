@@ -9,6 +9,7 @@
 import * as fs from "node:fs"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { readSessionMemory, saveSessionMemory } from "../../src/shared/session-memory"
+import { appendMirrorRows } from "../../src/shared/session-mirror"
 import { sessionMemoryPath } from "../../src/shared/session-entry-paths"
 import { startIsolatedDaemon, type IsolatedDaemon } from "../helpers/isolated-daemon"
 
@@ -40,9 +41,9 @@ const call = async (invoker: string | undefined, tool: string, args: Record<stri
 }
 
 describe("会话记忆工具（/mcp-memory）", () => {
-  it("暴露 memory_save / memory_read / memory_delete 三个工具", async () => {
+  it("暴露 memory_save / memory_read / memory_delete 三个记忆工具，和 history_search / history_read 两个历史工具", async () => {
     const r = await rpc(d.sessionKey, "tools/list")
-    expect((r.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual(["memory_delete", "memory_read", "memory_save"])
+    expect((r.tools as Array<{ name: string }>).map((t) => t.name).sort()).toEqual(["history_read", "history_search", "memory_delete", "memory_read", "memory_save"])
   })
 
   it("记 → 读 → 覆盖 → 删：落在调用者会话的 memory.json，Electron 的读法能读到", async () => {
@@ -85,5 +86,46 @@ describe("会话记忆工具（/mcp-memory）", () => {
     expect(full).toContain("[memory_failed]")
     expect(full).toContain("memory_delete")
     expect(readSessionMemory(d.dataDir, d.sessionKey)).toHaveLength(20)
+  })
+})
+
+describe("历史查询工具（同一个端点）", () => {
+  const seed = () => appendMirrorRows(d.dataDir, d.sessionKey, [
+    { role: "user", text: "排课的幂等键用 courseScheduleId", at: new Date(2026, 10, 20, 10, 0, 0).getTime(), sender_open_id: "ou_a", sender_name: "李安" },
+    { role: "assistant", text: "好，幂等键就用 courseScheduleId 加学号。" },
+    { role: "user", text: "再看看回调重试", sender_name: "陈禄江" },
+  ])
+
+  it("Electron 一侧记的镜像，daemon 的 history_search / history_read 查得到（两边认同一个文件）", async () => {
+    seed()
+    const found = await call(d.sessionKey, "history_search", { query: "幂等键" })
+    expect(found).toContain("命中 2 条")
+    expect(found).toContain('<message n="1" at="2026-11-20 10:00:00" from="user" sender="ou_a" name="李安">')
+    expect(found).toMatch(/<message n="2" at="[\d-]+ [\d:]+" from="assistant">/)
+
+    const around = await call(d.sessionKey, "history_read", { n: 2, before: 1, after: 1 })
+    expect(around).toContain("下面是序号 1～3，你要看的是 2")
+    expect(around).toContain('name="陈禄江"')
+    expect(around).toContain("再看看回调重试")
+  })
+
+  it("历史属于调用者的会话：别的会话查不到", async () => {
+    seed()
+    const other = `ch_test|app_main::${d.dataDir}\\elsewhere`
+    expect(await call(other, "history_search", { query: "幂等键" })).toBe("当前会话还没有历史记录。")
+    expect(await call(other, "history_read", { n: 1 })).toBe("当前会话还没有历史记录。")
+  })
+
+  it("没有调用者会话头：拒绝，不会读到哪个会话的历史", async () => {
+    seed()
+    expect(await call(undefined, "history_search", { query: "幂等键" })).toContain("[history_failed] 没有识别到调用者所在的会话")
+    expect(await call(undefined, "history_read", { n: 1 })).toContain("[history_failed]")
+  })
+
+  it("序号不在历史里：把现有范围交给 AI", async () => {
+    seed()
+    const r = await call(d.sessionKey, "history_read", { n: 99 })
+    expect(r).toContain("[history_failed] 序号 99 不在历史里")
+    expect(r).toContain("序号 1～3")
   })
 })

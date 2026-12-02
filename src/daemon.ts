@@ -4596,7 +4596,7 @@ function createScheduleMcpServer(): McpServer {
 
 /** 会话记忆：交互会话挂载（见 buildBuiltinMcpServers），记忆永远属于调用者所在的会话 */
 function createMemoryMcpServer(): McpServer {
-  const s = new McpServer({ name: "lk-harness-memory", version: PKG_VERSION, description: "会话记忆 – 记录和读取当前会话的记忆" });
+  const s = new McpServer({ name: "lk-harness-memory", version: PKG_VERSION, description: "会话记忆与历史 – 记录和读取当前会话的记忆，查当前会话更早的聊天内容" });
   registerMemoryTools(s, APP_DATA_DIR, getMcpInvokerSessionKey);
   return s;
 }

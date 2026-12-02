@@ -91,7 +91,7 @@ function searchable(item: AppChatItem): { kind: ChatSearchKind; text: string } |
   }
 }
 
-function snippetAround(flat: string, at: number): string {
+export function snippetAround(flat: string, at: number): string {
   const start = Math.max(0, at - SNIPPET_LEAD_CHARS);
   const end = start + SNIPPET_CHARS;
   return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;

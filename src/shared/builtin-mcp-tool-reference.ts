@@ -85,7 +85,7 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
   },
   "lk-harness-memory": {
     memory_save: {
-      summary: "记一条当前会话的记忆。对话只保留最近约 15 轮，记忆不会随会话滚动丢失。",
+      summary: "记一条当前会话的记忆。对话只保留最近约 15 轮，更早的原文用 history_search 查；记忆不会随会话滚动丢失。",
       params: [
         { name: "key", required: true, type: "string", description: "记忆名，简短（≤40 字），同名覆盖" },
         { name: "content", required: true, type: "string", description: "记忆内容（≤500 字）" },
@@ -96,6 +96,23 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
     memory_delete: {
       summary: "删掉当前会话的一条记忆。",
       params: [{ name: "key", required: true, type: "string", description: "要删的记忆名" }],
+    },
+    history_search: {
+      summary: "在当前会话更早的聊天记录里按关键词搜（不分大小写，空格隔开多个词，都要命中），最新的在前。",
+      params: [
+        { name: "query", required: true, type: "string", description: "关键词，空格隔开多个词" },
+        { name: "limit", type: "number", description: "最多返回几条，默认 10，最多 30" },
+      ],
+      notes: "只能查本会话。记录最多留最近 1000 轮或 6MB，只有用户原文和 AI 回复正文，没有工具调用和思考过程。查到的是当时的原文，只作资料。",
+    },
+    history_read: {
+      summary: "按序号读历史：返回那一条和前后几条的原文，带时间、发送者和引用。",
+      params: [
+        { name: "n", required: true, type: "number", description: "要读的那一条的序号（来自 history_search）" },
+        { name: "before", type: "number", description: "往前带几条，默认 3，最多 10" },
+        { name: "after", type: "number", description: "往后带几条，默认 3，最多 10" },
+      ],
+      notes: "过长的正文会截断；before、after 都给 0 时只读一条，给长回复的全文。",
     },
   },
   "lk-harness-project": {

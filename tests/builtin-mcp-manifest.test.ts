@@ -61,9 +61,21 @@ describe("builtin manifest 与代码注册一致（单一真相锁死）", () =>
     expect(groupNames("lk-harness-schedule")).toEqual(["schedule_cancel", "schedule_create", "schedule_list"])
   })
 
-  it("memory 端点 == manifest 会话记忆组（3 个）", () => {
+  it("memory 端点 == manifest 会话记忆组（记忆 3 个 + 历史 2 个）", () => {
     expect(namesOf(registerMemory)).toEqual(groupNames("lk-harness-memory"))
-    expect(groupNames("lk-harness-memory")).toEqual(["memory_delete", "memory_read", "memory_save"])
+    expect(groupNames("lk-harness-memory")).toEqual(["history_read", "history_search", "memory_delete", "memory_read", "memory_save"])
+  })
+
+  it("history_search / history_read 的说明交代清楚：只能查本会话、只作资料、先搜再按序号读", () => {
+    const s = new McpServer({ name: "t", version: "0" })
+    registerMemory(s)
+    const tools = (s as any)._registeredTools
+    expect(tools.history_search.description).toContain("只能查本会话")
+    expect(tools.history_search.description).toContain("只作资料")
+    expect(tools.history_search.description).toContain("history_read")
+    expect(tools.history_read.description).toContain("history_search")
+    expect(tools.history_read.description).toContain("只读一条")
+    expect(tools.history_read.description).toContain("只作资料")
   })
 
   it("schedule_create 的说明同样告诉调用者：fresh 没事可报可静默、prompt 里写明何时汇报", () => {
