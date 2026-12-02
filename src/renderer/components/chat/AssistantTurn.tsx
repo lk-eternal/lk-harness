@@ -6,6 +6,7 @@ import { MessageTime } from "./ItemViews"
 import Markdown, { CopyButton } from "./Markdown"
 import { PathText } from "./PathLink"
 import { groupSegments, summarizeGroup, type GroupSummary, type ProcessSegment } from "./segment-groups"
+import { useTypedItem } from "./useTypedItem"
 
 function fmtMs(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`
@@ -161,8 +162,11 @@ function lastStreamedIndex(segments: AppChatSegment[]): number {
   return -1
 }
 
-/** renderInline：画这个回合里引用的那条记录（问题、图片、文件）；找不到记录时什么都不画 */
-export default function AssistantTurn({ item, renderInline }: { item: AppChatAssistantItem; renderInline: (itemId: string) => ReactNode }) {
+/**
+ * 只管展示：item.segments 就是要显示出来的部分；typing 为真表示文字还在逐字显示，页脚先不出。
+ * renderInline：画这个回合里引用的那条记录（问题、图片、文件）；找不到记录时什么都不画
+ */
+export function AssistantTurnView({ item, typing, renderInline }: { item: AppChatAssistantItem; typing: boolean; renderInline: (itemId: string) => ReactNode }) {
   // 任务清单画在输入框上方（TodoStrip），不在回合里；先滤掉，免得它把前后的思考/工具行拆开
   const segments = item.segments.filter((s) => s.type !== "todos")
   const last = lastStreamedIndex(segments)
@@ -195,7 +199,12 @@ export default function AssistantTurn({ item, renderInline }: { item: AppChatAss
       {!item.finished && segments.length === 0 && (
         <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>
       )}
-      {item.finished && <TurnFooter item={item} replyText={replyText} />}
+      {item.finished && !typing && <TurnFooter item={item} replyText={replyText} />}
     </div>
   )
+}
+
+export default function AssistantTurn({ item, renderInline }: { item: AppChatAssistantItem; renderInline: (itemId: string) => ReactNode }) {
+  const typed = useTypedItem(item)
+  return <AssistantTurnView item={typed.item} typing={typed.typing} renderInline={renderInline} />
 }

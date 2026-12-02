@@ -259,6 +259,20 @@ function MobileItemListBody({
     return () => observer.disconnect()
   }, [listMounted])
 
+  // 内容长高时贴着底部的要跟着滚：回合里的文字逐字显示、图片加载出来，都不经过 items 变化，也不触发滚动事件
+  const contentRef = useRef<HTMLDivElement>(null)
+  const hasItems = items.length > 0
+  useEffect(() => {
+    const el = containerRef.current
+    const content = contentRef.current
+    if (!el || !content || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => {
+      if (stickRef.current) el.scrollTo({ top: el.scrollHeight })
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [listMounted, hasItems])
+
   if (loading && items.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center gap-2 text-xs text-fg-muted">
@@ -369,7 +383,7 @@ function MobileItemListBody({
             )}
           </div>
         ) : (
-          <div className="mx-auto flex max-w-2xl flex-col gap-4 pb-2">
+          <div ref={contentRef} className="mx-auto flex max-w-2xl flex-col gap-4 pb-2">
             {hasMore && (
               <button
                 type="button"

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ArrowDown, Loader2, MessageCircle } from "lucide-react"
 import { inlinedItemIds, type AppChatItem } from "../../../shared/app-chat-types"
 import { useKeepScrollOnPrepend } from "../../hooks/useKeepScrollOnPrepend"
@@ -80,8 +80,22 @@ function EmptyChat({ workspaceName, projectName }: { workspaceName?: string; pro
 
 export default function ChatItemList({ items, loading, hasMore, loadingEarlier, onLoadEarlier, busy, workspaceName, projectName, onAnswer, onCommand, search }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
   const { sentinelRef, atBottom, stickRef, scrollToBottom } = useStickToBottom(scrollRef, [items])
   const waiting = busy && items.length > 0 && items[items.length - 1].kind === "user"
+
+  // 内容长高时贴着底部的要跟着滚：回合里的文字逐字显示、图片加载出来，都不经过 items 变化，
+  // 只靠 items 触发的话，哨兵被顶出视口会被当成用户上翻，贴底就此丢了。贴底在绘制前做完，哨兵不会闪出视口
+  useEffect(() => {
+    const scroll = scrollRef.current
+    const content = contentRef.current
+    if (!scroll || !content || typeof ResizeObserver === "undefined") return
+    const observer = new ResizeObserver(() => {
+      if (stickRef.current) scroll.scrollTop = scroll.scrollHeight
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [stickRef])
 
   // 往前加载一页是把记录插在顶部，要保住用户正在看的位置
   const keepScroll = useKeepScrollOnPrepend(scrollRef, items)
@@ -134,7 +148,7 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={scrollRef} className="h-full overflow-y-auto px-6 py-4">
-        <div className="mx-auto flex min-h-full max-w-3xl flex-col gap-4">
+        <div ref={contentRef} className="mx-auto flex min-h-full max-w-3xl flex-col gap-4">
           {loading && items.length === 0 && <p className="text-center text-xs text-fg-faint">加载中…</p>}
           {!loading && items.length === 0 && <EmptyChat workspaceName={workspaceName} projectName={projectName} />}
           {hasMore && items.length > 0 && (

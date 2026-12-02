@@ -2,13 +2,14 @@ import { createElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import type { AppChatAssistantItem, AppChatSegment } from "../src/shared/app-chat-types"
-import AssistantTurn from "../src/renderer/components/chat/AssistantTurn"
+import AssistantTurn, { AssistantTurnView } from "../src/renderer/components/chat/AssistantTurn"
 import { formatFullTime, formatMessageTime } from "../src/renderer/time-ago"
 
 const base: AppChatAssistantItem = { id: "a1", kind: "assistant", ts: 1_700_000_000_000, segments: [], finished: true }
 
+/** 展示层：文字已经显示完（typing=false），验证折叠、转圈、页脚这些展示规则 */
 const render = (segments: AppChatSegment[], finished = true, renderInline: (itemId: string) => ReactNode = () => null) =>
-  renderToStaticMarkup(createElement(AssistantTurn, { item: { ...base, segments, finished }, renderInline }))
+  renderToStaticMarkup(createElement(AssistantTurnView, { item: { ...base, segments, finished }, typing: false, renderInline }))
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
 
@@ -134,8 +135,8 @@ describe("AssistantTurn 内联记录", () => {
 describe("AssistantTurn 页脚", () => {
   const TS = base.ts
   const DONE = TS + 129_000
-  const renderItem = (over: Partial<AppChatAssistantItem>) =>
-    renderToStaticMarkup(createElement(AssistantTurn, { item: { ...base, ...over }, renderInline: () => null }))
+  const renderItem = (over: Partial<AppChatAssistantItem>, typing = false) =>
+    renderToStaticMarkup(createElement(AssistantTurnView, { item: { ...base, ...over }, typing, renderInline: () => null }))
 
   it("正常完成：模型 · 耗时 2m9s · 完成时间（没有状态项）", () => {
     const html = renderItem({ modelLabel: "gpt-5.5", finishedAt: DONE })
@@ -176,10 +177,39 @@ describe("AssistantTurn 页脚", () => {
     expect(t).not.toContain("gpt-5.5")
   })
 
+  it("回合已收口但文字还在逐字显示：页脚先不出，显示完才出", () => {
+    expect(text(renderItem({ finishedAt: DONE, modelLabel: "gpt-5.5" }, true))).not.toContain("耗时")
+    expect(text(renderItem({ finishedAt: DONE, modelLabel: "gpt-5.5" }, false))).toContain("耗时")
+  })
+
   it("有回复正文时页脚末尾是复制按钮", () => {
     const html = renderItem({ finishedAt: DONE, segments: [{ type: "reply", text: "你好" }] })
     expect(html).toContain("你好")
     // 复制按钮在页脚最后一个元素，位于完成时间之后
     expect(html.lastIndexOf("耗时")).toBeLessThan(html.lastIndexOf("button"))
+  })
+})
+
+/**
+ * 逐字显示的起点：静态渲染只有首帧，正好验证「从哪开始显示」。
+ * 已结束的回合（历史记录）一次显示全部；进行中的回合从头开始，回合卡创建时就带着第一块内容，不能当成已显示的。
+ */
+describe("AssistantTurn 逐字显示的首帧", () => {
+  const firstFrame = (segments: AppChatSegment[], finished: boolean) =>
+    text(renderToStaticMarkup(createElement(AssistantTurn, { item: { ...base, segments, finished }, renderInline: () => null })))
+
+  it("已结束的回合：文字一次显示全部，不重放", () => {
+    expect(firstFrame([{ type: "reply", text: "完整的回答" }], true)).toContain("完整的回答")
+  })
+
+  it("进行中的回合：文字从头开始显示，首帧还没有文字", () => {
+    const t = firstFrame([{ type: "reply", text: "刚到的整块回答" }], false)
+    expect(t).not.toContain("刚到的整块回答")
+    expect(t).toContain("Agent 正在处理")
+  })
+
+  it("进行中的回合只有工具、没有文字：工具照常出现，不等进度", () => {
+    const t = firstFrame([{ type: "tools", tools: [{ name: "grep", status: "running", summary: "TODO" }] }], false)
+    expect(t).toContain("grep")
   })
 })
