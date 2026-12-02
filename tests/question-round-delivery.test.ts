@@ -26,7 +26,7 @@ const h = vi.hoisted(() => {
 })
 
 import {
-  activeSessionMap, agentStreamCards, cardQuestionMap, channels, collectFreshAndTrack, deliverReadyQuestionAnswers, handleCardAction,
+  activeSessionMap, agentStreamCards, cardQuestionMap, channels, collectFreshAndTrack, deliverReadyQuestionAnswers, endQuestionRound, handleCardAction,
   pushMessage, questionRounds, rememberStreamCardQuestion, sealActiveStreamCardOnDelivery,
 } from "../src/daemon.js"
 import { clearAllQueueMessages, getQueueMessages, initFileQueue } from "../src/file-queue.js"
@@ -216,6 +216,50 @@ describe("这一轮已经结束", () => {
     endRound()
     expect(queued()).toHaveLength(2)
     expect(queued()).toEqual(expect.arrayContaining(["问题 1：用哪个库？\n回答：A", "问题 1：要不要加测试？\n回答：要"]))
+  })
+})
+
+describe("用户叫停这一轮：被叫停的 Agent 不会再确认这一轮，叫停本身要结束它", () => {
+  it("叫停前已经选完的答案：叫停时交出，登记摘掉", async () => {
+    const messageId = seedLiveCard(inRound(SESSION, FIRST))
+    await pick(messageId, "q_first", "B")
+    expect(queued()).toEqual([])
+
+    endQuestionRound(SESSION)
+    expect(queued()).toEqual(["问题 1：用哪个库？\n回答：B"])
+    expect(cardQuestionMap.has(messageId)).toBe(false)
+  })
+
+  it("叫停时还有题没选完：先不交；叫停后再选完，立刻交出，不再提示等 AI 说完", async () => {
+    const messageId = seedLiveCard(inRound(SESSION, FIRST, SECOND))
+    await pick(messageId, "q_first", "B")
+    endQuestionRound(SESSION)
+    expect(queued()).toEqual([])
+
+    const last = await pick(messageId, "q_second", "要")
+    expect(last.toast.content).toBe("已全部选择，正在通知 Agent")
+    expect(queued()).toEqual(["问题 1：用哪个库？\n回答：B\n\n问题 2：要不要加测试？\n回答：要"])
+  })
+
+  it("叫停后他打字：已选的答案先交出，没选的题关掉，然后才是他的文字", async () => {
+    const messageId = seedLiveCard(inRound(SESSION, FIRST, SECOND))
+    await pick(messageId, "q_first", "B")
+    endQuestionRound(SESSION)
+
+    typeText("用 B，别的你定")
+    await vi.waitFor(() => expect(cardQuestionMap.has(messageId)).toBe(false))
+
+    expect(queued()).toEqual(["问题 1：用哪个库？\n回答：B\n\n问题 2：要不要加测试？\n[用户未作答, 系统已自动关闭]", "用 B，别的你定"])
+  })
+
+  it("叫停之后 Agent 新发的题是新的一轮，不沿用被叫停那一轮的编号", () => {
+    const [stopped] = inRound(SESSION, FIRST)
+    endQuestionRound(SESSION)
+    const [fresh] = inRound(SESSION, SECOND)
+
+    expect(fresh.round).not.toBe(stopped.round)
+    expect(questionRounds.isEnded(SESSION, stopped.round)).toBe(true)
+    expect(questionRounds.isEnded(SESSION, fresh.round)).toBe(false)
   })
 })
 

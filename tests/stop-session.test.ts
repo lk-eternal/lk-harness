@@ -45,6 +45,7 @@ function setup(opts: {
     }),
     normalizeKey: (k) => (k ?? "").toLowerCase(),
     stopAgent: vi.fn(async () => { events.push("stop") }),
+    endTurn: vi.fn(async () => true),
     log: vi.fn(),
   }
   return { deps, events }
@@ -123,6 +124,34 @@ describe("stopSessionFlow：clearQueue 连排队中的一起清", () => {
   })
 })
 
+describe("stopSessionFlow：停完再结束这一轮（卡上没答的题才交得出答案）", () => {
+  it("顺序：丢已投递的 → 停 Agent → 结束这一轮，结束的是被叫停的那个会话", async () => {
+    const { deps, events } = setup()
+    deps.endTurn = vi.fn(async () => { events.push("end-turn"); return true })
+    await stopSessionFlow(KEY, deps)
+    expect(events).toEqual(["delete:c1", "stop", "end-turn"])
+    expect(deps.endTurn).toHaveBeenCalledWith(KEY)
+  })
+
+  it("没有已投递的消息、带 clearQueue：也要结束这一轮", async () => {
+    const plain = setup({ queue: [msg("p1", "pending")] })
+    await stopSessionFlow(KEY, plain.deps)
+    expect(plain.deps.endTurn).toHaveBeenCalledTimes(1)
+
+    const cleared = setup()
+    await stopSessionFlow(KEY, cleared.deps, { clearQueue: true })
+    expect(cleared.deps.endTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it("通知不到 daemon：不挡住停止，返回值照常，并留一条警告", async () => {
+    const { deps, events } = setup()
+    deps.endTurn = vi.fn(async () => false)
+    expect(await stopSessionFlow(KEY, deps)).toEqual({ dropped: 1 })
+    expect(events).toEqual(["delete:c1", "stop"])
+    expect(deps.log).toHaveBeenCalledWith("WARN", expect.stringContaining("结束这一轮"))
+  })
+})
+
 // ── 和真实队列一起：把用户看到的「停了又重做」在数据层复现出来 ─────────────────────
 
 describe("真实文件队列：叫停后不再重投", () => {
@@ -144,6 +173,7 @@ describe("真实文件队列：叫停后不再重投", () => {
       deleteMessage: async (fileId) => deleteFileQueueMessage(fileId),
       normalizeKey: (k) => k ?? "",
       stopAgent: async () => { events.push("stop") },
+      endTurn: async () => true,
       log: () => undefined,
     }
   }

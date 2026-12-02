@@ -1012,9 +1012,17 @@ function confirmSessionDone(sessionKey: string): number {
     log("INFO", `完成确认: 删除 ${done.length} 条队列消息, DONE 表情 ${ids.length} 条, session=${sessionKey}`);
   }
   onTaskSessionConfirmed(sessionKey, done);
+  endQuestionRound(sessionKey);
+  return done.length;
+}
+
+/**
+ * 这一轮结束了：这一轮问的题此后都算已结束，选完的答案此时交给 Agent。
+ * 触发有两个：这一批消息处理完（confirmSessionDone），用户叫停（/turn-stopped，叫停流程已经丢了已投递的消息，这里不碰队列）。
+ */
+function endQuestionRound(sessionKey: string): void {
   questionRounds.end(sessionKey);
   deliverReadyQuestionAnswers(sessionKey);
-  return done.length;
 }
 
 // ── Agent-Poll 生命周期追踪 ─────────────────────────────────
@@ -3671,7 +3679,7 @@ async function handleOrphanStreamQuestionAction(
 }
 
 // 测试入口：卡片回调是个有状态的状态机（提交 / 作答），要在测试里连同它读写的卡片状态一起驱动
-export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, deliverReadyQuestionAnswers, rememberStreamCardQuestion, withdrawStreamQuestions, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
+export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
 
 /** 卡片按钮点击回调；返回值作为 card.action.trigger 响应（toast + 更新卡片） */
 async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): Promise<unknown> {
@@ -4705,6 +4713,15 @@ function startHttpServer(): Promise<number> {
           const ok = deleteFileQueueMessage(fileId);
           if (ok && view?.messageId && view.sessionKey) dropQueuedAppItems(view.sessionKey, [view.messageId]);
           json(res, { ok, queueLength: getFileQueueLength() });
+          return;
+        }
+
+        if (method === "POST" && pathname === "/turn-stopped") {
+          const body = JSON.parse(await readBody(req));
+          const { sessionKey } = body as { sessionKey?: string };
+          if (!sessionKey) { json(res, { ok: false, error: "sessionKey required" }, 400); return; }
+          endQuestionRound(normalizeSessionKey(sessionKey) || sessionKey);
+          json(res, { ok: true });
           return;
         }
 

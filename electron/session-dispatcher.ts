@@ -482,6 +482,18 @@ export async function deleteQueueMessage(fileId: string): Promise<boolean> {
   }
 }
 
+/** 通知 daemon 这个会话的这一轮被叫停了（结束问题轮次，选完的答案此时交出） */
+async function endTurnAfterStop(sessionKey: string): Promise<boolean> {
+  const lock = cachedLock()
+  if (!lock?.port) return false
+  try {
+    const res = await httpPost(`http://127.0.0.1:${lock.port}/turn-stopped`, { sessionKey }, 5000) as { ok?: boolean }
+    return res?.ok ?? false
+  } catch {
+    return false
+  }
+}
+
 /**
  * 重置会话：丢掉已投递给旧 Agent 的消息 → 停 Agent → 清上下文。顺序和为什么要丢，见 reset-session.ts。
  * 所有「重置」入口（/reset 指令、AI 的 manage_agent reset、会话管理页）都走这一个，别各自拼停止 + 清上下文。
@@ -508,6 +520,7 @@ export function stopSessionByUser(sessionKey: string, opts?: { clearQueue?: bool
     deleteMessage: deleteQueueMessage,
     normalizeKey: normalizeSessionKey,
     stopAgent: stopSessionAgent,
+    endTurn: endTurnAfterStop,
     log: (level, msg) => broadcastLog(`[Stop] ${msg}`, level),
   }, opts)
 }

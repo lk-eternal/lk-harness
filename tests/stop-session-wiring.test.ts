@@ -30,6 +30,13 @@ describe("stopSessionByUser 的真实接线", () => {
     expect(body).toMatch(/stopAgent:\s*stopSessionAgent\b/)
     expect(body).toMatch(/\},\s*opts\)/)
   })
+
+  it("结束这一轮：通知 daemon 的 /turn-stopped，会话键放在 sessionKey 字段（daemon 端点读的就是这个名字）", () => {
+    expect(dispatcherSrc).toMatch(/stopSessionFlow\(sessionKey, \{[\s\S]*?endTurn:\s*endTurnAfterStop\b/)
+    const body = sliceFrom(dispatcherSrc, "async function endTurnAfterStop(", "\n}\n")
+    expect(body).toContain("/turn-stopped")
+    expect(body).toMatch(/\{ sessionKey \}/)
+  })
 })
 
 describe("叫停入口", () => {
