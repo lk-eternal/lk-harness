@@ -302,6 +302,12 @@ export const SDK_LAUNCH_TIMEOUT_MS = 45_000
 export const SDK_RESUME_HEDGE_MS = 6_000
 /** 没指定模型（空或 "auto"）时 SDK Agent 用的默认模型；Cursor 下线旧模型时只改这一处 */
 const SDK_DEFAULT_MODEL = "composer-2.5"
+
+function sdkModelOrDefault(model: string | undefined): string {
+  const id = model?.trim()
+  return id && id !== "auto" ? id : SDK_DEFAULT_MODEL
+}
+
 const REATTACH_PROBE_MS = 1500
 
 async function tryReattachActiveRun(
@@ -1143,13 +1149,12 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
       initCarryoverStore(app.getPath("userData"))
     } catch { /* 镜像缺失不阻断 */ }
 
-    const fallbackModel = opts.model?.trim() && opts.model.trim() !== "auto" ? opts.model.trim() : SDK_DEFAULT_MODEL
     const resolvedRef = resolveModelForSession(sessionKey, {
-      model: fallbackModel,
+      model: sdkModelOrDefault(opts.model),
       modelParams: opts.modelParams ?? "",
       ...(opts.resourceId?.trim() ? { resourceId: opts.resourceId.trim() } : {}),
     })
-    const modelId = resolvedRef.model?.trim() && resolvedRef.model.trim() !== "auto" ? resolvedRef.model.trim() : SDK_DEFAULT_MODEL
+    const modelId = sdkModelOrDefault(resolvedRef.model)
     const modelParams = resolvedRef.modelParams ?? ""
     const modelSelection: { id: string; params?: { id: string; value: string }[] } = { id: modelId }
     if (modelParams.trim()) {
@@ -1562,9 +1567,9 @@ const SDK_COMPLETE_TIMEOUT_MS = 60_000
 
 /**
  * 一次性文本补全：临时 Agent 在空临时目录里跑一次就丢，不带任何内置工具，也不读项目/用户设置。
- * 模型固定为默认档，不跟随会话模型。
+ * 模型用调用方给的会话当前模型（空或 "auto" 落到默认模型），不带推理档位等参数，用该模型的默认档。
  */
-export async function completeSdkText(apiKey: string, prompt: string): Promise<{ ok: boolean; text?: string; error?: string }> {
+export async function completeSdkText(apiKey: string, model: string, prompt: string): Promise<{ ok: boolean; text?: string; error?: string }> {
   const key = apiKey?.trim()
   if (!key) return { ok: false, error: "API Key 未配置" }
 
@@ -1573,7 +1578,7 @@ export async function completeSdkText(apiKey: string, prompt: string): Promise<{
   try {
     agent = await Agent.create({
       apiKey: key,
-      model: { id: SDK_DEFAULT_MODEL },
+      model: { id: sdkModelOrDefault(model) },
       tools: [],
       local: { cwd: dir, settingSources: [], sandboxOptions: { enabled: false }, store: new SdkAppendStore(dir) },
     })

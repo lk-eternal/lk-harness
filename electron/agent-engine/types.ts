@@ -85,7 +85,7 @@ export interface TranscriptTurn {
 
 export interface CompleteParams {
   resource: AgentResource
-  /** 会话当前模型 id；引擎可自行决定是否采用（SDK 引擎统一走默认模型，免得一个标题耗掉高档位额度） */
+  /** 会话当前模型 id；空或 "auto" 时引擎自行落到默认模型 */
   model: string
   prompt: string
 }

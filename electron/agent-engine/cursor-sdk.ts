@@ -100,7 +100,7 @@ export const cursorSdkEngine: AgentEngine = {
     return checkSdkApiKey(resource.apiKey ?? "")
   },
 
-  complete: (p) => completeSdkText(p.resource.apiKey ?? "", p.prompt),
+  complete: (p) => completeSdkText(p.resource.apiKey ?? "", p.model, p.prompt),
 
   getSessionDiagnostics: getSdkSessionDiagnostics,
   getResumableSummary,
