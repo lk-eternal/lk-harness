@@ -300,6 +300,8 @@ export const SDK_LAUNCH_TIMEOUT_MS = 45_000
  * 而重试通常几秒就好。Resume 只是创建一个本地句柄，重复发起没有副作用，所以可以并行。
  */
 export const SDK_RESUME_HEDGE_MS = 6_000
+/** 没指定模型（空或 "auto"）时 SDK Agent 用的默认模型；Cursor 下线旧模型时只改这一处 */
+const SDK_DEFAULT_MODEL = "composer-2.5"
 const REATTACH_PROBE_MS = 1500
 
 async function tryReattachActiveRun(
@@ -1141,13 +1143,13 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
       initCarryoverStore(app.getPath("userData"))
     } catch { /* 镜像缺失不阻断 */ }
 
-    const fallbackModel = opts.model?.trim() && opts.model.trim() !== "auto" ? opts.model.trim() : "composer-2"
+    const fallbackModel = opts.model?.trim() && opts.model.trim() !== "auto" ? opts.model.trim() : SDK_DEFAULT_MODEL
     const resolvedRef = resolveModelForSession(sessionKey, {
       model: fallbackModel,
       modelParams: opts.modelParams ?? "",
       ...(opts.resourceId?.trim() ? { resourceId: opts.resourceId.trim() } : {}),
     })
-    const modelId = resolvedRef.model?.trim() && resolvedRef.model.trim() !== "auto" ? resolvedRef.model.trim() : "composer-2"
+    const modelId = resolvedRef.model?.trim() && resolvedRef.model.trim() !== "auto" ? resolvedRef.model.trim() : SDK_DEFAULT_MODEL
     const modelParams = resolvedRef.modelParams ?? ""
     const modelSelection: { id: string; params?: { id: string; value: string }[] } = { id: modelId }
     if (modelParams.trim()) {
@@ -1556,8 +1558,6 @@ export async function checkSdkApiKey(apiKey: string): Promise<{ ok: boolean; ema
   }
 }
 
-/** 与 launchSdkAgent 的 "auto" 约定一致：未指定模型时落到 composer-2 */
-const SDK_COMPLETE_MODEL = "composer-2"
 const SDK_COMPLETE_TIMEOUT_MS = 60_000
 
 /**
@@ -1573,7 +1573,7 @@ export async function completeSdkText(apiKey: string, prompt: string): Promise<{
   try {
     agent = await Agent.create({
       apiKey: key,
-      model: { id: SDK_COMPLETE_MODEL },
+      model: { id: SDK_DEFAULT_MODEL },
       tools: [],
       local: { cwd: dir, settingSources: [], sandboxOptions: { enabled: false }, store: new SdkAppendStore(dir) },
     })
