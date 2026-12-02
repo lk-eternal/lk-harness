@@ -679,7 +679,8 @@ async function launchAgent(p: LaunchAgentParams): Promise<{ ok: boolean; error?:
   const scheduledTask = chatType === "task" ? scheduledTaskForSessionKey(sessionKey) : undefined
   const chatName = p.chatName || scheduledTask?.name
   const useMain = p.useMainWorkspace ?? (chatType === "p2p")
-  const chatRef = meta?.chatId || extractChatId(sessionKey)
+  // 任务的 meta.chatId 是结果的出站群，不代表会话归属：任务属不属于项目只看它自己的 sessionKey
+  const chatRef = chatType === "task" ? extractChatId(sessionKey) : (meta?.chatId || extractChatId(sessionKey))
   const boundProject = findBoundProject(sessionKey, chatRef)
   // 项目会话 / 独立群：不算「其他人使用」，不注入数字身份，用主模型
   const projectOwned = chatType === "project" || !!boundProject || (chatType === "group" && !!findProjectByGroupChat(chatRef))
