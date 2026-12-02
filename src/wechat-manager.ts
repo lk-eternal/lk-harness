@@ -172,14 +172,14 @@ export class WeChatManager extends EventEmitter {
     }
   }
 
-  async sendMedia(toUserName: string, filePath: string): Promise<boolean> {
+  async sendMedia(toUserName: string, filePath: string, fileName?: string): Promise<boolean> {
     if (!this.client || this.status !== "connected") {
       this.opts.log("WARN", "[WeChat] 发送媒体失败: 未连接");
       return false;
     }
     try {
       await this.ensureTyping(toUserName);
-      await this.client.sendMedia(toUserName, filePath);
+      await this.client.sendMedia(toUserName, filePath, undefined, undefined, fileName);
       await this.cancelTyping(toUserName);
       return true;
     } catch (err: any) {

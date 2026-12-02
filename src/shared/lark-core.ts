@@ -2372,11 +2372,10 @@ export class LarkSender {
     } catch (e: any) { this.log("ERROR", `发送图片异常: ${e?.message ?? e}`); return undefined; }
   }
 
-  async sendFile(filePath: string, replyMessageId?: string, chatId?: string): Promise<string | undefined> {
+  async sendFile(filePath: string, replyMessageId?: string, chatId?: string, fileName: string = path.basename(filePath)): Promise<string | undefined> {
     const absPath = path.resolve(filePath);
     if (!fs.existsSync(absPath)) { this.log("ERROR", `文件不存在: ${absPath}`); return undefined; }
     try {
-      const fileName = path.basename(absPath);
       const uploadRes: any = await this.client.im.file.create({ data: { file_type: "stream", file_name: fileName, file: fs.createReadStream(absPath) } });
       const fileKey = uploadRes?.data?.file_key ?? uploadRes?.file_key;
       if (!fileKey) { this.log("ERROR", `文件上传失败`); return undefined; }

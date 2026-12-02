@@ -182,7 +182,7 @@ export class WeChatClient extends EventEmitter {
     return clientId;
   }
 
-  async sendMedia(to: string, filePath: string, caption?: string, contextToken?: string): Promise<string> {
+  async sendMedia(to: string, filePath: string, caption?: string, contextToken?: string, fileName: string = path.basename(filePath)): Promise<string> {
     const ct = contextToken ?? this.contextTokens.get(to);
     if (!ct) throw new Error(`No context_token for user ${to}`);
     const mime = getMimeFromFilename(filePath);
@@ -217,7 +217,7 @@ export class WeChatClient extends EventEmitter {
         type: MessageItemKind.FILE,
         file_item: {
           media: { encrypt_query_param: uploaded.downloadEncryptedQueryParam, aes_key: Buffer.from(uploaded.aeskey).toString("base64"), encrypt_type: 1 },
-          file_name: path.basename(filePath),
+          file_name: fileName,
           len: String(uploaded.fileSize),
         },
       });

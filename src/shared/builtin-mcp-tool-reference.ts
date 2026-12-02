@@ -27,6 +27,7 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
       summary: "发送本地文件到飞书/微信。",
       params: [
         { name: "file_path", required: true, type: "string", description: "文件绝对路径" },
+        { name: "file_name", type: "string", description: "用户看到的文件名（带扩展名），默认取 file_path 的文件名" },
         { name: "message_id", type: "string", description: "回复模式可选" },
       ],
     },

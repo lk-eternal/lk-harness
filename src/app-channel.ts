@@ -497,9 +497,9 @@ export class AppChat {
     return sources.map((p) => this.adoptImage(sessionKey, p));
   }
 
-  addFile(sessionKey: string, filePath: string, inline = false): void {
+  addFile(sessionKey: string, filePath: string, inline = false, fileName: string = path.basename(filePath)): void {
     this.place(this.entry(sessionKey), {
-      kind: "file", id: randomUUID(), ts: Date.now(), path: filePath, name: path.basename(filePath),
+      kind: "file", id: randomUUID(), ts: Date.now(), path: filePath, name: fileName,
     }, inline);
   }
 

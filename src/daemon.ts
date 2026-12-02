@@ -4549,13 +4549,14 @@ function registerMediaOutboundTools(s: McpServer): void {
     "发送本地文件到飞书/微信。file_path 为本地文件绝对路径。",
     {
       file_path: z.string().describe("文件绝对路径"),
+      file_name: z.string().min(1).optional().describe("用户看到的文件名，带扩展名，扩展名须与文件实际格式一致；不传则用 file_path 的文件名"),
       message_id: z.string().optional().describe("要回复的消息 ID（取自用户消息 <message> 标签的 id 属性）；传入后以回复模式发送"),
     },
-    async ({ file_path, message_id }) => {
+    async ({ file_path, file_name, message_id }) => {
       try {
         const routeKey = resolveSendSessionKeyForMcp();
         if (!routeKey) return { content: [{ type: "text" as const, text: MCP_SEND_NO_ROUTE }] };
-        const r = await httpJson<{ ok: boolean; error?: string }>(localDaemonUrl("/api/send-file"), { file_path, message_id, session_key: routeKey, invoker_session_key: getMcpInvokerSessionKey() });
+        const r = await httpJson<{ ok: boolean; error?: string }>(localDaemonUrl("/api/send-file"), { file_path, file_name, message_id, session_key: routeKey, invoker_session_key: getMcpInvokerSessionKey() });
         if (!r?.ok) return { content: [{ type: "text" as const, text: `[send_failed] ${r?.error?.trim() || "文件发送失败"}` }] };
         return { content: [{ type: "text" as const, text: "文件已发送" }] };
       } catch (e: any) {
@@ -6127,7 +6128,7 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
 
   if (method === "POST" && pathname === "/api/send-file") {
     const body = JSON.parse(await readBody(req));
-    const { file_path, message_id, session_key, invoker_session_key } = body as { file_path: string; message_id?: string; session_key?: string; invoker_session_key?: string };
+    const { file_path, file_name, message_id, session_key, invoker_session_key } = body as { file_path: string; file_name?: string; message_id?: string; session_key?: string; invoker_session_key?: string };
     if (!file_path) { json(res, { ok: false, error: "file_path is required" }, 400); return true; }
     if (rejectUnroutedSend(res, "send-file", session_key, message_id)) return true;
     const ch = resolveChannel(routeTargetKey(session_key, message_id), { allowDefault: false });
@@ -6135,14 +6136,14 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
     let sentOk: boolean;
     if (ch.type === "app") {
       if (!fs.existsSync(file_path)) { json(res, { ok: false, error: "文件不存在" }, 400); return true; }
-      appChat.addFile(resolveAppSessionKey(ch, message_id, session_key), file_path, isInTurnSend(session_key, invoker_session_key));
+      appChat.addFile(resolveAppSessionKey(ch, message_id, session_key), file_path, isInTurnSend(session_key, invoker_session_key), file_name);
       sentOk = true;
     } else if (ch.type === "wechat") {
-      sentOk = await ch.rt.wechat!.sendMedia(ch.chatId, file_path);
+      sentOk = await ch.rt.wechat!.sendMedia(ch.chatId, file_path, file_name);
     } else {
       const replyId = shouldReplyToMessage(ch, message_id) ? message_id : undefined;
       if (!replyId && !ch.chatId) { json(res, { ok: false, error: "无法解析发送目标 chatId" }, 400); return true; }
-      const sentId = await ch.rt.sender!.sendFile(file_path, replyId, ch.chatId);
+      const sentId = await ch.rt.sender!.sendFile(file_path, replyId, ch.chatId, file_name);
       // 登记出站消息路由：用户引用这份文件回复时能路由回原会话
       if (sentId && session_key) trackMessageSession(sentId, session_key);
       sentOk = !!sentId;
