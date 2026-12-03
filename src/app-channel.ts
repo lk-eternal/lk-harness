@@ -7,6 +7,7 @@ import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { channelIdFromSessionKey } from "./shared/channel-types.js";
 import { formatQuestionBatchSummary } from "./shared/question-summary.js";
+import type { WaitTarget } from "./shared/question-wait.js";
 import { withdrawOutcome, type WithdrawResult } from "./shared/question-withdraw.js";
 import { appChatImageMime, MAX_APP_CHAT_IMAGE_BYTES } from "./shared/app-chat-image.js";
 import {
@@ -593,6 +594,38 @@ export class AppChat {
     if (ended.length === 0) return undefined;
     for (const q of ended) this.upsert(entry, q.answered ? withoutHeld(q) : { ...q, closedNote: note });
     return formatQuestionBatchSummary(ended.map((q) => ({ text: q.text, answered: q.answered, closed: !q.answered })));
+  }
+
+  /**
+   * 阻塞式提问：把这一轮里指定题号的几道题当作一批来等（见 question-wait）。
+   * 答完了就把这批的答案消费掉（去掉 held，算已交付，不会再作为消息交给 Agent）；
+   * 用户打字时已选的同样消费、没选的关掉。nos 里有这一轮没有的题号返回 undefined。
+   */
+  waitTarget(sessionKey: string, round: string, nos: readonly number[]): WaitTarget | undefined {
+    const entry = this.entry(sessionKey);
+    const wanted = new Set(nos);
+    const batch = (): AppChatQuestionItem[] =>
+      entry.items.filter((i): i is AppChatQuestionItem => i.kind === "question" && i.round === round && i.no !== undefined && wanted.has(i.no));
+    if (batch().length !== wanted.size) return undefined;
+    const pending = (): AppChatQuestionItem[] => batch().filter(isUndeliveredQuestion);
+    return {
+      takeIfComplete: () => {
+        const qs = pending();
+        if (qs.length === 0 || qs.some((q) => !q.answered)) return undefined;
+        for (const q of qs) this.upsert(entry, withoutHeld(q));
+        return formatQuestionBatchSummary(qs);
+      },
+      closeOnTyped: () => {
+        const qs = pending();
+        if (qs.length === 0) return undefined;
+        for (const q of qs) this.upsert(entry, q.answered ? withoutHeld(q) : { ...q, closedNote: "问题已关闭" });
+        return { text: formatQuestionBatchSummary(qs.map((q) => ({ text: q.text, answered: q.answered, closed: !q.answered }))) };
+      },
+      progress: () => {
+        const live = batch().filter((q) => !q.closedNote);
+        return { answered: live.filter((q) => q.answered).length, total: live.length };
+      },
+    };
   }
 
   private findAssistant(entry: SessionEntry, id: string): AppChatAssistantItem | undefined {

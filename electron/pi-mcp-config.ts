@@ -1,4 +1,5 @@
-import { buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
+import { CLAW_MCP_KEY, buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
+import { QUESTION_WAIT_REQUEST_TIMEOUT_MS } from "../src/shared/question-wait.js"
 
 /** pi-mcp-adapter ServerEntry 类型，避免 tsc 依赖 adapter 源码 */
 export interface PiMcpServerEntry {
@@ -16,10 +17,12 @@ export interface PiMcpConfig {
   mcpServers: Record<string, PiMcpServerEntry>
 }
 
-function normalizeServerEntry(cfg: Record<string, unknown>): PiMcpServerEntry {
+function normalizeServerEntry(name: string, cfg: Record<string, unknown>): PiMcpServerEntry {
   const entry = { ...cfg } as PiMcpServerEntry
   if (entry.url && !entry.lifecycle) entry.lifecycle = "eager"
   if (entry.command && !entry.lifecycle) entry.lifecycle = "lazy"
+  // send_question 会原地等用户作答（最长 QUESTION_WAIT_MAX_SECONDS 秒），MCP 客户端默认 60 秒就放弃一次调用，必须放宽
+  if (name === CLAW_MCP_KEY) entry.requestTimeoutMs = QUESTION_WAIT_REQUEST_TIMEOUT_MS
   return entry
 }
 
@@ -39,7 +42,7 @@ export function buildPiHostMcpConfig(
   const raw = { ...buildSdkMcpServers(port, includeAdmin, endpoint, includeProject, invokerSessionKey, userMcpAllow) }
   const mcpServers: Record<string, PiMcpServerEntry> = {}
   for (const [name, cfg] of Object.entries(raw)) {
-    mcpServers[name] = normalizeServerEntry(cfg)
+    mcpServers[name] = normalizeServerEntry(name, cfg)
   }
   return { mcpServers }
 }
@@ -49,7 +52,7 @@ export function buildPiMcpConfig(port: number | null, includeAdmin: boolean, inc
   const raw = buildSdkMcpServers(port, includeAdmin, "interactive", includeProject, invokerSessionKey)
   const mcpServers: Record<string, PiMcpServerEntry> = {}
   for (const [name, cfg] of Object.entries(raw)) {
-    mcpServers[name] = normalizeServerEntry(cfg)
+    mcpServers[name] = normalizeServerEntry(name, cfg)
   }
   return { mcpServers }
 }

@@ -35,7 +35,7 @@ export function getBuiltinMcpManifest(): BuiltinMcpGroup[] {
       tools: withDocs("lk-harness", [
         { name: "send_image", description: "发送本地图片到飞书/微信。" },
         { name: "send_file", description: "发送本地文件到飞书/微信。" },
-        { name: "send_question", description: "向用户提问并给出选项按钮，支持单选 / 多选。" },
+        { name: "send_question", description: "向用户提问并给出选项按钮，支持单选 / 多选、一次问多道；发完默认原地等用户答完。" },
         { name: "withdraw_question", description: "撤回本轮自己发出、不再需要的题（按 send_question 返回的题号）。" },
         { name: "render_branch_diff", description: "生成分支对比单文件 HTML，返回本地绝对路径。" },
         { name: "send_result", description: "提交独立定时任务本次运行的结果。仅 task 端点（独立运行的定时任务）。" },

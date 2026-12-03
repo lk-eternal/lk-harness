@@ -32,14 +32,16 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
       ],
     },
     send_question: {
-      summary: "向用户提问并给出选项按钮（飞书交互卡片）。默认单选；multi_select=true 为多选。",
+      summary: "向用户提问并给出选项按钮（飞书交互卡片 / 应用内卡片）。默认单选；multi_select=true 为多选。可一次问多道题，发完默认原地等用户答完，答案直接作为本次调用的返回。",
       params: [
-        { name: "text", required: true, type: "string", description: "问题题目，简练，不要在题目里写结论" },
-        { name: "options", required: true, type: "string[]", description: "1–10 个选项，无需序号；多选时选项文本里不要含「、」" },
+        { name: "text", type: "string", description: "问题题目，简练，不要在题目里写结论。只问一道时和 options 一起用" },
+        { name: "options", type: "string[]", description: "1–10 个选项，无需序号；多选时选项文本里不要含「、」" },
         { name: "multi_select", type: "boolean", description: "true = 多选：用户勾选多个选项后点「提交」，收到的答案是被选中的选项按题目顺序用「、」连起来；默认 false（点一个就作答）" },
+        { name: "questions", type: "{ text, options, multi_select? }[]", description: "一次问多道题（最多 8 道），和 text / options 二选一；这批题都答完才一起返回" },
+        { name: "wait_seconds", type: "number", description: "发完后原地等用户作答的秒数，默认 180，上限 240；0 = 不等，发完就返回（答案在本轮结束后作为消息交给 AI）" },
         { name: "message_id", type: "string", description: "回复模式可选" },
       ],
-      notes: "每道题发出后返回题号（本轮内从 1 起），用 withdraw_question 撤回时要用。微信是纯文本选项，没有题号。",
+      notes: "每道题发出后返回题号（本轮内从 1 起），用 withdraw_question 撤回时要用。微信是纯文本选项，没有题号。原地等待时：答完 → 答案作为返回；用户直接打字 → 返回已选答案和被关掉的题，新消息下一轮交给 AI；到点没答完 → 返回「没有答完」，题仍然有效，AI 结束本轮后答案作为一条消息交给它。独立定时任务、微信没有原地等待，发完就返回。",
     },
     withdraw_question: {
       summary: "撤回本轮自己用 send_question 发出、不再需要的题。",

@@ -102,12 +102,17 @@ describe("builtin manifest 与代码注册一致（单一真相锁死）", () =>
     const s = new McpServer({ name: "t", version: "0" })
     registerAgentOutboundTools(s, { taskResult: false })
     const tool = (s as any)._registeredTools.send_question
-    expect(tool.description).toContain("答案不会在本次调用里返回")
+    expect(tool.description).toContain("原地等用户作答")
+    expect(tool.description).toContain("答案就是本次调用的返回")
+    expect(tool.description).toContain("没有答完")
+    expect(tool.description).toContain("wait_seconds=0")
     expect(tool.description).toContain("一次发完")
     const shape = tool.inputSchema?.shape ?? tool.inputSchema?._def?.shape?.() ?? {}
     expect(shape.text?.description).toContain("不要在题目里写结论")
     expect(shape.options?.description).toContain("不要写序号")
     expect(shape.options?.description).toContain("不要含「、」")
+    expect(shape.questions?.description).toContain("二选一")
+    expect(shape.wait_seconds?.description).toContain("默认 180")
     expect(tool.description).toContain("题号")
     expect(tool.description).toContain("withdraw_question")
   })

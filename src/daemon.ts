@@ -21,6 +21,18 @@ import { formatQuestionBatchSummary } from "./shared/question-summary.js";
 import { QuestionRounds, mayAnswerQuestion, mayStopTurn } from "./shared/question-round.js";
 import { WITHDRAW_NOTE, formatWithdrawReport, withdrawOutcome, type WithdrawResult } from "./shared/question-withdraw.js";
 import { MULTI_ANSWER_SEP, joinChoices, readFormChoices } from "./shared/question-multi.js";
+import {
+  MAX_QUESTIONS_PER_CALL,
+  QUESTION_WAIT_DEFAULT_SECONDS,
+  QUESTION_WAIT_MAX_SECONDS,
+  QuestionWaits,
+  clampWaitSeconds,
+  formatNotWaitable,
+  formatSentQuestions,
+  formatWaitOutcome,
+  normalizeQuestionInputs,
+  type WaitTarget,
+} from "./shared/question-wait.js";
 import { CARD_OVER_SIZE_CODE, streamCardBackoffMs, tightenByteBudget } from "./shared/stream-card-failure.js";
 import { buildTurnFooter } from "./shared/turn-footer.js";
 import { createReplyTargetTracker, sendReplyWithBackoff } from "./shared/inbound-reply-target.js";
@@ -675,6 +687,9 @@ function broadcastAppChatEvent(event: AppChatEvent): void {
 /** 点选提问的「一轮」：每道题记着自己是哪一轮问的，Agent 进入等待才算这一轮结束（见 question-round） */
 const questionRounds = new QuestionRounds();
 
+/** 阻塞式提问：send_question 发完题原地等用户答完的那些调用（见 question-wait） */
+const questionWaits = new QuestionWaits();
+
 const appChat = new AppChat(
   path.join(APP_DATA_DIR, "app-chat"),
   broadcastAppChatEvent,
@@ -1022,6 +1037,8 @@ function confirmSessionDone(sessionKey: string): number {
  */
 function endQuestionRound(sessionKey: string): void {
   questionRounds.end(sessionKey);
+  // 还在原地等答案的提问调用作废：这一轮都结束了，它们要么早被消费，要么答案走下面这条原来的消息路径
+  questionWaits.cancel(sessionKey);
   deliverReadyQuestionAnswers(sessionKey);
 }
 
@@ -1620,6 +1637,8 @@ function pushMessage(content: string, messageId?: string, chatId?: string, chatT
     // 把那一轮已结束、没选的题关掉；不 seal 活流式卡（干活中插话不拆卡，换回合由 blocking poll 投递负责）
     if (typedSessionKey) {
       void expireOpenCardQuestionsForSession(typedSessionKey, "问题已关闭", typedForOwner);
+      // Agent 正原地等答案（阻塞式提问）：他的话代替没选的题，已选的答案和被关掉的题现在就回给那次调用，新消息排在后面等下一轮
+      questionWaits.notifyTyped(typedSessionKey, typedForOwner);
     }
     const preview = content.length > 200 ? `${content.slice(0, 200)} …(+${content.length - 200} chars)` : content;
     log("INFO", `消息已写入共享队列: ${JSON.stringify(preview)} (id=${messageId ?? "none"}, chat=${chatId ?? "none"}${routedId !== chatId ? ` → routed=${routedId}` : ""}${replyMessageId ? `, reply=${replyMessageId}` : ""})`);
@@ -2008,6 +2027,13 @@ interface StreamQuestionBlock {
   owner?: string;
   /** 这道题在它那一轮里的题号：Agent 凭它撤回这道题。只在内存里，重启后那一轮已结束，不需要存盘 */
   no?: number;
+  /** 答案（或「被用户的话代替」）已经作为阻塞式提问的工具结果交给了 Agent：这一轮结束时不再作为消息交第二遍 */
+  delivered?: boolean;
+}
+
+/** 这道题还没交给 Agent：没关掉、答案也没通过阻塞式提问交走 */
+function isQuestionBlockPending(b: Pick<StreamQuestionBlock, "closedNote" | "delivered">): boolean {
+  return !b.closedNote && !b.delivered;
 }
 
 /** 随未决问题登记存盘的题目快照：渲染这道题（关闭 / 已作答的样子）所需的全部信息，不含它在时间线里的位置 */
@@ -3232,6 +3258,63 @@ async function withdrawStreamQuestions(
   });
 }
 
+/** 把活流式卡按当前题块状态刷一遍（用户打字关掉没选的题后，卡上要跟着收起来）。失败只记日志 */
+async function refreshStreamQuestionCard(sessionKey: string): Promise<void> {
+  const ch = resolveChannel(sessionKey, { allowDefault: false });
+  if (ch.type !== "feishu") return;
+  await enqueueCardOp(sessionKey, async () => {
+    const state = agentStreamCards.get(sessionKey);
+    if (!state) return;
+    const ok = await refreshAgentStreamCard(sessionKey, state, ch, { finish: false })
+      || await refreshAgentStreamCard(sessionKey, state, ch, { finish: false });
+    if (ok) syncQuestionEntrySnapshot(state.messageId, state);
+    else log("WARN", `[send-question] 用户打字关掉题后刷卡失败，卡上的选项还开着 session=${sessionKey}`);
+  });
+}
+
+/**
+ * 阻塞式提问（飞书流式卡）：把这一轮里指定题号的几道题当作一批来等（见 question-wait）。
+ * 答完了就把这批题标成已交付：卡上的样子不变，只是这一轮结束时不再作为消息交第二遍。
+ * 用户打字时已选的同样标成已交付，没选的关掉并刷卡。题不在这一轮的活卡里返回 undefined。
+ */
+function streamQuestionWaitTarget(sessionKey: string, nos: readonly number[]): WaitTarget | undefined {
+  const round = questionRounds.current(sessionKey);
+  const wanted = new Set(nos);
+  const batch = (): StreamQuestionBlock[] =>
+    (agentStreamCards.get(sessionKey)?.questionBlocks ?? []).filter((b) => b.round === round && b.no !== undefined && wanted.has(b.no));
+  if (batch().length !== wanted.size) return undefined;
+  const pending = (): StreamQuestionBlock[] => batch().filter(isQuestionBlockPending);
+  const syncEntry = (): void => {
+    const state = agentStreamCards.get(sessionKey);
+    if (state) syncQuestionEntrySnapshot(state.messageId, state);
+  };
+  return {
+    takeIfComplete: () => {
+      const blocks = pending();
+      if (blocks.length === 0 || blocks.some((b) => !b.answered)) return undefined;
+      for (const b of blocks) b.delivered = true;
+      syncEntry();
+      return formatStreamQuestionBatchSummary(blocks);
+    },
+    closeOnTyped: (mayClose) => {
+      const blocks = pending();
+      if (blocks.length === 0 || !blocks.every((b) => mayClose(b.owner))) return undefined;
+      const text = formatQuestionBatchSummary(blocks.map((b) => ({ text: questionDisplayBody(b.text), answered: b.answered, closed: !b.answered })));
+      for (const b of blocks) {
+        if (b.answered) b.delivered = true;
+        else b.closedNote = "问题已关闭";
+      }
+      syncEntry();
+      if (blocks.some((b) => !b.answered)) void refreshStreamQuestionCard(sessionKey);
+      return { text };
+    },
+    progress: () => {
+      const live = batch().filter((b) => !b.closedNote);
+      return { answered: live.filter((b) => b.answered).length, total: live.length };
+    },
+  };
+}
+
 /**
  * 把图片并进这个会话正在进行的流式卡，显示在发出时的位置（和问题块、MCP 正文同一套叠加）。
  * 没有进行中的卡（没有，或这个回合已收口）、读不出图片尺寸、上传失败、刷卡失败返回 false，调用方改发独立图片消息：
@@ -3337,6 +3420,7 @@ function snapshotQuestionBlocks(blocks: StreamQuestionBlock[]): StreamQuestionSn
     options: [...b.options],
     ...(b.answered ? { answered: b.answered } : {}),
     ...(b.closedNote ? { closedNote: b.closedNote } : {}),
+    ...(b.delivered ? { delivered: true } : {}),
     ...(b.multi ? { multi: true } : {}),
     ...(b.round ? { round: b.round } : {}),
     ...(b.owner ? { owner: b.owner } : {}),
@@ -3537,7 +3621,7 @@ function resolveCardActionChatType(rt: ChannelRuntime, chatKey: string, rawChatI
 /** 这张卡上还没关掉的题，所属的那一轮是否都已结束（没有题 / 没记轮次的旧登记都算已结束） */
 function cardQuestionRoundsEnded(entry: CardQuestionEntry): boolean {
   const sessionKey = entry.sessionKey ?? "";
-  return (entry.blocks ?? []).every((b) => !!b.closedNote || questionRounds.isEnded(sessionKey, b.round));
+  return (entry.blocks ?? []).every((b) => !isQuestionBlockPending(b) || questionRounds.isEnded(sessionKey, b.round));
 }
 
 /** 判断一道题的归属人是不是归打字的人管：传入题的归属人 */
@@ -3545,7 +3629,7 @@ type OwnerFilter = (owner: string | undefined) => boolean;
 
 /** 这张卡上还开着的题是不是都归打字的人管（没有归属人的题谁都管） */
 function cardQuestionsOpenToTypist(entry: CardQuestionEntry, mayClose: OwnerFilter): boolean {
-  return (entry.blocks ?? []).every((b) => !!b.closedNote || mayClose(b.owner));
+  return (entry.blocks ?? []).every((b) => !isQuestionBlockPending(b) || mayClose(b.owner));
 }
 
 /** 点选的人能不能答这道题：题的归属人本人，或通道主用户 */
@@ -3580,7 +3664,7 @@ function enqueueCardAnswers(card: {
  */
 function deliverCardAnswersIfReady(messageId: string, entry: CardQuestionEntry): boolean {
   if (entry.answersDelivered) return false;
-  const live = (entry.blocks ?? []).filter((b) => !b.closedNote);
+  const live = (entry.blocks ?? []).filter(isQuestionBlockPending);
   if (live.length === 0 || live.some((b) => !b.answered)) return false;
   if (!cardQuestionRoundsEnded(entry)) return false;
   cardQuestionMap.delete(messageId);
@@ -3632,7 +3716,7 @@ function releaseEndedCardAnswers(sessionKey: string, mayRelease: OwnerFilter): v
     if (!cardQuestionRoundsEnded(entry) || !cardQuestionsOpenToTypist(entry, mayRelease)) continue;
     // 流式卡：还没关掉的题，选了的带回答，没选的随后被关；单题卡答完就摘登记，登记还在就是还没答
     const pending = entry.isStreamCard
-      ? (entry.blocks ?? []).filter((b) => !b.closedNote).map((b) => ({ text: questionDisplayBody(b.text), answered: b.answered, closed: !b.answered }))
+      ? (entry.blocks ?? []).filter(isQuestionBlockPending).map((b) => ({ text: questionDisplayBody(b.text), answered: b.answered, closed: !b.answered }))
       : [{ text: questionDisplayBody(entry.text), closed: true }];
     if (pending.length === 0) continue;
     entry.answersDelivered = true;
@@ -3702,7 +3786,7 @@ async function handleOrphanStreamQuestionAction(
 }
 
 // 测试入口：卡片回调是个有状态的状态机（提交 / 作答），要在测试里连同它读写的卡片状态一起驱动
-export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
+export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
 
 /** 卡片按钮点击回调；返回值作为 card.action.trigger 响应（toast + 更新卡片） */
 async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): Promise<unknown> {
@@ -3819,18 +3903,20 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
           const allAnswered = !hasOpenQuestionBlock(state);
           // 登记里各题的状态跟着走：之后重启了，靠它才知道卡上哪些题已经答过
           syncQuestionEntrySnapshot(state.messageId ?? evt.messageId, state);
-          const summary = allAnswered ? formatStreamQuestionBatchSummary(state.questionBlocks) : undefined;
+          const summary = allAnswered ? formatStreamQuestionBatchSummary(state.questionBlocks.filter((b) => !b.delivered)) : undefined;
           return { ok: true, cardJson, allAnswered, summary };
         }
         return { ok: false };
       });
       if (opResult.ok) {
+        // Agent 正原地等这批题（阻塞式提问）：这批答完，答案作为那次提问调用的结果交给它，不再另发消息
+        const handedToWaiter = questionWaits.notifyAnswered(sk);
         // 点选只记下答案：这张卡的题都选完、这一轮也结束了才交给 Agent，否则留着，等 Agent 进入等待时再交
-        let delivered = false;
+        let delivered = handedToWaiter;
         if (entry) {
           if (evt.operatorOpenId) entry.operatorOpenId = evt.operatorOpenId;
-          if (opResult.allAnswered) delivered = deliverCardAnswersIfReady(evt.messageId, entry);
-        } else if (opResult.allAnswered && opResult.summary) {
+          if (opResult.allAnswered && !handedToWaiter) delivered = deliverCardAnswersIfReady(evt.messageId, entry);
+        } else if (opResult.allAnswered && opResult.summary && !handedToWaiter) {
           // 登记已被淘汰：没有轮次可依据，选完就交
           enqueueCardAnswers({ messageId: evt.messageId, sessionKey, chatKey, operatorOpenId: evt.operatorOpenId, summary: opResult.summary });
           delivered = true;
@@ -4567,24 +4653,90 @@ function registerMediaOutboundTools(s: McpServer): void {
   );
 }
 
+const SEND_QUESTION_DESCRIPTION = [
+  `向用户提问并给出选项，默认单选，multi_select=true 为多选。只问一道用 text + options；一次问多道用 questions 数组（最多 ${MAX_QUESTIONS_PER_CALL} 道，每道自带 text / options / multi_select），要问的题一次发完。`,
+  `发出后默认原地等用户作答（最多 wait_seconds 秒，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}）：这批题都答完，答案就是本次调用的返回，你接着往下做，不用结束本轮。`,
+  "用户没点选而是直接打字回复：返回已选的答案，没答的题关闭，他的新消息在你结束本轮后交给你，请尽快收尾。",
+  "到点没答完：返回「用户 N 秒内没有答完」，题仍然有效，请用一句话说明在等用户选择后结束本轮，答案会在下一轮作为一条消息交给你；不要重复发题。",
+  "wait_seconds=0 表示不等：发完就返回，答案要等本轮结束且本轮的题都选完才作为一条消息交给你，此时把发题放在本轮最后一步，发完只用一句话收尾。",
+  "后一题依赖前一题答案的，不要放进同一批，答完再发下一批。题发出后会返回题号，不再需要的题用 withdraw_question 撤回。需要用户做事而你要继续等结果时，用文字说明，不要发选项卡。",
+].join("");
+
+/**
+ * 阻塞式提问要等的这几道题：按通道找到它们，生成「答完了吗 / 打字关掉 / 进度」的等待目标。
+ * 等不了的（独立定时任务、微信没有点选卡、独立题卡、题已经不在这一轮里）返回原因，调用方照旧发完就返回。
+ */
+function resolveQuestionWaitTarget(
+  routeKey: string,
+  invokerSessionKey: string | undefined,
+  messageId: string | undefined,
+  nos: readonly number[],
+): { sessionKey: string; target: WaitTarget } | { reason: string } {
+  const ch = resolveChannel(routeTargetKey(routeKey, messageId), { allowDefault: false });
+  if (ch.type === "error") return { reason: ch.message };
+  if (isIndependentTaskSend(routeKey, invokerSessionKey)) return { reason: "独立定时任务没有会话回合" };
+  if (ch.type === "app") {
+    const sessionKey = resolveAppSessionKey(ch, messageId, routeKey);
+    const target = appChat.waitTarget(sessionKey, questionRounds.current(sessionKey), nos);
+    return target ? { sessionKey, target } : { reason: "这几道题已经不在这一轮里" };
+  }
+  if (ch.type === "feishu") {
+    const target = streamQuestionWaitTarget(routeKey, nos);
+    return target ? { sessionKey: routeKey, target } : { reason: "这几道题不在当前的流式卡里" };
+  }
+  return { reason: "这个渠道没有点选卡片，用户直接回复文字" };
+}
+
 function registerQuestionOutboundTool(s: McpServer): void {
   s.tool(
     "send_question",
-    "向用户提问并给出选项按钮，默认单选，multi_select=true 为多选。答案不会在本次调用里返回，要等本轮结束且本轮的题都选完，才作为一条消息交给你。所以发题放在本轮最后一步：分析、依据、结论先写完，本轮要问的题一次发完，发完只用一句话收尾；后一题依赖前一题答案的，下一轮再问。题发出后会返回题号，不再需要的题用 withdraw_question 撤回。需要用户做事而你要继续等结果时，用文字说明，不要发选项卡。",
+    SEND_QUESTION_DESCRIPTION,
     {
-      text: z.string().describe("问题题目（支持 markdown）。保持简练，不要在题目里写结论"),
-      options: z.array(z.string()).min(1).max(10).describe("选项文本列表（1-10 个）。选项前不要写序号，渲染层会自动带上。多选时选项文本里不要含「、」，多选答案用它连接"),
+      text: z.string().optional().describe("问题题目（支持 markdown）。保持简练，不要在题目里写结论。只问一道时用 text + options；问多道用 questions"),
+      options: z.array(z.string()).min(1).max(10).optional().describe("选项文本列表（1-10 个）。选项前不要写序号，渲染层会自动带上。多选时选项文本里不要含「、」，多选答案用它连接"),
       multi_select: z.boolean().optional().describe(`true = 多选题：用户可勾选多个选项后提交，收到的答案是被选中的选项文本按题目顺序用「${MULTI_ANSWER_SEP}」连起来；默认 false（单选）`),
+      questions: z.array(z.object({
+        text: z.string().describe("这道题的题目（支持 markdown）"),
+        options: z.array(z.string()).min(1).max(10).describe("这道题的选项文本列表（1-10 个）"),
+        multi_select: z.boolean().optional().describe("这道题是否多选，默认单选"),
+      })).min(1).max(MAX_QUESTIONS_PER_CALL).optional().describe(`一次问多道题（最多 ${MAX_QUESTIONS_PER_CALL} 道），和 text / options 二选一。这批题都答完才一起返回`),
+      wait_seconds: z.number().optional().describe(`发完后原地等用户作答的秒数，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}；0 = 不等，发完就返回（答案在本轮结束后作为消息交给你）`),
       message_id: z.string().optional().describe("要回复的消息 ID（取自用户消息 <message> 标签的 id 属性）；传入后以回复模式发送"),
     },
-    async ({ text, options, multi_select, message_id }) => {
+    async ({ text, options, multi_select, questions, wait_seconds, message_id }, extra) => {
       try {
         const routeKey = resolveSendSessionKeyForMcp();
         if (!routeKey) return { content: [{ type: "text" as const, text: MCP_SEND_NO_ROUTE }] };
-        const r = await httpJson<{ ok: boolean; degraded?: boolean; no?: number }>(localDaemonUrl("/api/send-question"), { text, options, multi_select, message_id, session_key: routeKey, invoker_session_key: getMcpInvokerSessionKey() });
-        if (!r?.ok) return { content: [{ type: "text" as const, text: `[send_failed] ${(r as any)?.error?.trim() || "问题发送失败"}` }] };
-        const sent = r.degraded ? "问题已发送（微信文本降级）" : "问题已发送";
-        return { content: [{ type: "text" as const, text: r.no === undefined ? sent : `${sent}，题号 ${r.no}` }] };
+        const input = normalizeQuestionInputs({ text, options, multi_select, questions });
+        if (!input.ok) return { content: [{ type: "text" as const, text: `[send_failed] ${input.error}` }] };
+
+        const invokerSessionKey = getMcpInvokerSessionKey();
+        const nos: number[] = [];
+        let degraded = false;
+        for (const [i, q] of input.questions.entries()) {
+          const r = await httpJson<{ ok: boolean; degraded?: boolean; no?: number; error?: string }>(localDaemonUrl("/api/send-question"), { text: q.text, options: q.options, multi_select: q.multi_select, message_id, session_key: routeKey, invoker_session_key: invokerSessionKey });
+          if (!r?.ok) {
+            // 前面已发出的题仍然有效：告诉 Agent 题号，由它决定撤回还是留着
+            const done = i > 0 ? `；前 ${i} 道已发出（${formatSentQuestions(nos, degraded)}），可用 withdraw_question 撤回` : "";
+            return { content: [{ type: "text" as const, text: `[send_failed] ${r?.error?.trim() || "问题发送失败"}${done}` }] };
+          }
+          degraded = degraded || r.degraded === true;
+          if (r.no !== undefined) nos.push(r.no);
+        }
+        const sent = formatSentQuestions(nos, degraded);
+        const seconds = clampWaitSeconds(wait_seconds);
+        if (seconds === 0) return { content: [{ type: "text" as const, text: sent }] };
+
+        // 每道题都带题号 = 参与这一轮，才等得了；独立定时任务、微信、独立题卡没有题号，照旧发完就返回
+        const waitable = nos.length === input.questions.length
+          ? resolveQuestionWaitTarget(routeKey, invokerSessionKey, message_id, nos)
+          : { reason: "这个场景的题不参与会话回合（独立定时任务、微信或独立题卡）" };
+        if ("reason" in waitable) return { content: [{ type: "text" as const, text: `${sent}。${formatNotWaitable(waitable.reason)}` }] };
+
+        log("INFO", `[send-question] 原地等答案 session=${waitable.sessionKey} 题号=${nos.join(",")} 最长 ${seconds}s`);
+        const outcome = await questionWaits.wait(waitable.sessionKey, waitable.target, seconds * 1000, extra.signal);
+        log("INFO", `[send-question] 等待结束 session=${waitable.sessionKey} 题号=${nos.join(",")} 结果=${outcome.kind}`);
+        return { content: [{ type: "text" as const, text: `${sent}。\n\n${formatWaitOutcome(outcome, seconds)}` }] };
       } catch (e: any) {
         log("ERROR", `send_question 异常: ${e?.message ?? e}`);
         return { content: [{ type: "text" as const, text: `[error] ${e?.message ?? "unknown error"}` }] };
@@ -5686,7 +5838,9 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
     }
     // 点选只记下答案：这一轮的题选完、且这一轮已结束才有 deliver，否则等 Agent 进入等待时再交
     if (answered.deliver !== undefined) enqueueAppAnswers(sessionKey, answered.deliver, body.questionId);
-    json(res, { ok: true, delivered: answered.deliver !== undefined });
+    // Agent 正原地等这批题（阻塞式提问）：这批答完，答案就作为那次提问调用的结果交给它，不再另发消息
+    const handedToWaiter = questionWaits.notifyAnswered(sessionKey);
+    json(res, { ok: true, delivered: answered.deliver !== undefined || handedToWaiter });
     return true;
   }
 
