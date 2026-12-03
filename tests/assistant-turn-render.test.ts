@@ -1,8 +1,9 @@
 import { createElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import type { AppChatAssistantItem, AppChatSegment } from "../src/shared/app-chat-types"
 import AssistantTurn, { AssistantTurnView } from "../src/renderer/components/chat/AssistantTurn"
+import { typedProgressById } from "../src/renderer/components/chat/useTypedItem"
 import { formatFullTime, formatMessageTime } from "../src/renderer/time-ago"
 
 const base: AppChatAssistantItem = { id: "a1", kind: "assistant", ts: 1_700_000_000_000, segments: [], finished: true }
@@ -249,7 +250,8 @@ describe("AssistantTurn 页脚", () => {
 
 /**
  * 逐字显示的起点：静态渲染只有首帧，正好验证「从哪开始显示」。
- * 已结束的回合（历史记录）一次显示全部；进行中的回合从头开始，回合卡创建时就带着第一块内容，不能当成已显示的。
+ * 已结束的回合（历史记录）一次显示全部；进行中的回合没显示过就从头开始，回合卡创建时就带着第一块内容，不能当成已显示的；
+ * 显示过的（切会话又切回来重新挂载）接着上次的进度走。
  */
 describe("AssistantTurn 逐字显示的首帧", () => {
   const firstFrame = (segments: AppChatSegment[], finished: boolean) =>
@@ -268,5 +270,27 @@ describe("AssistantTurn 逐字显示的首帧", () => {
   it("进行中的回合只有工具、没有文字：工具照常出现，不等进度", () => {
     const t = firstFrame([{ type: "tools", tools: [{ name: "grep", status: "running", summary: "TODO" }] }], false)
     expect(t).toContain("grep")
+  })
+
+  describe("显示过的回合重新挂载", () => {
+    const reply: AppChatSegment[] = [{ type: "reply", text: "甲甲甲甲甲乙乙乙乙乙" }]
+    afterEach(() => typedProgressById.clear())
+
+    it("进行中的回合：从记下的进度接着走，已显示的部分不重打", () => {
+      typedProgressById.set("a1", 5)
+      const t = firstFrame(reply, false)
+      expect(t).toContain("甲甲甲甲甲")
+      expect(t).not.toContain("乙")
+    })
+
+    it("进度只属于它自己的回合：别的回合仍从头开始", () => {
+      typedProgressById.set("other", 5)
+      expect(firstFrame(reply, false)).not.toContain("甲")
+    })
+
+    it("已结束的回合不看记下的进度，整段显示", () => {
+      typedProgressById.set("a1", 5)
+      expect(firstFrame(reply, true)).toContain("乙乙乙乙乙")
+    })
   })
 })
