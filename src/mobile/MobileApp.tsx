@@ -1321,7 +1321,7 @@ export default function MobileApp() {
         {pendingImages.length > 0 && (
           <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
             {pendingImages.map((img, idx) => (
-              <div key={img.path} className="relative shrink-0">
+              <div key={img.path} className="relative shrink-0 pr-1 pt-1">
                 <img
                   src={img.previewUrl}
                   alt=""
@@ -1333,7 +1333,7 @@ export default function MobileApp() {
                   onClick={() =>
                     draftStore.update(draftKey, (d) => ({ ...d, images: d.images.filter((_, i) => i !== idx) }))
                   }
-                  className="absolute -right-1 -top-1 rounded-full bg-black/80 p-0.5 text-white"
+                  className="absolute right-0 top-0 rounded-full bg-black/80 p-0.5 text-white"
                 >
                   <X size={12} />
                 </button>
