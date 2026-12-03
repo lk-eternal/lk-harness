@@ -36,6 +36,11 @@ export function manualFieldName(prefix: string): string {
   return `${prefix}_manual`
 }
 
+/** 飞书表单里「跳过」勾选框的 name：和勾选框一样整张卡内唯一，用本题的 prefix 区分 */
+export function skipFieldName(prefix: string): string {
+  return `${prefix}_skip`
+}
+
 /**
  * 从飞书表单提交值（form_value）读出手动输入框里写的字（去掉两端空白）。
  * 没有这个字段（旧版卡片、客户端没回传）或什么都没写返回空串：调用方照常按勾选算。
@@ -64,6 +69,11 @@ export function readFormChoices(
   const names = options.map((_, i) => checkerFieldName(prefix, i))
   if (!names.some((n) => n in formValue)) return null
   return options.filter((_, i) => isChecked(formValue[names[i]]))
+}
+
+/** 从飞书表单提交值读出这道题的「跳过」有没有勾上 */
+export function readFormSkip(formValue: Readonly<Record<string, unknown>> | undefined, prefix: string): boolean {
+  return isChecked(formValue?.[skipFieldName(prefix)])
 }
 
 /**

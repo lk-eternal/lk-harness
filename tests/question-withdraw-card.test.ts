@@ -109,11 +109,12 @@ describe("Agent 撤回流式卡里的题", () => {
     await withdrawStreamQuestions(SESSION, ch, [2])
 
     const card = sender.updateStreamingCard.mock.calls.at(-1)![1] as El
-    const panels = (card.body.elements as El[]).filter((e) => e.tag === "collapsible_panel")
-    expect(panels.map((p) => [p.expanded, p.header.title.content])).toEqual([
-      [true, "❓ 待选择"],
-      [false, `⌛ ${WITHDRAW_NOTE}`],
-    ])
+    const elements = card.body.elements as El[]
+    // 没撤的题在表单里的灰框面板里（表单在根节点），撤回的题是根节点上的折叠面板
+    const openPanel = elements.find((e) => e.tag === "form")!.elements[0]
+    expect([openPanel.expanded, openPanel.header.title.content]).toEqual([true, "❓ 待选择"])
+    const closedPanels = elements.filter((e) => e.tag === "collapsible_panel")
+    expect(closedPanels.map((p) => [p.expanded, p.header.title.content])).toEqual([[false, `⌛ ${WITHDRAW_NOTE}`]])
   })
 
   it("撤掉没选的那道，其余已选的答案不再被它卡住：这一轮结束就交出，汇总里没有被撤的题", async () => {

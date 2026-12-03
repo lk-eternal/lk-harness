@@ -1,6 +1,7 @@
 /**
- * 飞书多选题的卡片回调：直接驱动 daemon 里真实的 handleCardAction，
+ * 旧版飞书多选题卡（题表单之前发出、每道题各带一个「提交」）的卡片回调：直接驱动 daemon 里真实的 handleCardAction，
  * 通道里挂一个假的飞书发送器（记录每次整卡刷新），验证「表单提交 → 读勾选 → 作答」这套状态机。
+ * 新卡（一次提问一个表单、一个提交）见 question-form-submit.test.ts。
  *
  * 勾选在飞书客户端本地完成、不回调；服务端只会收到「提交」这一次回调，
  * 勾选内容在 formValue 里（LarkSender 收到回调时已把布尔值转成字符串 "true" / "false"）。
@@ -53,7 +54,7 @@ function prefixOf(blockId = "q1"): string {
     SESSION,
   )
   if (seg.type !== "question" || !seg.form) throw new Error("没渲染出表单")
-  return seg.form.namePrefix
+  return seg.form.items[0].namePrefix
 }
 
 /** 提交时飞书回传的表单值：每个勾选框一个 "true" / "false" */
@@ -173,7 +174,8 @@ describe("飞书多选题：同一张卡里有两道题", () => {
     expect(blockOf("q2").answered).toBeUndefined()
     expect(r.toast.content).toContain("已选择")
     expect(countTag(r.card.data, "form")).toBe(1)
-    expect(countTag(r.card.data, "checker")).toBe(OPTIONS.length)
+    // 第二题的表单：每个选项一个勾选框，外加「跳过」
+    expect(countTag(r.card.data, "checker")).toBe(OPTIONS.length + 1)
   })
 
   it("别的题的勾选框字段不会算到这道题头上", async () => {

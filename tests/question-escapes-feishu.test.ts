@@ -1,12 +1,13 @@
 /**
- * 飞书点选题的两个出口：灰字「跳过」和默认收起的「手动输入」。
+ * 旧版飞书点选题卡（题表单之前发出、每道题各自回调）的两个出口：灰字「跳过」和默认收起的「手动输入」。
+ * 新卡（一次提问一个表单、一个提交）见 question-form-card.test.ts / question-form-submit.test.ts。
  *
  * 规则：
  *   · 跳过 = 这道题的作答值是固定的 SKIP_ANSWER，汇总里交给 Agent 的是「用户选择跳过」；
  *   · 手动输入 = 用户写的文字就是这道题的回答，和点选项走同一条作答路径（单选用输入框回调，多选随「提交」一起回传，写了就以它为准）；
- *   · 流式卡、重启后的旧卡（卡不在内存里）、独立题卡三条作答路径都认；作答后卡片灰字、折叠面板标题、弹出的提示各自写明是哪一种。
+ *   · 流式卡、重启后的旧卡（卡不在内存里）两条作答路径都认；作答后卡片灰字、折叠面板标题、弹出的提示各自写明是哪一种。
  *
- * 卡片结构只看生成出来的 JSON；作答直接驱动 daemon 里真实的 handleCardAction，通道里挂假的飞书发送器，队列是真实的文件队列。
+ * 作答后的卡面只看生成出来的 JSON；作答直接驱动 daemon 里真实的 handleCardAction，通道里挂假的飞书发送器，队列是真实的文件队列。
  */
 import * as fs from "node:fs"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
@@ -150,41 +151,13 @@ afterEach(() => {
   channels.delete(CH)
 })
 
-describe("卡片结构：流式卡里的未决题", () => {
+describe("卡片结构：流式卡里的题（作答后的样子）", () => {
   const render = (segments: El[]) => {
     const segs = buildCardSegmentsFromPayload({ segments: segments as any }, { finish: false, showThinking: true }, undefined, "sk1")
     const card = LarkSender.buildStreamingCardJson({ status: "streaming", segments: segs }) as { body: { elements: El[] } }
     return card.body.elements
   }
   const open = (over: El = {}) => ({ type: "question", blockId: "q1", text: "用哪个库？", options: ["A", "B"], ...over })
-
-  it("单选：选项下面是灰字「跳过」（没有边框的可点容器）和默认收起的「手动输入」（嵌套的折叠面板里一个输入框）", () => {
-    const els = render([open()])
-    const panel = els.find((e) => e.tag === "collapsible_panel")!
-
-    const [skipBox] = nodesIn(panel.elements, "interactive_container")
-    expect(skipBox).toMatchObject({ has_border: false, behaviors: [{ type: "callback", value: { kind: "question_skip", sk: "sk1", blockId: "q1" } }] })
-    expect(textOf(skipBox.elements)).toContain("grey")
-    expect(textOf(skipBox.elements)).toContain("跳过")
-
-    // 输入框在嵌套的折叠面板里，默认收起；点灰字标题才展开
-    const manual = panel.elements.find((e: El) => e.tag === "collapsible_panel")!
-    expect(manual.expanded).toBe(false)
-    expect(manual.header.title.content).toBe("没有合适的选项？手动输入")
-    expect(manual.border).toBeUndefined()
-    const [input] = nodesIn(manual.elements, "input")
-    // 输入框回车提交：回调值和选项按钮同一个 kind，但不带 opt，答案取输入框里的字
-    expect(input.behaviors).toEqual([{ type: "callback", value: { kind: "question", sk: "sk1", blockId: "q1" } }])
-    expect(input.name).toBeTruthy()
-  })
-
-  it("两个出口在选项之后、灰字提示之前", () => {
-    const panel = render([open()]).find((e) => e.tag === "collapsible_panel")!
-    const tags: string[] = panel.elements.map((e: El) => e.tag)
-    const lastButtons = tags.lastIndexOf("column_set")
-    expect(lastButtons).toBeGreaterThan(0)
-    expect(tags.slice(lastButtons + 1)).toEqual(["interactive_container", "collapsible_panel", "markdown"])
-  })
 
   it("多道题：element_id 不超过 20 个字符、整卡不重名，输入框 name 不重名", () => {
     const els = render([open({ blockId: "q1" }), open({ blockId: "q2", multi: true }), open({ blockId: "q3" })])
@@ -242,75 +215,6 @@ describe("卡片结构：流式卡里的未决题", () => {
     expect(footer.endsWith("…")).toBe(true)
   })
 
-  it("多选：表单里多一个灰字「跳过」（提交型文字按钮）和默认收起的「手动输入」，输入框随提交一起回传", () => {
-    const els = render([open({ multi: true, blockId: "q1" })])
-    const form = els.find((e) => e.tag === "form")!
-    const prefix = String(form.name).replace(/_form$/, "")
-    const panel = form.elements[0]
-
-    const buttons = nodesIn(panel.elements, "button")
-    expect(buttons.map((b) => b.text.content)).toEqual(["提交", "跳过"])
-    const skipBtn = buttons[1]
-    expect(skipBtn).toMatchObject({
-      type: "text", form_action_type: "submit",
-      behaviors: [{ type: "callback", value: { kind: "question_skip", sk: "sk1", blockId: "q1" } }],
-    })
-
-    const manual = panel.elements.find((e: El) => e.tag === "collapsible_panel")!
-    expect(manual.expanded).toBe(false)
-    const [input] = nodesIn(manual.elements, "input")
-    expect(input.name).toBe(manualFieldName(prefix))
-    // 表单里的输入框没有自己的回调，值随「提交」按钮一起回传
-    expect(input.behaviors).toBeUndefined()
-    // 表单里不能放交互容器
-    expect(nodesIn(form.elements, "interactive_container")).toEqual([])
-    // 灰字提示还在最后
-    expect(panel.elements.at(-1)).toMatchObject({ tag: "markdown", text_size: "notation" })
-  })
-})
-
-describe("卡片结构：独立题卡（不在流式卡里）", () => {
-  const escapes = {
-    idPrefix: "qs",
-    skipValue: { kind: "question_skip", sk: "sk1" },
-    inputValue: { kind: "question", sk: "sk1" },
-  }
-
-  it("单选：题干 + 选项按钮 + 灰字「跳过」+ 默认收起的「手动输入」+ 灰字提示", () => {
-    const card = LarkSender.buildQuestionCard({
-      questionText: "用哪个库？",
-      buttons: [{ label: "A", value: { kind: "question", opt: "x", sk: "sk1" }, type: "default" }],
-      escapes,
-      title: "会话A",
-      footer: "<font color='grey'>请选择上方选项或直接输入</font>",
-    })
-    const els: El[] = card.body.elements
-    const iSkip = els.findIndex((e) => e.tag === "interactive_container")
-    expect(iSkip).toBeGreaterThan(0)
-    expect(els[iSkip].behaviors).toEqual([{ type: "callback", value: { kind: "question_skip", sk: "sk1" } }])
-    expect(els[iSkip - 1].tag).toBe("column_set")
-    expect(els[iSkip + 1]).toMatchObject({ tag: "collapsible_panel", expanded: false })
-    expect(els[iSkip + 2].tag).toBe("hr")
-    expect(els[iSkip + 3].content).toContain("请选择上方选项")
-    const [input] = nodesIn(els[iSkip + 1], "input")
-    expect(input.behaviors).toEqual([{ type: "callback", value: { kind: "question", sk: "sk1" } }])
-    expect(textOf(els)).toContain("会话A")
-  })
-
-  it("多选：表单带了 skipValue 才有出口；不带的老调用方保持原样", () => {
-    const form = { namePrefix: "qm", labels: ["A. 甲", "B. 乙"], submitValue: { kind: "question_submit", sk: "sk1" } }
-    const withEscapes = LarkSender.buildQuestionMultiCard({
-      questionText: "选哪些？", form: { ...form, skipValue: { kind: "question_skip", sk: "sk1" } },
-    })
-    const f = withEscapes.body.elements.find((e: El) => e.tag === "form")
-    expect(nodesIn(f, "button").map((b) => b.text.content)).toEqual(["提交", "跳过"])
-    expect(nodesIn(f, "input").map((i) => i.name)).toEqual([manualFieldName("qm")])
-
-    const plain = LarkSender.buildQuestionMultiCard({ questionText: "选哪些？", form })
-    const pf = plain.body.elements.find((e: El) => e.tag === "form")
-    expect(nodesIn(pf, "button").map((b) => b.text.content)).toEqual(["提交"])
-    expect(nodesIn(pf, "input")).toEqual([])
-  })
 })
 
 describe("流式卡里作答：单选", () => {
