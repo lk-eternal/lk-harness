@@ -139,8 +139,20 @@ describe("等不到答案：退回原来的做法", () => {
 
     // 用户晚一点答完第二道；Agent 已经结束这一轮：答案作为一条消息交出
     expect(await polled()).toEqual([])
+    // 超时前两道题都挂在回合卡里；回合卡收口后 Agent 又说了一句话，落在它们后面
+    expect((await d.history()).find((i) => i.kind === "assistant")?.segments?.filter((s) => s.type === "item").map((s) => s.itemId)).toEqual([q1.id, q2.id])
+    await d.card("finish")
+    expect((await d.post("/api/send-text", { text: "后来的一句话", session_key: d.sessionKey })).ok).toBe(true)
+
     expect((await pick(q2.id, "要")).ok).toBe(true)
     expect(await polled()).toEqual(["问题 1：用哪个库？\n回答：A\n\n问题 2：要不要加测试？\n回答：要"])
+
+    // 答案是现在才给的：整组（含超时前已选的那道）作为新消息落在聊天最后，渲染不变；回合卡里不再引用
+    const history = await d.history()
+    expect(history.map((i) => i.kind)).toEqual(["user", "assistant", "text", "question", "question"])
+    expect(history.slice(-2).map((i) => [i.text, i.answered, i.held])).toEqual([["用哪个库？", "A", undefined], ["要不要加测试？", "要", undefined]])
+    expect(history.some((i) => i.id === q1.id || i.id === q2.id)).toBe(false)
+    expect(history.find((i) => i.kind === "assistant")?.segments?.some((s) => s.type === "item")).toBe(false)
   })
 
   it("wait_seconds=0：发完就返回，答案走原来的路径（这一轮结束、题都选完才交出）", async () => {

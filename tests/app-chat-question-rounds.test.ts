@@ -26,6 +26,8 @@ afterEach(() => {
 /** 在 Agent 当前这一轮里发一道题 */
 const ask = (text: string, options = ["是", "否"]) => chat.addQuestion(SESSION, text, options, false, rounds.current(SESSION))
 const question = (id: string) => chat.list(SESSION).find((i) => i.id === id) as AppChatQuestionItem
+/** 聊天流里所有的问题记录（按顺序）。作为消息交出后，这几行问答换了新 id 落在末尾，交出之后要按这个查 */
+const records = () => chat.list(SESSION).filter((i): i is AppChatQuestionItem => i.kind === "question")
 
 describe("这一轮还在跑：选完也先不交出", () => {
   it("只记下选择（可改选），这一轮结束后取出一次，带题干的问题和回答", () => {
@@ -37,9 +39,12 @@ describe("这一轮还在跑：选完也先不交出", () => {
 
     rounds.end(SESSION)
     expect(chat.takeReadyAnswers(SESSION)).toEqual([{ text: "问题 1：用哪个库？\n回答：B", anchorId: q1 }])
-    expect(question(q1).held).toBeUndefined()
+    expect(records()).toHaveLength(1)
+    expect(records()[0]).toMatchObject({ text: "用哪个库？", answered: "B" })
+    expect(records()[0].held).toBeUndefined()
     // 交出就锁定，也不会再被取一次
     expect(chat.answerQuestion(SESSION, q1, "A")).toEqual({ ok: false })
+    expect(chat.answerQuestion(SESSION, records()[0].id, "A")).toEqual({ ok: false })
     expect(chat.takeReadyAnswers(SESSION)).toEqual([])
   })
 

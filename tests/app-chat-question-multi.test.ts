@@ -23,6 +23,8 @@ afterEach(() => {
 })
 
 const question = (id: string) => chat.list(SESSION).find((i) => i.id === id) as AppChatQuestionItem
+/** 聊天流里所有的问题记录（按顺序）。作为消息交出后，这几行问答换了新 id 落在末尾，交出之后要按这个查 */
+const records = () => chat.list(SESSION).filter((i): i is AppChatQuestionItem => i.kind === "question")
 
 describe("应用内多选题", () => {
   it("multi=true 发出的问题带 multi 标记；默认（单选）没有这个字段", () => {
@@ -37,8 +39,9 @@ describe("应用内多选题", () => {
     const answer = joinChoices(OPTIONS, ["SUB_ADULT", "SUB_CHILD"])
     expect(answer).toBe("SUB_CHILD、SUB_ADULT")
     expect(chat.answerQuestion(SESSION, q, answer)).toEqual({ ok: true, deliver: "问题 1：给哪些人开？\n回答：SUB_CHILD、SUB_ADULT" })
-    expect(question(q)).toMatchObject({ multi: true, answered: "SUB_CHILD、SUB_ADULT" })
-    expect(question(q).held).toBeUndefined()
+    expect(records()).toHaveLength(1)
+    expect(records()[0]).toMatchObject({ multi: true, answered: "SUB_CHILD、SUB_ADULT" })
+    expect(records()[0].held).toBeUndefined()
   })
 
   it("一项都没勾不算作答：问题仍然开着", () => {
@@ -62,14 +65,17 @@ describe("应用内多选题", () => {
       ok: true,
       deliver: "问题 1：给哪些人开？\n回答：SUB_CHILD、SUB_ALL\n\n问题 2：要不要加测试？\n回答：要",
     })
-    expect(question(multi).held).toBeUndefined()
+    // 交出后带着 multi 标记和最终的勾选，不再带「等待」标记
+    expect(records()[0]).toMatchObject({ text: "给哪些人开？", multi: true, answered: "SUB_CHILD、SUB_ALL" })
+    expect(records().map((r) => r.held)).toEqual([undefined, undefined])
   })
 
   it("交出之后不能再改", () => {
     const q = chat.addQuestion(SESSION, "给哪些人开？", OPTIONS, true)
     chat.answerQuestion(SESSION, q, "SUB_TEEN")
     expect(chat.answerQuestion(SESSION, q, "SUB_ALL")).toEqual({ ok: false })
-    expect(question(q).answered).toBe("SUB_TEEN")
+    expect(chat.answerQuestion(SESSION, records()[0].id, "SUB_ALL")).toEqual({ ok: false })
+    expect(records()[0].answered).toBe("SUB_TEEN")
   })
 
   it("multi 标记会随历史落盘、重开后还在", () => {

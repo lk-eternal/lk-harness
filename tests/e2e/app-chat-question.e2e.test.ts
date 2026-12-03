@@ -41,6 +41,11 @@ const pick = (questionId: string, option: string) =>
 
 const questions = async (): Promise<ChatItem[]> => (await d.history()).filter((i) => i.kind === "question")
 const questionOf = async (id: string) => (await questions()).find((q) => q.id === id)!
+/**
+ * 按题干找问题记录。答案作为消息交给 Agent 之后，这几行问答换了新 id 落在聊天流末尾，
+ * 所以交出之后不能再用提问时的 id 查，要按这个查。
+ */
+const questionByText = async (text: string) => (await questions()).find((q) => q.text === text)!
 
 /**
  * Agent 说完这一轮、进入等待，领取到的消息文本（领取后确认已处理，否则下一次领取会把它重投）。
@@ -72,7 +77,10 @@ describe("多个问题：全选完才发给 Agent", () => {
     expect(await polled()).toEqual(["问题 1：用哪个库？\n回答：B\n\n问题 2：要不要加测试？\n回答：要\n\n问题 3：什么时候发？\n回答：明天"])
 
     // 交出之后全部锁定、没有「等待」标记，再点会被拒绝
-    for (const q of await questions()) expect(q.held).toBeUndefined()
+    for (const q of await questions()) {
+      expect(q.held).toBeUndefined()
+      expect((await pick(q.id, "A")).ok).toBe(false)
+    }
     expect((await pick(q1, "A")).ok).toBe(false)
     // 只发了一次
     expect(await polled()).toEqual([])
@@ -92,8 +100,8 @@ describe("多个问题：全选完才发给 Agent", () => {
     const q1 = await ask("要不要继续？", ["是", "否"])
     expect((await pick(q1, "是")).ok).toBe(true)
     expect(await polled()).toEqual(["问题 1：要不要继续？\n回答：是"])
-    expect(await questionOf(q1)).toMatchObject({ answered: "是" })
-    expect((await questionOf(q1)).held).toBeUndefined()
+    expect(await questionByText("要不要继续？")).toMatchObject({ answered: "是" })
+    expect((await questionByText("要不要继续？")).held).toBeUndefined()
   })
 
   it("交出过的问题不会拖累下一轮：下一轮的问题照样按组发", async () => {
@@ -117,9 +125,11 @@ describe("多选题（multi_select）", () => {
 
     expect((await pick(q, "SUB_CHILD、SUB_ADULT")).ok).toBe(true)
     expect(await polled()).toEqual(["问题 1：给哪些人开？\n回答：SUB_CHILD、SUB_ADULT"])
-    expect(await questionOf(q)).toMatchObject({ answered: "SUB_CHILD、SUB_ADULT" })
-    // 交出之后锁定
+    const delivered = await questionByText("给哪些人开？")
+    expect(delivered).toMatchObject({ answered: "SUB_CHILD、SUB_ADULT", multi: true })
+    // 交出之后锁定（提问时的 id 和换后的 id 都不能再改）
     expect((await pick(q, "SUB_ALL")).ok).toBe(false)
+    expect((await pick(delivered.id, "SUB_ALL")).ok).toBe(false)
   })
 
   it("不传 multi_select / 传 false 都是单选；只有一个选项时 multi_select 也按单选发", async () => {
@@ -201,7 +211,7 @@ describe("点选要等问这些题的那一轮结束", () => {
     expect(await questionOf(q1)).toMatchObject({ answered: "B", held: true })
 
     expect(await polled()).toEqual(["问题 1：用哪个库？\n回答：B"])
-    expect((await questionOf(q1)).held).toBeUndefined()
+    expect((await questionByText("用哪个库？")).held).toBeUndefined()
   })
 
   it("第一题选了，Agent 又发了第二题才说完：第二题没选，不能拿着第一题的结论先跑", async () => {
@@ -248,7 +258,7 @@ describe("一轮结束但 Agent 没有进入等待（回合结束 worker 就退�
     await confirmTurnDone()
 
     expect(await peeked()).toEqual(["问题 1：用哪个库？\n回答：B"])
-    expect((await questionOf(q1)).held).toBeUndefined()
+    expect((await questionByText("用哪个库？")).held).toBeUndefined()
   })
 
   it("确认已处理之后才选：选完直接交出", async () => {
@@ -258,7 +268,7 @@ describe("一轮结束但 Agent 没有进入等待（回合结束 worker 就退�
 
     expect((await pick(q1, "B")).ok).toBe(true)
     expect(await peeked()).toEqual(["问题 1：用哪个库？\n回答：B"])
-    expect((await questionOf(q1)).held).toBeUndefined()
+    expect((await questionByText("用哪个库？")).held).toBeUndefined()
   })
 })
 

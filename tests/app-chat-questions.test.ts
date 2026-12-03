@@ -25,20 +25,25 @@ afterEach(() => {
 
 const ask = (text: string, options = ["是", "否"], session = SESSION) => chat.addQuestion(session, text, options)
 const question = (id: string, session = SESSION) => chat.list(session).find((i) => i.id === id) as AppChatQuestionItem
+/** 聊天流里所有的问题记录（按顺序）。作为消息交出后，这几行问答换了新 id 落在末尾，交出之后要按这个查 */
+const records = (session = SESSION) => chat.list(session).filter((i): i is AppChatQuestionItem => i.kind === "question")
 
 describe("只有一个问题", () => {
   it("选完立刻交出带题干的问题和回答，问题锁定", () => {
     const q1 = ask("要不要继续？")
     expect(chat.answerQuestion(SESSION, q1, "是")).toEqual({ ok: true, deliver: "问题 1：要不要继续？\n回答：是" })
-    expect(question(q1)).toMatchObject({ answered: "是" })
-    expect(question(q1).held).toBeUndefined()
+    expect(records()).toHaveLength(1)
+    expect(records()[0]).toMatchObject({ text: "要不要继续？", answered: "是" })
+    expect(records()[0].held).toBeUndefined()
   })
 
   it("交出之后不能再选", () => {
     const q1 = ask("要不要继续？")
     chat.answerQuestion(SESSION, q1, "是")
+    // 旧 id 已被换掉；换后的记录也已锁定
     expect(chat.answerQuestion(SESSION, q1, "否")).toEqual({ ok: false })
-    expect(question(q1).answered).toBe("是")
+    expect(chat.answerQuestion(SESSION, records()[0].id, "否")).toEqual({ ok: false })
+    expect(records()[0].answered).toBe("是")
   })
 
   it("不存在的问题、不是问题的记录都不能选", () => {
@@ -65,8 +70,13 @@ describe("同一轮有多个问题：全选完才交出", () => {
       deliver: "问题 1：用哪个库？\n回答：B\n\n问题 2：要不要加测试？\n回答：要\n\n问题 3：什么时候发？\n回答：明天",
     })
     // 交出后全部锁定，不再带「等待」标记
-    for (const id of [q1, q2, q3]) expect(question(id).held).toBeUndefined()
+    expect(records().map((r) => [r.text, r.answered, r.held])).toEqual([
+      ["用哪个库？", "B", undefined],
+      ["要不要加测试？", "要", undefined],
+      ["什么时候发？", "明天", undefined],
+    ])
     expect(chat.answerQuestion(SESSION, q1, "A")).toEqual({ ok: false })
+    for (const r of records()) expect(chat.answerQuestion(SESSION, r.id, "A")).toEqual({ ok: false })
   })
 
   it("汇总按聊天流里的顺序，和点击顺序无关", () => {

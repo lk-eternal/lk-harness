@@ -568,12 +568,43 @@ export class AppChat {
     return ready;
   }
 
-  /** 这一组全选完、且所属那一轮已结束：解除 held 并返回要交给 Agent 的文本；否则什么都不动 */
+  /**
+   * 这一组全选完、且所属那一轮已结束：这组答案要作为一条消息交给 Agent，返回消息文本；否则什么都不动。
+   * 答案是现在才给的，这几行问答也就跟着当作一条新消息落在聊天流末尾，而不是留在当初问到的位置（见 relocateToEnd）。
+   */
   private takeGroupIfReady(sessionKey: string, entry: SessionEntry, group: AppChatQuestionItem[]): string | undefined {
     if (group.length === 0 || group.some((q) => !q.answered)) return undefined;
     if (!this.isRoundEnded(sessionKey, group[0].round)) return undefined;
-    for (const q of group) this.upsert(entry, withoutHeld(q));
+    this.relocateToEnd(entry, group);
     return formatQuestionBatchSummary(group);
+  }
+
+  /**
+   * 把一组已答完的问题记录挪到聊天流末尾，像一条新到的消息，渲染样式不变（还是一行「题干 → 回答」）。
+   * 同 id 的更新是原位替换、位置不会动，所以换新 id：先让回合卡不再引用它们，再删旧记录，最后落成独立记录。
+   * 整组共用一个时间戳，顺序保持原来的题序；题号、轮次、选项、答案原样带上，去掉等待标记。
+   * 路由用的 anchorId 仍是旧 id（提问时已登记），所以调用方要在挪动之前取好。
+   */
+  private relocateToEnd(entry: SessionEntry, group: readonly AppChatQuestionItem[]): void {
+    this.dropInlineRefs(entry, new Set(group.map((q) => q.id)));
+    for (const q of group) this.removeItem(entry.sessionKey, q.id);
+    const ts = Date.now();
+    for (const q of group) {
+      const id = `app_q_${randomUUID()}`;
+      this.upsert(entry, { ...withoutHeld(q), id, messageId: id, ts });
+    }
+  }
+
+  /** 回合卡（含还在流式输出的活卡）里对这些记录的引用统统去掉；活卡要连带清掉记着的内联块，否则下一次流式更新又会叠回来 */
+  private dropInlineRefs(entry: SessionEntry, ids: ReadonlySet<string>): void {
+    const isRef = (s: AppChatSegment): boolean => s.type === "item" && ids.has(s.itemId);
+    const live = entry.live;
+    if (live) live.inlines = live.inlines.filter((b) => !isRef(b.segment));
+    for (const item of [...entry.items]) {
+      if (item.kind !== "assistant" || !item.segments.some(isRef)) continue;
+      const segments = live?.id === item.id ? overlayInlineBlocks(live.streamed, live.inlines) : item.segments.filter((s) => !isRef(s));
+      this.upsert(entry, { ...item, segments });
+    }
   }
 
   /**
