@@ -452,11 +452,26 @@ export function enqueueTool(
   stream.dirty = true
 }
 
-function buildStreamPayload(agg: StreamAgg, sessionKey: string): StreamCardPayload {
+/** 最后一段有内容的回复（最后一次思考/工具之后的那段话）的下标；没有返回 -1 */
+function lastReplyIndex(segments: StreamSegment[]): number {
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const seg = segments[i]
+    if (seg.type === "reply" && seg.text.trim()) return i
+  }
+  return -1
+}
+
+/**
+ * settled：回合正常收口后的最终帧。思考关闭时，最终帧只留最后一段回复（结论），中间的说明不再保留；
+ * 进行中的帧和被中断的回合不传，正文照常全部展示。
+ */
+function buildStreamPayload(agg: StreamAgg, sessionKey: string, opts?: { settled?: boolean }): StreamCardPayload {
   const showThinking = isShowThinkingEnabled(sessionKey)
   sealClosedThinking(agg)
   const segments: StreamCardPayload["segments"] = []
   const lastIdx = agg.segments.length - 1
+  const conclusionOnly = opts?.settled === true && !showThinking
+  const conclusionAt = conclusionOnly ? lastReplyIndex(agg.segments) : -1
   for (let i = 0; i < agg.segments.length; i++) {
     const seg = agg.segments[i]
     if (seg.type === "thinking") {
@@ -493,6 +508,7 @@ function buildStreamPayload(agg: StreamAgg, sessionKey: string): StreamCardPaylo
       if (!seg.items.length) continue
       segments.push({ type: "todos", items: seg.items.map((t) => ({ content: t.content, status: t.status })) })
     } else if (seg.type === "reply") {
+      if (conclusionOnly && i !== conclusionAt) continue
       const text = seg.text.trim()
       if (!text) continue
       const prev = segments[segments.length - 1]
@@ -646,7 +662,7 @@ export async function flushStreamCard(host: StreamCardHost, finish: boolean, opt
         await pushFrame({ ignoreGate: true })
       }
       if (!agg.cardId) return
-      const payload = buildStreamPayload(agg, host.sessionKey)
+      const payload = buildStreamPayload(agg, host.sessionKey, { settled: !opts?.interrupted })
       agg.dirty = false
       await postStreamCard(host.sessionKey, "finish", payload, { cardId: agg.cardId, modelLabel: host.modelLabel, interrupted: opts?.interrupted })
       patchCard(undefined, agg.cardId)
@@ -681,7 +697,7 @@ export function endStreamRound(host: StreamCardHost): void {
   host.streamAgg = isFeishuChannel(host.sessionKey) ? newStreamAgg(true) : null
   if (!shouldPost) return
   ensureFinishPlaceholder(agg, host.sessionKey)
-  const payload = buildStreamPayload(agg, host.sessionKey)
+  const payload = buildStreamPayload(agg, host.sessionKey, { settled: true })
   const finishAndClear = async (): Promise<void> => {
     await postStreamCard(host.sessionKey, "finish", payload, { cardId: finishCardId, modelLabel: host.modelLabel })
     host.patchStreamCardId?.(undefined, { onlyIf: finishCardId })
