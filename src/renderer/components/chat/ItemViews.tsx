@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
-import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2 } from "lucide-react"
+import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion } from "lucide-react"
 import type { AppChatFileItem, AppChatNoticeItem, AppChatQuestionItem, AppChatUserItem } from "../../../shared/app-chat-types"
 import { joinChoices, splitChoices, toggleChoice } from "../../../shared/question-multi"
 import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL, SKIP_ANSWER, answerKind } from "../../../shared/question-answer"
+import { questionRecordParts } from "./question-strip"
 import { formatFullTime, formatMessageTime } from "../../time-ago"
 import { canOpenWithDefaultApp, isPreviewable, parentPath, previewTypeOf } from "../../../shared/preview-kinds"
 import { imageFailureView } from "../../../shared/app-chat-image"
@@ -281,6 +282,22 @@ export function QuestionCard({ item, onAnswer }: { item: AppChatQuestionItem; on
       {waiting && <p className="mt-2 text-xs text-fg-muted">{WAITING_ANSWER_HINT}</p>}
       {!locked && <QuestionEscapes item={item} onAnswer={onAnswer} />}
       {item.closedNote && !item.answered && <p className="mt-2 text-xs text-fg-muted">{item.closedNote}</p>}
+    </div>
+  )
+}
+
+/**
+ * 已经答完（或被关闭）的问题在聊天流里只留一行：题干 → 回答。
+ * 待回答的问题不在流里，画在输入框上方的问题条里（QuestionStrip）
+ */
+export function QuestionRecord({ item }: { item: AppChatQuestionItem }) {
+  const { title, answer } = questionRecordParts(item)
+  return (
+    <div className="flex items-center gap-2 text-xs text-fg-muted" title={`${item.text}\n→ ${answer}`}>
+      <MessageCircleQuestion size={13} className="shrink-0 text-fg-faint" />
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <span className="shrink-0 text-fg-faint">→</span>
+      <span className="max-w-[45%] shrink-0 truncate text-fg-2">{answer}</span>
     </div>
   )
 }

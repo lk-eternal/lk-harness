@@ -94,7 +94,7 @@ describe("手机端接线：同一个浮条挂在 MobileItemList 上", () => {
   const user = (id: string, text: string, images?: string[]): AppChatUserItem => ({ kind: "user", id, ts: 1, text, images })
   const render = (items: AppChatItem[]) => renderToStaticMarkup(createElement(MobileItemList, {
     items, loading: false, busy: false, hasMore: false, loadingEarlier: false, onLoadEarlier: () => {},
-    sessionKey: "chan::demo", baseUrl: "http://x", token: "t", onAnswer: () => {}, onCommand: () => {},
+    sessionKey: "chan::demo", baseUrl: "http://x", token: "t", onCommand: () => {},
   }))
 
   it("每条用户消息都带标记，浮条默认隐藏且不可聚焦", () => {
@@ -147,7 +147,7 @@ describe("接线：浮条靠 data-user-item 找消息，靠 ChatItemList 挂载"
       user("u2", "第二问"),
     ]
     const html = renderToStaticMarkup(createElement(ChatItemList, {
-      items, loading: false, hasMore: false, loadingEarlier: false, onLoadEarlier: () => {}, busy: false, onAnswer: () => {}, onCommand: () => {},
+      items, loading: false, hasMore: false, loadingEarlier: false, onLoadEarlier: () => {}, busy: false, onCommand: () => {},
     }))
     expect(html).toContain('data-user-item="u1"')
     expect(html).toContain('data-user-item="u2"')
@@ -158,7 +158,7 @@ describe("接线：浮条靠 data-user-item 找消息，靠 ChatItemList 挂载"
 
   it("浮条按钮是手形光标（Tailwind v4 的按钮默认是箭头）", () => {
     const html = renderToStaticMarkup(createElement(ChatItemList, {
-      items: [user("u1", "第一问")], loading: false, hasMore: false, loadingEarlier: false, onLoadEarlier: () => {}, busy: false, onAnswer: () => {}, onCommand: () => {},
+      items: [user("u1", "第一问")], loading: false, hasMore: false, loadingEarlier: false, onLoadEarlier: () => {}, busy: false, onCommand: () => {},
     }))
     expect(html).toMatch(/<button [^>]*title="回到这条消息"[^>]*class="[^"]*\bcursor-pointer\b/)
   })

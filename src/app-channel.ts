@@ -14,6 +14,7 @@ import {
   appChatSessionId,
   chatItemInsertIndex,
   isQueuedUserItem,
+  isUndeliveredQuestion,
   overlayInlineBlocks,
   type AppChatAssistantItem,
   type AppChatButton,
@@ -100,11 +101,6 @@ export function toAppChatSegments(raw: unknown): AppChatSegment[] {
 
 function hasReplyText(segments: AppChatSegment[]): boolean {
   return segments.some((s) => s.type === "reply" && s.text.trim().length > 0);
-}
-
-/** 还没交给 Agent 的问题：没选的，和已选但在等这一轮结束、或等其余问题的 */
-function isUndeliveredQuestion(item: AppChatItem): item is AppChatQuestionItem {
-  return item.kind === "question" && !item.closedNote && (!item.answered || item.held === true);
 }
 
 /** 同一轮问的、还没交给 Agent 的问题：一起选完、一起交出 */

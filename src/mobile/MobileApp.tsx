@@ -44,6 +44,7 @@ import { isTempChatWorkspace, tempWorkspaceCreatedAt } from "../shared/temp-work
 import { ImageLightbox } from "../renderer/components/chat/ImageLightbox"
 import QueuedStrip from "../renderer/components/chat/QueuedStrip"
 import TodoStrip from "../renderer/components/chat/TodoStrip"
+import QuestionStrip from "../renderer/components/chat/QuestionStrip"
 import { sendNowOutcome, type SendNowOutcome } from "../renderer/components/chat/queued-strip-text"
 import { sameChatSession } from "../renderer/components/chat/useAppChatItems"
 import { useSessionGroupControl } from "../renderer/components/chat/session-groups-state"
@@ -1264,7 +1265,6 @@ export default function MobileApp() {
           sessionKey={selected}
           baseUrl={route.activeUrl}
           token={pairCfg.token}
-          onAnswer={(q, o) => void handleAnswer(q, o)}
           onCommand={(cmd) => void handleSend(cmd)}
         />
       ) : (
@@ -1313,6 +1313,9 @@ export default function MobileApp() {
           onSendNow={handleSendQueuedNow}
           touch
         />
+
+        {/* 待回答的问题：画在输入框上方，一次问多道时逐题翻页（和电脑端同一个组件） */}
+        <QuestionStrip key={selected ?? ""} items={items} onAnswer={(q, o) => void handleAnswer(q, o)} touch />
 
         {/* 待发送图片缩略图列表 */}
         {pendingImages.length > 0 && (

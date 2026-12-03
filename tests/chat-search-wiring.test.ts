@@ -10,7 +10,7 @@ const items: AppChatItem[] = [
   { kind: "user", id: "u1", ts: 1, text: "你好" },
   { kind: "assistant", id: "a1", ts: 2, finished: true, segments: [{ type: "reply", text: "好的" }] },
   { kind: "text", id: "t1", ts: 3, text: "独立文本" },
-  { kind: "question", id: "q1", ts: 4, messageId: "q1", text: "选哪个？", options: ["甲", "乙"] },
+  { kind: "question", id: "q1", ts: 4, messageId: "q1", text: "选哪个？", options: ["甲", "乙"], answered: "甲" },
   { kind: "image", id: "i1", ts: 5, path: "D:/a.png" },
   { kind: "file", id: "f1", ts: 6, path: "D:/a.txt", name: "a.txt" },
   { kind: "notice", id: "n1", ts: 7, text: "提示" },
@@ -20,7 +20,7 @@ type Search = NonNullable<Parameters<typeof ChatItemList>[0]["search"]>
 const searchProp = (open: boolean): Search => ({ open, focusTick: 0, sessionKey: "k", onClose: () => {}, onLoadUntil: async () => true })
 
 const render = (search?: Search) => renderToStaticMarkup(createElement(ChatItemList, {
-  items, loading: false, hasMore: false, loadingEarlier: false, onLoadEarlier: () => {}, busy: false, onAnswer: () => {}, onCommand: () => {}, search,
+  items, loading: false, hasMore: false, loadingEarlier: false, onLoadEarlier: () => {}, busy: false, onCommand: () => {}, search,
 }))
 
 describe("对话列表：每条记录的定位锚点", () => {

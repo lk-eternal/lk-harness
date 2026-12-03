@@ -145,6 +145,16 @@ export function inlinedItemIds(items: readonly AppChatItem[]): Set<string> {
   return ids;
 }
 
+/** 还没交给 Agent 的问题：没选的，和已选但在等这一轮结束、或等其余问题的；已交出、已关闭的不算 */
+export function isUndeliveredQuestion(item: AppChatItem): item is AppChatQuestionItem {
+  return item.kind === "question" && !item.closedNote && (!item.answered || item.held === true);
+}
+
+/** 待回答的问题（按记录顺序）：画在输入框上方的问题条里，不在聊天流里出现 */
+export function pendingQuestions(items: readonly AppChatItem[]): AppChatQuestionItem[] {
+  return items.filter(isUndeliveredQuestion);
+}
+
 /** 回合卡里内联进去的一块；insertAt 是它挂进来时流式输出已有的段数，块就插在那个位置 */
 export interface AppChatInlineBlock {
   insertAt: number;

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ArrowDown, Loader2, MessageCircle } from "lucide-react"
-import { inlinedItemIds, type AppChatItem } from "../../../shared/app-chat-types"
+import { inlinedItemIds, isUndeliveredQuestion, type AppChatItem } from "../../../shared/app-chat-types"
 import { useKeepScrollOnPrepend } from "../../hooks/useKeepScrollOnPrepend"
 import { useStickToBottom } from "../../hooks/useStickToBottom"
 import AssistantTurn from "./AssistantTurn"
 import ChatSearch from "./ChatSearch"
-import { FileCard, LocalImage, NoticePill, QuestionCard, UserBubble } from "./ItemViews"
+import { FileCard, LocalImage, NoticePill, QuestionRecord, UserBubble } from "./ItemViews"
 import { scrollToItem } from "./item-jump"
 import Markdown from "./Markdown"
 import StickyUserMessage from "./StickyUserMessage"
@@ -23,7 +23,6 @@ interface Props {
   workspaceName?: string
   /** 项目会话的项目名；有值时空白页讲项目，不讲目录 */
   projectName?: string
-  onAnswer: (questionId: string, option: string) => void
   onCommand: (cmd: string) => void
   /** 搜索：open 时在顶部显示搜索条；点命中时，还没加载的旧记录由 onLoadUntil 先加载进来 */
   search?: {
@@ -36,12 +35,12 @@ interface Props {
 }
 
 /** reveal：搜索刚定位到这条记录的时刻；折叠着的提示条据此自动展开；renderInline：画回合卡里引用的记录 */
-function renderItem(it: AppChatItem, onAnswer: Props["onAnswer"], onCommand: Props["onCommand"], renderInline: (itemId: string) => ReactNode, reveal?: number): ReactNode {
+function renderItem(it: AppChatItem, onCommand: Props["onCommand"], renderInline: (itemId: string) => ReactNode, reveal?: number): ReactNode {
   switch (it.kind) {
     case "user": return <UserBubble item={it} />
     case "assistant": return <AssistantTurn item={it} renderInline={renderInline} />
     case "text": return <Markdown text={it.text} />
-    case "question": return <QuestionCard item={it} onAnswer={onAnswer} />
+    case "question": return <QuestionRecord item={it} />
     case "image": return <LocalImage path={it.path} className="max-h-72 max-w-sm self-start" />
     case "file": return <FileCard item={it} />
     case "notice": return <NoticePill item={it} onCommand={onCommand} reveal={reveal} />
@@ -78,7 +77,7 @@ function EmptyChat({ workspaceName, projectName }: { workspaceName?: string; pro
   )
 }
 
-export default function ChatItemList({ items, loading, hasMore, loadingEarlier, onLoadEarlier, busy, workspaceName, projectName, onAnswer, onCommand, search }: Props) {
+export default function ChatItemList({ items, loading, hasMore, loadingEarlier, onLoadEarlier, busy, workspaceName, projectName, onCommand, search }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const { sentinelRef, atBottom, stickRef, scrollToBottom } = useStickToBottom(scrollRef, [items])
@@ -135,14 +134,15 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
     return loaded
   }
 
-  // 被回合卡引用的记录（Agent 在回合中发的问题、图片、文件）显示在卡里它发的那个位置，不在列表里单独出现
+  // 被回合卡引用的记录（Agent 在回合中发的问题、图片、文件）显示在卡里它发的那个位置，不在列表里单独出现；
+  // 待回答的问题画在输入框上方的问题条里，流里（列表和回合卡里）都不画，答完才留一行记录
   const inlined = useMemo(() => inlinedItemIds(items), [items])
   const itemById = useMemo(() => new Map(items.map((it) => [it.id, it] as const)), [items])
   const revealAt = (id: string) => (revealed?.id === id ? revealed.at : undefined)
   const renderInline = (id: string): ReactNode => {
     const it = itemById.get(id)
     // 同样套定位锚点：搜索命中这条记录时，滚到卡里的那一块
-    return it && <div data-item-id={id} className="flex flex-col">{renderItem(it, onAnswer, onCommand, renderInline, revealAt(id))}</div>
+    return it && !isUndeliveredQuestion(it) && <div data-item-id={id} className="flex flex-col">{renderItem(it, onCommand, renderInline, revealAt(id))}</div>
   }
 
   return (
@@ -163,8 +163,8 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
             </button>
           )}
           {/* 每条记录套一个定位锚点（搜索定位靠它找）；flex-col 让里面的 self-end / max-w 百分比和直接放在列里时一致 */}
-          {items.filter((it) => !inlined.has(it.id)).map((it) => (
-            <div key={it.id} data-item-id={it.id} className="flex flex-col">{renderItem(it, onAnswer, onCommand, renderInline, revealAt(it.id))}</div>
+          {items.filter((it) => !inlined.has(it.id) && !isUndeliveredQuestion(it)).map((it) => (
+            <div key={it.id} data-item-id={it.id} className="flex flex-col">{renderItem(it, onCommand, renderInline, revealAt(it.id))}</div>
           ))}
           {waiting && <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>}
           <div ref={sentinelRef} />

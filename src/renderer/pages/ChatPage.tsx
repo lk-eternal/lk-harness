@@ -11,6 +11,7 @@ import Composer from "../components/chat/Composer"
 import { composerDraftKey, discardComposerDraft } from "../components/chat/composer-drafts"
 import QueuedStrip from "../components/chat/QueuedStrip"
 import TodoStrip from "../components/chat/TodoStrip"
+import QuestionStrip from "../components/chat/QuestionStrip"
 import PreviewPanel from "../components/preview/PreviewPanel"
 import { PreviewContext, usePreviewController } from "../components/preview/PreviewContext"
 import { sendNowOutcome, type SendNowOutcome } from "../components/chat/queued-strip-text"
@@ -837,7 +838,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                   </div>
                 </div>
 
-                <ChatItemList key={selected} items={items} loading={loading} hasMore={hasMore} loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} busy={busy} workspaceName={dirName(workspaceDir)} projectName={projectId ? tab.label : undefined} onAnswer={(q, o) => void answer(q, o)} onCommand={(c) => void send(c)} search={{ open: searchOpen, focusTick: searchFocusTick, sessionKey: selected, onClose: () => setSearchSession(null), onLoadUntil: loadUntil }} />
+                <ChatItemList key={selected} items={items} loading={loading} hasMore={hasMore} loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} busy={busy} workspaceName={dirName(workspaceDir)} projectName={projectId ? tab.label : undefined} onCommand={(c) => void send(c)} search={{ open: searchOpen, focusTick: searchFocusTick, sessionKey: selected, onClose: () => setSearchSession(null), onLoadUntil: loadUntil }} />
                 {(actionError || historyError) && <p className="shrink-0 px-6 pb-1 text-center text-xs text-danger">{actionError || historyError}</p>}
                 <Composer
                   draftKey={composerDraftKey(selected)}
@@ -862,6 +863,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                       <SessionSchedules sessionKey={selected} active={active} confirm={showConfirm} onOpenSettings={() => onSettings("tasks")} />
                       <TodoStrip key={selected} items={items} />
                       <QueuedStrip items={queuedItems} onEdit={editQueued} onRemove={removeQueued} onSendNow={sendQueuedNow} />
+                      <QuestionStrip key={selected} items={items} onAnswer={(q, o) => void answer(q, o)} />
                     </>
                   }
                   below={!projectId ? (
