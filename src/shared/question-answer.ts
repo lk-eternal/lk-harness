@@ -32,17 +32,35 @@ export function answerKind(answer: string, options: readonly string[], multi: bo
   return options.includes(answer) ? "option" : "custom"
 }
 
-/** 飞书题表单里一道题读出来的结果：conflict = 勾法自相矛盾，要用户重选 */
+/** 一道题在提交前的草稿：勾了哪些选项、有没有勾「跳过」、手动输入框里写了什么 */
+export interface QuestionPick {
+  picked: readonly string[]
+  skip: boolean
+  manual: string
+}
+
+/** 草稿读出来的结果：ok:false = 勾法自相矛盾，要用户重选 */
 export type FormAnswer =
   | { ok: true; answer: string }
   | { ok: false; reason: string }
 
 /**
- * 从飞书表单提交值读出一道题的作答：
+ * 一道题的草稿算出作答值，飞书表单和应用内问题条共用：
  *   · 手动输入框里写了字：以它为准，勾选和「跳过」忽略；
  *   · 勾了「跳过」或什么都没动：跳过；
  *   · 勾了选项：按题目顺序拼成答案。
  * 「跳过」和选项一起勾、单选题勾了多项，都算自相矛盾，不替用户猜。
+ */
+export function resolveAnswer(question: { options: readonly string[]; multi?: boolean }, pick: QuestionPick): FormAnswer {
+  const manual = pick.manual.trim()
+  if (manual) return { ok: true, answer: manual }
+  if (pick.skip && pick.picked.length > 0) return { ok: false, reason: "「跳过」和选项只能选一个" }
+  if (!question.multi && pick.picked.length > 1) return { ok: false, reason: "这是单选题，只能勾一项" }
+  return { ok: true, answer: pick.picked.length === 0 ? SKIP_ANSWER : joinChoices(question.options, pick.picked) }
+}
+
+/**
+ * 从飞书表单提交值读出一道题的作答（规则见 resolveAnswer）。
  * 这次提交有没有带表单内容（旧客户端不回传），由调用方先判断：这里读不到的勾选都当没勾。
  */
 export function readFormAnswer(
@@ -50,10 +68,18 @@ export function readFormAnswer(
   formValue: Readonly<Record<string, unknown>> | undefined,
   prefix: string,
 ): FormAnswer {
-  const manual = readFormManual(formValue, prefix)
-  if (manual) return { ok: true, answer: manual }
-  const picked = readFormChoices(question.options, formValue, prefix) ?? []
-  if (readFormSkip(formValue, prefix) && picked.length > 0) return { ok: false, reason: "「跳过」和选项只能选一个" }
-  if (!question.multi && picked.length > 1) return { ok: false, reason: "这是单选题，只能勾一项" }
-  return { ok: true, answer: picked.length === 0 ? SKIP_ANSWER : joinChoices(question.options, picked) }
+  return resolveAnswer(question, {
+    picked: readFormChoices(question.options, formValue, prefix) ?? [],
+    skip: readFormSkip(formValue, prefix),
+    manual: readFormManual(formValue, prefix),
+  })
+}
+
+/** 一个已有的作答值还原成草稿：点选项的还原成勾选，跳过还原成勾了「跳过」，自己写的还原成手动输入框里的字 */
+export function pickFromAnswer(question: { options: readonly string[]; multi?: boolean }, answer: string | undefined): QuestionPick {
+  if (!answer) return { picked: [], skip: false, manual: "" }
+  const kind = answerKind(answer, question.options, !!question.multi)
+  if (kind === "skip") return { picked: [], skip: true, manual: "" }
+  if (kind === "custom") return { picked: [], skip: false, manual: answer }
+  return { picked: question.multi ? splitChoices(answer, question.options) : [answer], skip: false, manual: "" }
 }

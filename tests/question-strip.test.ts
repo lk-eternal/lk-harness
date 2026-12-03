@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from "vitest"
 import ChatItemList from "../src/renderer/components/chat/ChatItemList"
 import QuestionStrip from "../src/renderer/components/chat/QuestionStrip"
 import { QuestionRecord } from "../src/renderer/components/chat/ItemViews"
-import { currentQuestion, neighborQuestion, nextUnanswered, questionRecordParts } from "../src/renderer/components/chat/question-strip"
+import {
+  currentQuestion, draftOf, editDraft, isFilled, neighborQuestion, planSubmit, questionRecordParts, type QuestionDrafts,
+} from "../src/renderer/components/chat/question-strip"
 import MobileItemList from "../src/mobile/MobileItems"
 import { SKIP_ANSWER } from "../src/shared/question-answer"
 import { isUndeliveredQuestion, pendingQuestions, type AppChatItem, type AppChatQuestionItem, type AppChatSegment } from "../src/shared/app-chat-types"
@@ -55,26 +57,108 @@ describe("问题条：当前题和翻页", () => {
     expect(currentQuestion([], undefined)).toBeUndefined()
   })
 
-  it("答完一道跳到它后面第一道没答的", () => {
-    expect(nextUnanswered(pending, "b")?.id).toBe("c")
-    expect(nextUnanswered([q("a"), q("b"), q("c")], "a")?.id).toBe("b")
-  })
-
-  it("后面没有没答的就从头找；刚答的这一道在 props 里还是没答，不能又跳回它自己", () => {
-    expect(nextUnanswered([q("a"), q("b"), held("c")], "c")?.id).toBe("a")
-    expect(nextUnanswered([q("a")], "a")).toBeUndefined()
-  })
-
-  it("一道没答的都没有：留在原地", () => {
-    expect(nextUnanswered([held("a"), q("b")], "b")).toBeUndefined()
-  })
-
   it("上一题 / 下一题：到头了不绕圈", () => {
     expect(neighborQuestion(pending, "b", -1)?.id).toBe("a")
     expect(neighborQuestion(pending, "b", 1)?.id).toBe("c")
     expect(neighborQuestion(pending, "a", -1)).toBeUndefined()
     expect(neighborQuestion(pending, "c", 1)).toBeUndefined()
     expect(neighborQuestion(pending, "none", 1)).toBeUndefined()
+  })
+})
+
+describe("问题条的草稿：勾选、跳过、输入只改本地，提交前随便改", () => {
+  const multi = (id: string, over: Partial<AppChatQuestionItem> = {}) => q(id, { multi: true, options: ["甲", "乙", "丙"], ...over })
+  const none: QuestionDrafts = {}
+
+  it("没改过：没作答的题是空白，已提交的题从已有的作答值还原", () => {
+    expect(draftOf(none, q("a"))).toEqual({ picked: [], skip: false, manual: "" })
+    expect(draftOf(none, held("a"))).toEqual({ picked: ["甲"], skip: false, manual: "" })
+    expect(draftOf(none, q("a", { answered: SKIP_ANSWER, held: true }))).toMatchObject({ skip: true })
+    expect(draftOf(none, q("a", { answered: "都不是", held: true }))).toMatchObject({ manual: "都不是" })
+  })
+
+  it("改一部分：其余保持，各题的草稿互不影响", () => {
+    const d1 = editDraft(none, multi("a"), { picked: ["甲", "丙"] })
+    const d2 = editDraft(d1, multi("a"), { manual: "补一句" })
+    expect(draftOf(d2, multi("a"))).toMatchObject({ picked: ["甲", "丙"], skip: false, manual: "补一句" })
+    expect(draftOf(d2, multi("b"))).toEqual({ picked: [], skip: false, manual: "" })
+  })
+
+  it("作答值变了（提交后更新、另一端改了）：之前的草稿作废，从新的作答值还原", () => {
+    const drafts = editDraft(none, multi("a"), { picked: ["乙"] })
+    expect(draftOf(drafts, multi("a")).picked).toEqual(["乙"])
+    // 提交后这道题有了作答值（等 AI 说完、还没交出）：显示的是提交的内容
+    expect(draftOf(drafts, multi("a", { answered: "甲、丙", held: true })).picked).toEqual(["甲", "丙"])
+  })
+
+  it("改已提交的题：改的是还原出来的那份，其余保留", () => {
+    const item = multi("a", { answered: "甲、丙", held: true })
+    const drafts = editDraft(none, item, { skip: false, picked: ["甲"] })
+    expect(draftOf(drafts, item)).toMatchObject({ picked: ["甲"], skip: false, manual: "" })
+  })
+
+  it("isFilled：勾了选项、勾了跳过、写了字都算动过；空白和纯空白字符不算", () => {
+    expect(isFilled({ picked: [], skip: false, manual: "" })).toBe(false)
+    expect(isFilled({ picked: [], skip: false, manual: "  \n" })).toBe(false)
+    expect(isFilled({ picked: ["甲"], skip: false, manual: "" })).toBe(true)
+    expect(isFilled({ picked: [], skip: true, manual: "" })).toBe(true)
+    expect(isFilled({ picked: [], skip: false, manual: "写了" })).toBe(true)
+  })
+})
+
+describe("问题条的提交计划：一次交出所有待答题", () => {
+  const plan = (pending: AppChatQuestionItem[], drafts: QuestionDrafts = {}) => planSubmit(pending, drafts)
+
+  it("勾了的按勾选交，没动的按跳过交，每题一条，用题的 messageId 路由", () => {
+    const a = q("a", { messageId: "msg_a" })
+    const b = q("b", { messageId: "msg_b", multi: true, options: ["甲", "乙", "丙"] })
+    const c = q("c", { messageId: "msg_c" })
+    let drafts = editDraft({}, a, { picked: ["乙"] })
+    drafts = editDraft(drafts, b, { picked: ["丙", "甲"] })
+    expect(plan([a, b, c], drafts)).toEqual({
+      ok: true,
+      answers: [
+        { messageId: "msg_a", answer: "乙" },
+        { messageId: "msg_b", answer: "甲、丙" },
+        { messageId: "msg_c", answer: SKIP_ANSWER },
+      ],
+    })
+  })
+
+  it("手动输入写了字以它为准；勾了「跳过」交跳过", () => {
+    const a = q("a")
+    const b = q("b")
+    let drafts = editDraft({}, a, { picked: ["甲"], manual: "  自己写  " })
+    drafts = editDraft(drafts, b, { skip: true })
+    expect(plan([a, b], drafts)).toEqual({
+      ok: true,
+      answers: [{ messageId: "a", answer: "自己写" }, { messageId: "b", answer: SKIP_ANSWER }],
+    })
+  })
+
+  it("已提交、没改的题不重复交；改了的才交", () => {
+    const a = held("a")
+    const b = q("b", { answered: "乙", held: true })
+    expect(plan([a, b])).toEqual({ ok: true, answers: [] })
+    expect(plan([a, b], editDraft({}, b, { picked: ["甲"] }))).toEqual({ ok: true, answers: [{ messageId: "b", answer: "甲" }] })
+  })
+
+  it("任何一道勾法自相矛盾就整批不交：按题 ID 给提示，firstId 是排在最前面的那道", () => {
+    const a = q("a")
+    const b = q("b")
+    const c = q("c")
+    let drafts = editDraft({}, a, { picked: ["甲"] })
+    drafts = editDraft(drafts, b, { picked: ["甲", "乙"] })
+    drafts = editDraft(drafts, c, { picked: ["甲"], skip: true })
+    expect(plan([a, b, c], drafts)).toEqual({
+      ok: false,
+      errors: { b: "这是单选题，只能勾一项", c: "「跳过」和选项只能选一个" },
+      firstId: "b",
+    })
+  })
+
+  it("没有待答的题：什么都不交", () => {
+    expect(plan([])).toEqual({ ok: true, answers: [] })
   })
 })
 
@@ -100,10 +184,32 @@ describe("问题条渲染", () => {
     expect(html).not.toContain("题目a")
   })
 
-  it("多道：显示「第 2/3 题」和已答数，当前是第一道没答的", () => {
+  it("多道：显示「第 2/3 题」和已选数，当前是第一道没答的", () => {
     const html = render([held("a"), q("b"), q("c")])
     expect(html).toContain("第 2/3 题")
-    expect(html).toContain("已答 1")
+    expect(html).toContain("已选 1")
+  })
+
+  it("一个提交按钮在问题条最底下，卡片里没有各自的提交；每道题的选项是勾选框", () => {
+    const html = render([q("a"), q("b"), q("c")])
+    expect(html.match(/>提交</g)).toHaveLength(1)
+    expect(html.lastIndexOf(">提交<")).toBeGreaterThan(html.lastIndexOf("题目c"))
+    // 每题两个选项 + 一个「跳过」，都是勾选框
+    expect(html.match(/role="checkbox"/g)).toHaveLength(9)
+  })
+
+  it("还没选就能提交（没选的按跳过）；全是已提交的题时按钮叫「更新选择」，没改过点不了", () => {
+    expect(render([q("a")])).not.toMatch(/disabled=""[^>]*>提交</)
+    const waiting = render([held("a"), held("b")])
+    expect(waiting).toContain(">更新选择<")
+    expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>更新选择</)
+    expect(waiting).not.toContain(">提交<")
+  })
+
+  it("有题已提交、有题还没选：按钮还叫「提交」，能点", () => {
+    const html = render([held("a"), q("b")])
+    expect(html).toContain(">提交<")
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>提交</)
   })
 
   it("待答的题都渲染着，只藏起非当前的（翻走再翻回来，勾了一半的多选不丢）", () => {

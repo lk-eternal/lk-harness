@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
 import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion } from "lucide-react"
 import type { AppChatFileItem, AppChatNoticeItem, AppChatQuestionItem, AppChatUserItem } from "../../../shared/app-chat-types"
-import { joinChoices, splitChoices, toggleChoice } from "../../../shared/question-multi"
-import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL, SKIP_ANSWER, answerKind } from "../../../shared/question-answer"
+import { toggleChoice } from "../../../shared/question-multi"
+import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL, type QuestionPick } from "../../../shared/question-answer"
 import { questionRecordParts } from "./question-strip"
 import { formatFullTime, formatMessageTime } from "../../time-ago"
 import { canOpenWithDefaultApp, isPreviewable, parentPath, previewTypeOf } from "../../../shared/preview-kinds"
@@ -114,174 +114,81 @@ export function UserBubble({ item }: { item: AppChatUserItem }) {
   )
 }
 
-/**
- * 没有合适选项时的两个出口：「跳过」（不想回答）和「手动输入」。灰色小字、没有边框，不抢选项的位置；
- * 输入框默认收起，点「手动输入」才展开。回答和点选项走同一条路径（onAnswer），跳过用固定的作答值。
- */
-function QuestionEscapes({ item, onAnswer }: { item: AppChatQuestionItem; onAnswer: (questionId: string, option: string) => void }) {
-  const [typing, setTyping] = useState(false)
-  const [text, setText] = useState("")
-  const submit = () => {
-    const value = text.trim()
-    if (!value) return
-    onAnswer(item.messageId, value)
-    setText("")
-    setTyping(false)
-  }
-  const linkClass = "transition hover:text-fg-muted hover:underline"
+/** 勾选框的小方块：选项和「跳过」共用 */
+function CheckBox({ checked, size = 16 }: { checked: boolean; size?: number }) {
   return (
-    <div className="mt-2">
-      <div className="flex items-center gap-3 text-xs text-fg-faint">
-        <button type="button" onClick={() => onAnswer(item.messageId, SKIP_ANSWER)} className={linkClass}>{QUESTION_SKIP_LABEL}</button>
-        <button type="button" aria-expanded={typing} onClick={() => setTyping((v) => !v)} className={linkClass}>{QUESTION_MANUAL_LABEL}</button>
-      </div>
-      {typing && (
-        <div className="mt-1.5 flex items-center gap-2">
-          <input
-            autoFocus
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            // 输入法选字时的回车不是提交
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
-            placeholder="输入你的回答，回车提交"
-            className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-focus"
-          />
-          <button
-            type="button"
-            disabled={!text.trim()}
-            onClick={submit}
-            className="rounded-md bg-primary px-3 py-1 text-sm text-on-primary transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            提交
-          </button>
-        </div>
-      )}
-    </div>
+    <span
+      style={{ width: size, height: size }}
+      className={`flex shrink-0 items-center justify-center rounded-sm border ${checked ? "border-primary bg-primary text-on-primary" : "border-line"}`}
+    >
+      {checked && <Check size={size - 4} />}
+    </span>
   )
 }
 
-/** 不是点选项得来的回答（跳过 / 自己输入）显示在选项下面：选项里没有它可以高亮 */
-function OffOptionAnswer({ item }: { item: AppChatQuestionItem }) {
-  if (!item.answered) return null
-  const kind = answerKind(item.answered, item.options, !!item.multi)
-  if (kind === "skip") return <p className="mt-2 text-xs text-fg-muted">已跳过</p>
-  if (kind === "custom") return <p className="mt-2 break-words text-xs text-fg-muted">你的回答：{item.answered}</p>
-  return null
-}
-
-/** 多选题当前勾着的项：只有点选项得来的答案才还原成勾选，跳过 / 自己输入的文字不是勾选 */
-function pickedChoices(item: AppChatQuestionItem): string[] {
-  if (!item.answered || answerKind(item.answered, item.options, true) !== "option") return []
-  return splitChoices(item.answered, item.options)
-}
-
-/** 已选、但答案还在等：AI 这一轮没说完，或这一轮的问题还有没选的 */
-const WAITING_ANSWER_HINT = "已选择，等 AI 说完、问题都选完后一起提交；也可以直接发消息说明"
-
 /**
- * 多选题：先勾选（只在本地记着草稿），点「提交」才作答。答案是勾选项按题目顺序连成的一条，
- * 和单选一样走 onAnswer；答案还没交给 Agent 时（waiting：等 AI 说完、或同一轮还有别的问题没选完），已提交的答案可以改勾后重新提交。
+ * 待答的一道题：题干 + 每个选项一个勾选框 + 同一行的「跳过」（勾选框）和「手动输入」（点开才出输入框）。
+ * 勾选、跳过、输入都只改草稿（pick，由问题条统一持有），点问题条底部的「提交」才作答；
+ * 单选题也用勾选框，勾多了、或「跳过」和选项一起勾，到提交时才提示重选（error）。
  */
-function MultiQuestionCard({ item, onAnswer, waiting, locked }: {
+export function QuestionCard({ item, pick, error, onChange }: {
   item: AppChatQuestionItem
-  onAnswer: (questionId: string, option: string) => void
-  waiting: boolean
-  locked: boolean
+  pick: QuestionPick
+  error?: string
+  onChange: (change: Partial<QuestionPick>) => void
 }) {
-  const [draft, setDraft] = useState<string[]>(() => pickedChoices(item))
-  // 提交结果（含另一端改的）变了就跟着变；没提交过时用户在勾的草稿不被打断
-  useEffect(() => { setDraft(pickedChoices(item)) }, [item.answered])
-  const shown = locked ? pickedChoices(item) : draft
-  const answer = joinChoices(item.options, draft)
-  const dirty = answer !== (item.answered ?? "")
+  const [typing, setTyping] = useState(false)
+  // 输入框里有字就一直开着：别处改了答案（还原出手动输入的字）时，不能把字藏起来
+  const manualOpen = typing || pick.manual !== ""
+  const linkClass = "transition hover:text-fg-muted hover:underline"
   return (
     <div className="rounded-lg border border-line bg-surface/60 p-3">
       <Markdown text={item.text} />
-      <div className="mt-3 flex flex-col gap-1.5">
+      <p className="mt-1 text-xs text-fg-muted">{item.multi ? "可多选" : "单选"}</p>
+      <div className="mt-2 flex flex-col gap-1.5">
         {item.options.map((o, i) => {
-          const picked = shown.includes(o)
+          const picked = pick.picked.includes(o)
           return (
             <button
               key={`${i}-${o}`}
               type="button"
               role="checkbox"
               aria-checked={picked}
-              disabled={locked}
-              onClick={() => setDraft((d) => toggleChoice(item.options, d, o))}
+              onClick={() => onChange({ picked: toggleChoice(item.options, pick.picked, o) })}
               className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-left text-sm transition ${
-                picked
-                  ? "border-focus bg-primary/15 text-accent-bright"
-                  : locked
-                    ? "border-line-subtle text-fg-faint"
-                    : "border-line text-fg-2 hover:border-focus hover:bg-raised"
+                picked ? "border-focus bg-primary/15 text-accent-bright" : "border-line text-fg-2 hover:border-focus hover:bg-raised"
               }`}
             >
-              <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border ${picked ? "border-primary bg-primary text-on-primary" : "border-line"}`}>
-                {picked && <Check size={12} />}
-              </span>
+              <CheckBox checked={picked} />
               <span className="min-w-0 flex-1 break-words">{o}</span>
             </button>
           )
         })}
       </div>
-      {!locked && (
-        <div className="mt-2 flex items-center gap-3">
-          <button
-            type="button"
-            disabled={!answer || !dirty}
-            onClick={() => onAnswer(item.messageId, answer)}
-            className="rounded-md bg-primary px-3 py-1 text-sm text-on-primary transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {waiting ? "更新选择" : "提交"}{draft.length > 0 ? `（${draft.length}）` : ""}
-          </button>
-          <span className="text-xs text-fg-muted">
-            {waiting ? WAITING_ANSWER_HINT : "可多选，选好后点提交"}
-          </span>
-        </div>
+      <div className="mt-2 flex items-center gap-4 text-xs text-fg-faint">
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={pick.skip}
+          onClick={() => onChange({ skip: !pick.skip })}
+          className={`flex items-center gap-1.5 ${linkClass}`}
+        >
+          <CheckBox checked={pick.skip} size={14} />
+          {QUESTION_SKIP_LABEL}
+        </button>
+        <button type="button" aria-expanded={manualOpen} onClick={() => setTyping((v) => !v)} className={linkClass}>{QUESTION_MANUAL_LABEL}</button>
+      </div>
+      {manualOpen && (
+        <textarea
+          value={pick.manual}
+          onChange={(e) => onChange({ manual: e.target.value })}
+          rows={2}
+          placeholder="输入你的回答，写了就以这里为准"
+          className="mt-1.5 w-full resize-y rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-focus"
+        />
       )}
-      <OffOptionAnswer item={item} />
-      {!locked && <QuestionEscapes item={item} onAnswer={onAnswer} />}
-      {item.closedNote && !item.answered && <p className="mt-2 text-xs text-fg-muted">{item.closedNote}</p>}
-    </div>
-  )
-}
-
-export function QuestionCard({ item, onAnswer }: { item: AppChatQuestionItem; onAnswer: (questionId: string, option: string) => void }) {
-  // 选了还不会交给 Agent（要等 AI 这一轮说完、且这一轮的问题都选完才一起提交）：这期间可以改选，交出去或被关闭之后才锁定
-  const waiting = !!item.answered && item.held === true && !item.closedNote
-  const locked = (!!item.answered && !waiting) || !!item.closedNote
-  if (item.multi) return <MultiQuestionCard item={item} onAnswer={onAnswer} waiting={waiting} locked={locked} />
-  return (
-    <div className="rounded-lg border border-line bg-surface/60 p-3">
-      <Markdown text={item.text} />
-      <div className="mt-3 flex flex-col gap-1.5">
-        {item.options.map((o, i) => {
-          const picked = item.answered === o
-          return (
-            <button
-              key={`${i}-${o}`}
-              type="button"
-              disabled={locked}
-              onClick={() => { if (!picked) onAnswer(item.messageId, o) }}
-              className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-left text-sm transition ${
-                picked
-                  ? "border-focus bg-primary/15 text-accent-bright"
-                  : locked
-                    ? "border-line-subtle text-fg-faint"
-                    : "border-line text-fg-2 hover:border-focus hover:bg-raised"
-              }`}
-            >
-              <span className="w-4 shrink-0 text-xs tabular-nums text-fg-muted">{i + 1}.</span>
-              <span className="min-w-0 flex-1 break-words">{o}</span>
-              {picked && <Check size={14} className="shrink-0" />}
-            </button>
-          )
-        })}
-      </div>
-      <OffOptionAnswer item={item} />
-      {waiting && <p className="mt-2 text-xs text-fg-muted">{WAITING_ANSWER_HINT}</p>}
-      {!locked && <QuestionEscapes item={item} onAnswer={onAnswer} />}
-      {item.closedNote && !item.answered && <p className="mt-2 text-xs text-fg-muted">{item.closedNote}</p>}
+      {item.answered && <p className="mt-2 text-xs text-fg-muted">已提交，等 AI 说完、问题都选完后一起交给 Agent；可以改了再提交</p>}
+      {error && <p role="alert" className="mt-1.5 text-xs text-danger">{error}</p>}
     </div>
   )
 }

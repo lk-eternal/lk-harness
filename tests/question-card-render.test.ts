@@ -3,136 +3,106 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { QuestionCard } from "../src/renderer/components/chat/ItemViews"
 import type { AppChatQuestionItem } from "../src/shared/app-chat-types"
-import { SKIP_ANSWER } from "../src/shared/question-answer"
+import type { QuestionPick } from "../src/shared/question-answer"
 
 const base: AppChatQuestionItem = {
   kind: "question", id: "q1", messageId: "q1", ts: 1, text: "用哪个库？", options: ["A", "B", "C"],
 }
+const blank: QuestionPick = { picked: [], skip: false, manual: "" }
 
-const render = (item: Partial<AppChatQuestionItem>) =>
-  renderToStaticMarkup(createElement(QuestionCard, { item: { ...base, ...item }, onAnswer: vi.fn() }))
+const render = (item: Partial<AppChatQuestionItem> = {}, pick: Partial<QuestionPick> = {}, error?: string) =>
+  renderToStaticMarkup(createElement(QuestionCard, { item: { ...base, ...item }, pick: { ...blank, ...pick }, error, onChange: vi.fn() }))
 
-/** 渲染出来被禁用的按钮数 */
-const disabledCount = (html: string) => (html.match(/<button[^>]*disabled/g) ?? []).length
-const buttonCount = (html: string) => (html.match(/<button/g) ?? []).length
+const checkboxes = (html: string) => (html.match(/role="checkbox"/g) ?? []).length
+const checked = (html: string) => (html.match(/aria-checked="true"/g) ?? []).length
 
-describe("QuestionCard 的几种状态", () => {
-  it("还没选：选项都能点，没有提示", () => {
-    const html = render({})
-    // 3 个选项 + 灰字的「跳过」「手动输入」
-    expect(buttonCount(html)).toBe(5)
-    expect(disabledCount(html)).toBe(0)
-    expect(html).not.toContain("一起提交")
+describe("QuestionCard：待答的一道题", () => {
+  it("每个选项一个勾选框，加一个「跳过」勾选框；单选多选都是，没有选项按钮和序号", () => {
+    for (const multi of [false, true]) {
+      const html = render({ multi })
+      expect(checkboxes(html)).toBe(4)
+      expect(checked(html)).toBe(0)
+      expect(html).not.toMatch(/>\d+\.</)
+    }
   })
 
-  it("已选、答案还在等（held：等 AI 说完 / 等其余问题）：选项仍能点（可以改选），并提示还没交给 Agent", () => {
-    const html = render({ answered: "B", held: true })
-    expect(disabledCount(html)).toBe(0)
-    expect(html).toContain("等 AI 说完、问题都选完后一起提交")
-    // 选中的那个有对勾
-    expect(html).toContain("lucide-check")
+  it("题干和选项原文都画出来，提示写明单选 / 可多选", () => {
+    const single = render()
+    expect(single).toContain("用哪个库？")
+    for (const o of base.options) expect(single).toContain(`>${o}<`)
+    expect(single).toContain(">单选<")
+    expect(render({ multi: true })).toContain(">可多选<")
   })
 
-  it("已交给 Agent（answered 且没有 held）：全部锁定，没有等待提示", () => {
-    const html = render({ answered: "B" })
-    expect(buttonCount(html)).toBe(3)
-    expect(disabledCount(html)).toBe(3)
-    expect(html).not.toContain("一起提交")
+  it("卡片里没有自己的提交按钮：只有勾选框和「手动输入」展开钮", () => {
+    const html = render({ multi: true })
+    expect(html).not.toContain("提交")
+    expect(html.match(/<button/g)).toHaveLength(5)
   })
 
-  it("旧记录没有 held 字段，等同已交给 Agent", () => {
-    expect(disabledCount(render({ answered: "A" }))).toBe(3)
+  it("草稿里勾着的选项显示为已勾（单选多选一样）", () => {
+    expect(checked(render({}, { picked: ["B"] }))).toBe(1)
+    expect(checked(render({ multi: true }, { picked: ["A", "C"] }))).toBe(2)
+    expect(render({}, { picked: ["B"] })).toContain("lucide-check")
   })
 
-  it("已关闭：锁定并显示关闭原因", () => {
-    const html = render({ closedNote: "问题已关闭" })
-    expect(disabledCount(html)).toBe(3)
-    expect(html).toContain("问题已关闭")
+  it("单选题勾了多项也照画（提交时才校验）", () => {
+    expect(checked(render({}, { picked: ["A", "B"] }))).toBe(2)
   })
 
-  it("选了、等其余问题的期间被关闭：锁定，且不再提示等待", () => {
-    const html = render({ answered: "A", held: true, closedNote: "问题已关闭" })
-    expect(disabledCount(html)).toBe(3)
-    expect(html).not.toContain("一起提交")
+  it("选项都能点，没有禁用的按钮", () => {
+    expect(render({ multi: true }, { picked: ["A"] })).not.toMatch(/<button[^>]*disabled/)
   })
 })
 
 describe("QuestionCard 的两个出口：跳过、手动输入", () => {
-  it("还没选：灰色小字的「跳过」「手动输入」，输入框默认不展示", () => {
-    const html = render({})
-    expect(html).toContain(">跳过<")
+  it("同一行：灰色小字的「跳过」勾选框和「手动输入」，输入框默认不展示", () => {
+    const html = render()
     expect(html).toContain(">没有合适的选项？手动输入<")
-    expect(html).not.toContain("<input")
+    expect(html).toContain("跳过")
+    expect(html).not.toContain("<textarea")
     expect(html).toContain('aria-expanded="false"')
-    // 灰色小字、没有边框：「跳过」不带边框 / 背景样式，和选项按钮区分开
-    const skip = html.match(/<button[^>]*>跳过<\/button>/)?.[0] ?? ""
-    expect(skip).not.toBe("")
-    expect(skip).not.toMatch(/border|bg-/)
+    const row = html.slice(html.indexOf("跳过") - 400)
+    expect(row.indexOf("跳过")).toBeLessThan(row.indexOf("手动输入"))
     expect(html).toContain("text-fg-faint")
   })
 
-  it("已选、答案还在等：还能改主意，出口仍在", () => {
-    const html = render({ answered: "B", held: true })
-    expect(html).toContain(">跳过<")
-    expect(html).toContain(">没有合适的选项？手动输入<")
+  it("勾了「跳过」：跳过勾选框是勾上的，选项都没勾", () => {
+    const html = render({}, { skip: true })
+    expect(checked(html)).toBe(1)
+    expect(html.match(/aria-checked="true"[^>]*>(?:(?!<\/button>).)*跳过/s)).not.toBeNull()
   })
 
-  it("已交给 Agent / 已关闭：出口消失", () => {
-    for (const item of [{ answered: "B" }, { closedNote: "问题已关闭" }, { answered: "A", held: true, closedNote: "问题已关闭" }]) {
-      const html = render(item)
-      expect(html).not.toContain(">跳过<")
-      expect(html).not.toContain("手动输入")
-    }
-  })
-
-  it("答案是跳过：写明已跳过，没有选项被高亮", () => {
-    const html = render({ answered: SKIP_ANSWER })
-    expect(html).toContain("已跳过")
-    expect(html).not.toContain("lucide-check")
-  })
-
-  it("答案是自己输入的文字（不在选项里）：显示出来，没有选项被高亮", () => {
-    const html = render({ answered: "都不是，我想用 D", held: true })
-    expect(html).toContain("你的回答：都不是，我想用 D")
-    expect(html).not.toContain("lucide-check")
-  })
-
-  it("答案是点选项得来的：不显示「你的回答」", () => {
-    const html = render({ answered: "B", held: true })
-    expect(html).not.toContain("你的回答")
-    expect(html).not.toContain("已跳过")
+  it("手动输入框里有字：自动展开，字显示在里面", () => {
+    const html = render({}, { manual: "都不是，我想用 D" })
+    expect(html).toContain("<textarea")
+    expect(html).toContain("都不是，我想用 D")
+    expect(html).toContain('aria-expanded="true"')
   })
 })
 
-describe("多选 QuestionCard 的两个出口", () => {
-  const multi = { multi: true, options: ["甲", "乙", "丙"] }
-  const checked = (html: string) => (html.match(/aria-checked="true"/g) ?? []).length
-
-  it("未提交：勾选框之外有「跳过」「手动输入」，输入框默认不展示", () => {
-    const html = render(multi)
-    expect(html).toContain(">跳过<")
-    expect(html).toContain(">没有合适的选项？手动输入<")
-    expect(html).not.toContain("<input")
+describe("QuestionCard：已提交、还在等着交给 Agent 的题", () => {
+  it("写明已提交，可以改了再提交", () => {
+    const html = render({ answered: "B", held: true }, { picked: ["B"] })
+    expect(html).toContain("已提交，等 AI 说完、问题都选完后一起交给 Agent")
+    expect(checked(html)).toBe(1)
   })
 
-  it("点选项提交的答案还原成勾选", () => {
-    expect(checked(render({ ...multi, answered: "甲、丙", held: true }))).toBe(2)
+  it("还没提交的题没有这句提示", () => {
+    expect(render()).not.toContain("已提交")
+  })
+})
+
+describe("QuestionCard：提交时的提示", () => {
+  it("勾法有问题：红字写明原因，题干和选项照常", () => {
+    const html = render({}, { picked: ["A", "B"] }, "这是单选题，只能勾一项")
+    expect(html).toContain('role="alert"')
+    expect(html).toContain("text-danger")
+    expect(html).toContain("这是单选题，只能勾一项")
+    expect(html).toContain("用哪个库？")
   })
 
-  it("自己输入的文字不会被当成勾选（哪怕文字里碰巧含选项）：显示成「你的回答」", () => {
-    const html = render({ ...multi, answered: "甲 加上别的", held: true })
-    expect(checked(html)).toBe(0)
-    expect(html).toContain("你的回答：甲 加上别的")
-  })
-
-  it("跳过：没有勾选，写明已跳过", () => {
-    const html = render({ ...multi, answered: SKIP_ANSWER, held: true })
-    expect(checked(html)).toBe(0)
-    expect(html).toContain("已跳过")
-  })
-
-  it("已交给 Agent：出口消失", () => {
-    const html = render({ ...multi, answered: "甲" })
-    expect(html).not.toContain(">跳过<")
+  it("没问题时没有提示", () => {
+    expect(render()).not.toContain('role="alert"')
   })
 })
