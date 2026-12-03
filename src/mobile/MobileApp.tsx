@@ -104,6 +104,15 @@ function dirName(dir: string | undefined): string | undefined {
   return dir?.split(/[\\/]/).filter(Boolean).pop()
 }
 
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ""))
+    reader.onerror = () => reject(new Error("读取图片失败"))
+    reader.readAsDataURL(file)
+  })
+}
+
 export default function MobileApp() {
   const [pairCfg, setPairCfg] = useState<MobilePairConfig>(() => loadPairConfig())
   const [route, setRoute] = useState<RouteStatus>({
@@ -181,6 +190,10 @@ export default function MobileApp() {
   /** 正在放大查看的待发送图片 */
   const [previewImage, setPreviewImage] = useState<string | null>(null)
   const [uploadingImage, setUploadingImage] = useState(false)
+  // 选完图、还没传完的占位：先在输入框上方摆出来带转圈，传完换成正常缩略图。key 是选图时的会话，只在那个会话里显示
+  const [uploadingImages, setUploadingImages] = useState<{ id: number; key: string | null; previewUrl: string }[]>([])
+  const uploadingSeq = useRef(0)
+  const uploadingHere = uploadingImages.filter((u) => u.key === draftKey)
   // 图片上传在途时点了发送：等传完再发（见 upload-gate.ts）。waiting 是给界面看的，ref 防止等待期间重复点发送
   const [uploadGate] = useState(() => createUploadGate())
   const [waitingUpload, setWaitingUpload] = useState(false)
@@ -1012,6 +1025,8 @@ export default function MobileApp() {
         setActionError(message)
       }
       try {
+        // 先把能传的图都读出来、摆好占位，再逐张上传：选了哪几张一眼就能看到
+        const picks: { id: number; ext: string; dataUrl: string }[] = []
         for (const file of files) {
           const ext = imageExtOf(file)
           if (!ext) {
@@ -1019,21 +1034,27 @@ export default function MobileApp() {
             continue
           }
           try {
-            const dataUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader()
-              reader.onload = () => resolve(String(reader.result ?? ""))
-              reader.onerror = () => reject(new Error("读取图片失败"))
-              reader.readAsDataURL(file)
-            })
-            const r = await uploadMobileImage(baseUrl, token, dataUrl, ext)
+            const dataUrl = await readFileAsDataUrl(file)
+            const id = ++uploadingSeq.current
+            picks.push({ id, ext, dataUrl })
+            setUploadingImages((list) => [...list, { id, key, previewUrl: dataUrl }])
+          } catch (err) {
+            fail(err instanceof Error ? err.message : "图片处理失败")
+          }
+        }
+        for (const pick of picks) {
+          try {
+            const r = await uploadMobileImage(baseUrl, token, pick.dataUrl, pick.ext)
             if (r.ok && r.path) {
-              const image = { path: r.path, previewUrl: dataUrl }
+              const image = { path: r.path, previewUrl: pick.dataUrl }
               draftStore.update(key, (d) => ({ ...d, images: [...d.images, image] }))
             } else {
               fail(r.error ?? "图片上传失败")
             }
           } catch (err) {
             fail(err instanceof Error ? err.message : "图片处理失败")
+          } finally {
+            setUploadingImages((list) => list.filter((u) => u.id !== pick.id))
           }
         }
       } finally {
@@ -1326,7 +1347,7 @@ export default function MobileApp() {
         <QuestionStrip key={selected ?? ""} items={items} onAnswer={(q, o) => void handleAnswer(q, o)} touch />
 
         {/* 待发送图片缩略图列表 */}
-        {pendingImages.length > 0 && (
+        {(pendingImages.length > 0 || uploadingHere.length > 0) && (
           <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
             {pendingImages.map((img, idx) => (
               <div key={img.path} className="relative shrink-0 pr-1 pt-1">
@@ -1345,6 +1366,14 @@ export default function MobileApp() {
                 >
                   <X size={12} />
                 </button>
+              </div>
+            ))}
+            {uploadingHere.map((u) => (
+              <div key={`uploading-${u.id}`} className="relative shrink-0 pr-1 pt-1">
+                <img src={u.previewUrl} alt="" className="h-14 w-14 rounded-xl border border-line object-cover" />
+                <div className="absolute bottom-0 left-0 flex h-14 w-14 items-center justify-center rounded-xl bg-black/40">
+                  <Loader2 size={18} className="animate-spin text-white" />
+                </div>
               </div>
             ))}
           </div>
