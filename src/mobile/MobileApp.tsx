@@ -52,6 +52,7 @@ import useInlineModal from "../renderer/components/useInlineModal"
 import { currentModelLabel } from "./model-choice"
 import {
   applyMobileTheme,
+  cacheMobileImageDataUrl,
   clearMobileSession,
   connectMobileEvents,
   createMobileTempSession,
@@ -727,7 +728,14 @@ export default function MobileApp() {
       ...(msgText ? { text: msgText } : {}),
       ...(imgs.length > 0 ? { images: imgs } : {}),
     })
-    if (r.ok) return
+    if (r.ok) {
+      // 消息里记的是电脑端收进会话目录后的那份路径：手机上本来就有这些图，登记给气泡，不用再下载
+      for (const img of draftImages) {
+        const adopted = r.adoptedImages?.[img.path]
+        if (adopted) cacheMobileImageDataUrl(route.activeUrl, adopted, img.previewUrl)
+      }
+      return
+    }
     setActionError(r.error ?? "发送失败")
     if (overrideText === undefined) {
       // 没发出去的内容放回输入框；期间用户已重新输入的内容优先

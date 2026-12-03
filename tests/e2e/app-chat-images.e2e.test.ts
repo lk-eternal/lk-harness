@@ -101,6 +101,25 @@ describe("用户发的图：发送时收进会话目录", () => {
     expect(imageDirs()).toEqual([])
   })
 
+  it("发送响应带回「发送时的路径 → 记录里的路径」，手机端据此认出自己已有的图", async () => {
+    const a = makeImage("a.png", "A")
+    const b = makeImage("b.jpg", "B")
+    const sent = await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, text: "两张", images: [a, b] })
+    const [ka, kb] = await imagesOf(sent.messageId)
+    expect(sent.adoptedImages).toEqual({ [a]: ka, [b]: kb })
+  })
+
+  it("原图不存在的那张不在对应关系里；纯文字消息是空对象", async () => {
+    const real = makeImage("real.png")
+    const gone = path.join(d.dataDir, "gone.png")
+    const withGone = await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, text: "一张丢了", images: [gone, real] })
+    const [kept] = await imagesOf(withGone.messageId)
+    expect(withGone.adoptedImages).toEqual({ [real]: kept })
+
+    const textOnly = await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, text: "你好" })
+    expect(textOnly.adoptedImages).toEqual({})
+  })
+
   it("排队中的带图消息：撤回之后图片一并删掉", async () => {
     await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, text: "第一条" })
     await d.poll()

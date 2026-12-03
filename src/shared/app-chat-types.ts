@@ -228,6 +228,8 @@ export interface AppChatResult {
   pins?: string[];
   /** 改了会话列表某一类的折叠 / 展开之后，各类最新的状态 */
   sessionGroups?: SessionGroupStates;
+  /** send：发送时带的图片路径 → 收进会话目录后消息里记的路径（手机端据此把本机已有的图当作这条消息里的图，不用再下载）；被丢掉的图不在里面 */
+  adoptedImages?: Record<string, string>;
 }
 
 /**

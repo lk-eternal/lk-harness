@@ -385,7 +385,7 @@ export async function sendMobileMessage(
   baseUrl: string,
   token: string,
   payload: { sessionKey: string; text?: string; images?: string[]; questionId?: string; option?: string },
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; adoptedImages?: Record<string, string> }> {
   return await callApi(baseUrl, token, "/api/mobile/send", payload)
 }
 
@@ -568,20 +568,51 @@ export async function uploadMobileImage(
 }
 
 const imageDataCache = new Map<string, string>()
+const imageCacheWatchers = new Map<string, Set<(dataUrl: string) => void>>()
+
+const imageCacheKey = (baseUrl: string, filePath: string): string => `${baseUrl}|${filePath}`
+
+function storeImageData(key: string, dataUrl: string): void {
+  if (imageDataCache.size >= 36) {
+    const firstKey = imageDataCache.keys().next().value
+    if (firstKey) imageDataCache.delete(firstKey)
+  }
+  imageDataCache.set(key, dataUrl)
+}
+
+/** 缓存里已有的图，没有返回 undefined */
+export function peekMobileImageDataUrl(baseUrl: string, filePath: string): string | undefined {
+  return imageDataCache.get(imageCacheKey(baseUrl, filePath))
+}
+
+/** 把手机上已有的图登记成这个路径的图（刚发出去的图）：气泡直接用它，不再向电脑端下载；正在等这张图的气泡也会换上 */
+export function cacheMobileImageDataUrl(baseUrl: string, filePath: string, dataUrl: string): void {
+  const key = imageCacheKey(baseUrl, filePath)
+  storeImageData(key, dataUrl)
+  for (const watcher of [...(imageCacheWatchers.get(key) ?? [])]) watcher(dataUrl)
+}
+
+/** 等这张图被登记进缓存；返回取消订阅的函数 */
+export function watchMobileImageDataUrl(baseUrl: string, filePath: string, watcher: (dataUrl: string) => void): () => void {
+  const key = imageCacheKey(baseUrl, filePath)
+  const watchers = imageCacheWatchers.get(key) ?? new Set<(dataUrl: string) => void>()
+  watchers.add(watcher)
+  imageCacheWatchers.set(key, watchers)
+  return () => {
+    watchers.delete(watcher)
+    if (watchers.size === 0 && imageCacheWatchers.get(key) === watchers) imageCacheWatchers.delete(key)
+  }
+}
 
 export async function fetchMobileImageDataUrl(baseUrl: string, token: string, filePath: string, sessionKey?: string): Promise<string | null> {
-  const cacheKey = `${baseUrl}|${filePath}`
+  const cacheKey = imageCacheKey(baseUrl, filePath)
   const cached = imageDataCache.get(cacheKey)
   if (cached) return cached
   try {
     const q = new URLSearchParams({ path: filePath, ...(sessionKey ? { sessionKey } : {}) })
     const res = await callApi<{ ok: boolean; dataUrl?: string }>(baseUrl, token, `/api/mobile/image?${q.toString()}`, undefined, "GET")
     if (res.ok && res.dataUrl) {
-      if (imageDataCache.size >= 36) {
-        const firstKey = imageDataCache.keys().next().value
-        if (firstKey) imageDataCache.delete(firstKey)
-      }
-      imageDataCache.set(cacheKey, res.dataUrl)
+      storeImageData(cacheKey, res.dataUrl)
       return res.dataUrl
     }
   } catch {

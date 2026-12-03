@@ -9,7 +9,7 @@ import { useKeepScrollOnPrepend } from "../renderer/hooks/useKeepScrollOnPrepend
 import { MessageTime, NoticePill, QuestionRecord } from "../renderer/components/chat/ItemViews"
 import Markdown, { CopyButton } from "../renderer/components/chat/Markdown"
 import { usePreview } from "../renderer/components/preview/PreviewContext"
-import { fetchMobileImageDataUrl, requestMobileFileDownloadUrl } from "./api"
+import { fetchMobileImageDataUrl, peekMobileImageDataUrl, requestMobileFileDownloadUrl, watchMobileImageDataUrl } from "./api"
 import { useBackToClose } from "./back-stack"
 import { followBottomAfterScroll } from "./follow-bottom"
 import { MobilePreviewProvider } from "./MobilePreview"
@@ -28,7 +28,7 @@ function MobileRemoteImage({
   path: string
   className?: string
 }) {
-  const [url, setUrl] = useState<string | null>(null)
+  const [url, setUrl] = useState<string | null>(() => peekMobileImageDataUrl(baseUrl, path) ?? null)
   const [failed, setFailed] = useState(false)
   const [zoom, setZoom] = useState(false)
   useBackToClose(zoom, () => setZoom(false))
@@ -36,6 +36,12 @@ function MobileRemoteImage({
   useEffect(() => {
     let cancelled = false
     setFailed(false)
+    // 刚发出去的图手机上本来就有，发送成功后会登记进缓存：比下载先到就直接用，下载的结果不再覆盖它
+    const stopWatching = watchMobileImageDataUrl(baseUrl, path, (dataUrl) => {
+      cancelled = true
+      setFailed(false)
+      setUrl(dataUrl)
+    })
     void fetchMobileImageDataUrl(baseUrl, token, path, sessionKey).then((dataUrl) => {
       if (cancelled) return
       if (!dataUrl) {
@@ -46,6 +52,7 @@ function MobileRemoteImage({
     })
     return () => {
       cancelled = true
+      stopWatching()
     }
   }, [baseUrl, token, path, sessionKey])
 
