@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { MULTI_ANSWER_SEP, checkerFieldName, joinChoices, readFormChoices, splitChoices, toggleChoice } from "../src/shared/question-multi"
+import { MULTI_ANSWER_SEP, checkerFieldName, joinChoices, manualFieldName, readFormChoices, readFormManual, splitChoices, toggleChoice } from "../src/shared/question-multi"
 
 const OPTIONS = ["SUB_CHILD", "SUB_TEEN", "SUB_ADULT", "SUB_ALL"]
 
@@ -146,5 +146,28 @@ describe("readFormChoices 从飞书表单提交值读勾选", () => {
     const other = Object.fromEntries(OPTIONS.map((_, i) => [checkerFieldName("q_other", i), true]))
     expect(readFormChoices(OPTIONS, other, P)).toBeNull()
     expect(readFormChoices(OPTIONS, { ...other, ...form({ 2: true }) }, P)).toEqual(["SUB_ADULT"])
+  })
+})
+
+describe("manualFieldName / readFormManual 手动输入框", () => {
+  it("name = 前缀 + _manual：同一前缀不和勾选框重名，不同前缀（同卡里的不同题）互不重名", () => {
+    expect(manualFieldName("q_ab12")).toBe("q_ab12_manual")
+    const names = ["q_a", "q_b"].flatMap((p) => [...OPTIONS.map((_, i) => checkerFieldName(p, i)), manualFieldName(p)])
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  it("读出写的字，去掉两端空白", () => {
+    expect(readFormManual({ q_ab12_manual: "  我想用 C 库 \n" }, "q_ab12")).toBe("我想用 C 库")
+  })
+
+  it("没写 / 没有这个字段（旧版卡片、客户端没回传）/ 值不是字符串：返回空串，调用方照常按勾选算", () => {
+    expect(readFormManual({ q_ab12_manual: "   " }, "q_ab12")).toBe("")
+    expect(readFormManual({}, "q_ab12")).toBe("")
+    expect(readFormManual(undefined, "q_ab12")).toBe("")
+    expect(readFormManual({ q_ab12_manual: ["x"] }, "q_ab12")).toBe("")
+  })
+
+  it("只认自己前缀的字段：同卡里别的题写的字不会算到这道题头上", () => {
+    expect(readFormManual({ q_other_manual: "别的题的" }, "q_ab12")).toBe("")
   })
 })

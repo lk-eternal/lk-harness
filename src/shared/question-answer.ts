@@ -9,9 +9,10 @@ import { joinChoices, splitChoices } from "./question-multi.js"
 /** 「跳过」这道题的作答值：显示出来也读得懂，用户自己输入这串字也只会被当成跳过，无害 */
 export const SKIP_ANSWER = "[已跳过]"
 
-/** 卡片上两个出口的文案：灰色小字，不抢选项的位置 */
 /** 汇总里交给 Agent 的跳过标记：只带题干，说明是用户不想答，不是系统关的，也不是漏答——Agent 不要再追问这道题 */
 export const SKIPPED_QUESTION_MARK = "[用户选择跳过，不想回答这道题]"
+
+/** 卡片上两个出口的文案：灰色小字，不抢选项的位置 */
 export const QUESTION_SKIP_LABEL = "跳过"
 export const QUESTION_MANUAL_LABEL = "没有合适的选项？手动输入"
 

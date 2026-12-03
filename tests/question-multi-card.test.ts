@@ -24,8 +24,8 @@ function nodesIn(node: unknown, tag: string, out: El[] = []): El[] {
 }
 const buttonsIn = (node: unknown) => nodesIn(node, "button")
 
-/** 一张卡里出现过的所有 name（表单、勾选框、按钮）：飞书要求整张卡内唯一 */
-const namesIn = (card: unknown) => ["form", "checker", "button"].flatMap((t) => nodesIn(card, t).map((e) => e.name as string | undefined)).filter(Boolean)
+/** 一张卡里出现过的所有 name（表单、勾选框、按钮、输入框）：飞书要求整张卡内唯一 */
+const namesIn = (card: unknown) => ["form", "checker", "button", "input"].flatMap((t) => nodesIn(card, t).map((e) => e.name as string | undefined)).filter(Boolean)
 
 function renderSegments(segments: QuestionSeg[]) {
   const segs = buildCardSegmentsFromPayload({ segments }, { finish: false, showThinking: true }, undefined, "sk1")
@@ -74,15 +74,15 @@ describe("飞书多选题卡片", () => {
     expect(checkers.map((c: El) => c.name)).toEqual(OPTIONS.map((_, i) => checkerFieldName(prefix, i)))
     expect(String(form.element_id).length).toBeLessThanOrEqual(20)
 
-    // 表单里只有一个提交按钮：form_action_type=submit，回调值带上会话和题块，服务端据此找到这道题
-    const submits = nodesIn(form.elements, "button")
-    expect(submits).toHaveLength(1)
-    const submit = submits[0]
+    // 表单里的按钮：提交 + 灰字跳过，都是 form_action_type=submit，回调值带上会话和题块，服务端据此找到这道题
+    const formButtons = nodesIn(form.elements, "button")
+    expect(formButtons.map((b: El) => b.text.content)).toEqual(["提交", "跳过"])
+    const submit = formButtons[0]
     expect(submit.form_action_type).toBe("submit")
     expect(submit.name).toBeTruthy()
     expect(submit.behaviors).toEqual([{ type: "callback", value: { kind: "question_submit", sk: "sk1", blockId: "q1" } }])
-    // 整张卡里只有这一个按钮：勾选不再靠按钮，也就没有逐项点击的回调
-    expect(buttons.map((b) => b.label)).toEqual(["提交"])
+    // 整张卡里只有这两个按钮：勾选不再靠按钮，也就没有逐项点击的回调
+    expect(buttons.map((b) => b.label)).toEqual(["提交", "跳过"])
     expect(nodesIn(card.body.elements, "checker")).toHaveLength(3)
   })
 
@@ -103,7 +103,7 @@ describe("飞书多选题卡片", () => {
     expect(panel.expanded).toBe(true)
     expect(panel.elements[0]).toMatchObject({ tag: "markdown", content: "给哪些人开？" })
     expect(nodesIn(panel.elements, "checker")).toHaveLength(OPTIONS.length)
-    expect(nodesIn(panel.elements, "button")).toHaveLength(1)
+    expect(nodesIn(panel.elements, "button").map((b: El) => b.text.content)).toEqual(["提交", "跳过"])
     expect(panel.elements.at(-1)).toMatchObject({ tag: "markdown", text_size: "notation" })
     expect(panel.elements.at(-1).content).toContain("可多选")
     // 卡片根节点上只剩这个表单：没有游离在外面的题干或提示
@@ -148,10 +148,11 @@ describe("飞书多选题卡片", () => {
       { type: "question", blockId: "q2", text: "第二题？", options: OPTIONS, multi: true },
     ])
     const names = namesIn(card.body.elements)
-    expect(names).toHaveLength(2 + 2 * OPTIONS.length + 2)
+    // 每道题：1 个表单 + 勾选框 + 提交、跳过 2 个按钮 + 手动输入框
+    expect(names).toHaveLength(2 * (1 + OPTIONS.length + 2 + 1))
     expect(new Set(names).size).toBe(names.length)
     expect(nodesIn(card.body.elements, "form")).toHaveLength(2)
-    expect(buttonsIn(card.body.elements).map((b) => b.behaviors[0].value.blockId)).toEqual(["q1", "q2"])
+    expect(buttonsIn(card.body.elements).map((b) => b.behaviors[0].value.blockId)).toEqual(["q1", "q1", "q2", "q2"])
   })
 
   it("答完：回到普通问题块（折叠面板里没有表单和勾选框），答案写在 footer", () => {

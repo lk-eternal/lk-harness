@@ -9,7 +9,7 @@ import {
   stopDaemonScheduledTasks,
   setDaemonSchedulerLogger,
 } from "./daemon-scheduled-tasks.js";
-import { stripProxyEnv, localTimestamp, createLarkClient, LarkSender, LarkMessageEvent, LarkCardActionEvent, CardButton, CardInput, CardTitle, QuestionMultiForm, cleanupMediaCache } from "./shared/lark-core.js";
+import { stripProxyEnv, localTimestamp, createLarkClient, LarkSender, LarkMessageEvent, LarkCardActionEvent, CardButton, CardInput, CardTitle, QuestionEscapes, QuestionMultiForm, cleanupMediaCache } from "./shared/lark-core.js";
 import type { GroupInfoReply } from "./shared/group-info.js";
 import { readImageFileSize } from "./shared/image-size.js";
 import { WeChatManager } from "./wechat-manager.js";
@@ -17,11 +17,12 @@ import { AppChat } from "./app-channel.js";
 import { appChatSessionId, type AppChatButton, type AppChatEvent } from "./shared/app-chat-types.js";
 import { pageChatHistory, parseHistoryQuery } from "./shared/app-chat-history-page.js";
 import { searchChatItems } from "./shared/app-chat-search.js";
-import { SKIPPED_QUESTION_MARK } from "./shared/question-answer.js";
+import { SKIPPED_QUESTION_MARK, SKIP_ANSWER, answerKind, isSkipAnswer } from "./shared/question-answer.js";
+import type { AnswerKind } from "./shared/question-answer.js";
 import { formatQuestionBatchSummary } from "./shared/question-summary.js";
 import { QuestionRounds, mayAnswerQuestion, mayStopTurn } from "./shared/question-round.js";
 import { WITHDRAW_NOTE, formatWithdrawReport, withdrawOutcome, type WithdrawResult } from "./shared/question-withdraw.js";
-import { MULTI_ANSWER_SEP, joinChoices, readFormChoices } from "./shared/question-multi.js";
+import { MULTI_ANSWER_SEP, joinChoices, readFormChoices, readFormManual } from "./shared/question-multi.js";
 import {
   MAX_QUESTIONS_PER_CALL,
   QUESTION_WAIT_DEFAULT_SECONDS,
@@ -2316,7 +2317,7 @@ type CardBodySegment =
   | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number } }
   | { type: "reply"; text: string }
   | { type: "todos"; items: Array<{ content: string; status: string }> }
-  | { type: "question"; questionText: string; buttons?: CardButton[]; form?: QuestionMultiForm; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
+  | { type: "question"; questionText: string; buttons?: CardButton[]; form?: QuestionMultiForm; escapes?: QuestionEscapes; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
   | { type: "image"; imageKey: string; width: number; height: number };
 
 function hideThinkingOnFinishEnabled(sessionKey: string, cfg: DaemonChannelConfig): boolean {
@@ -2353,14 +2354,15 @@ export function buildCardSegmentsFromPayload(
       }
       const qText = questionBodyText(seg.text, seg.options);
       const buttons = open ? questionOptionButtons(seg.options, sessionKey, seg.blockId) : undefined;
+      const escapes = open ? questionEscapes(elementId, sessionKey, seg.blockId) : undefined;
       let footer: string | undefined;
       let panel: ClosedQuestionPanel | undefined;
-      if (seg.answered) footer = answeredQuestionFooter(seg.answered);
+      if (seg.answered) footer = answeredQuestionFooter(seg.answered, seg);
       else if (seg.closedNote) {
         footer = closedQuestionFooter(seg.text, seg.closedNote);
         panel = closedQuestionPanel(seg.closedNote);
       } else footer = QUESTION_CARD_HINT;
-      out.push({ type: "question", questionText: qText, buttons, footer, elementId, ...panel });
+      out.push({ type: "question", questionText: qText, buttons, escapes, footer, elementId, ...panel });
     } else if (seg.type === "image") {
       out.push({ type: "image", imageKey: seg.imageKey, width: seg.width, height: seg.height });
     } else if (seg.type === "thinking") {
@@ -3061,6 +3063,8 @@ const STOP_TURN_DENIED_TOAST = "只有提问的人和主用户能停止";
 const STOP_TURN_ENDED_TOAST = "这一轮已经结束";
 /** 独立多选卡（不在流式卡里）只有一道题，勾选框 name 前缀固定即可 */
 const STANDALONE_MULTI_PREFIX = "qm";
+/** 独立单选卡也只有一道题，两个出口的元素 id 前缀固定 */
+const STANDALONE_SINGLE_PREFIX = "qs";
 const MULTI_LEGACY_CARD_TOAST = "这张多选卡是旧版样式，已失效，请直接回复选项文字，或让 Agent 重新提问";
 const MULTI_NO_CHOICES_TOAST = "没读到勾选内容（旧版卡片或飞书客户端过旧），请直接回复选项文字，或让 Agent 重新提问";
 
@@ -3074,7 +3078,32 @@ function questionBodyText(text: string, options: string[]): string {
   return options?.length ? questionBodyWithOptions(text, options) : text;
 }
 
-const answeredQuestionFooter = (opt: string): string => `✅ 已选择: **${opt}**`;
+/** 作答的是哪道题：判断答案是点选项得来的、跳过、还是手动输入的。拿不到题（登记已淘汰）就当点选 */
+type AnsweredQuestion = { options: readonly string[]; multi?: boolean };
+function questionAnswerKind(answer: string, q: AnsweredQuestion | undefined): AnswerKind {
+  return q ? answerKind(answer, q.options, !!q.multi) : (isSkipAnswer(answer) ? "skip" : "option");
+}
+
+/** 手动输入的文字显示在卡片灰字里：压成一行、截短，免得把卡撑大 */
+const ANSWER_FOOTER_MAX_CHARS = 200;
+
+/** 作答后卡片上的灰字：点选项 / 跳过 / 手动输入各写各的 */
+function answeredQuestionFooter(answer: string, q?: AnsweredQuestion): string {
+  const kind = questionAnswerKind(answer, q);
+  if (kind === "skip") return "⏭️ 已跳过";
+  if (kind === "custom") {
+    const oneLine = answer.replace(/\s*\n\s*/g, " ").trim();
+    return `✅ 你的回答: ${oneLine.length > ANSWER_FOOTER_MAX_CHARS ? `${oneLine.slice(0, ANSWER_FOOTER_MAX_CHARS)}…` : oneLine}`;
+  }
+  return `✅ 已选择: **${answer}**`;
+}
+
+/** 作答后飞书弹的提示（不含「AI 说完后一起提交」那段后缀） */
+function answeredQuestionToast(answer: string, q?: AnsweredQuestion): string {
+  const kind = questionAnswerKind(answer, q);
+  if (kind === "skip") return "已跳过";
+  return `${kind === "custom" ? "已提交" : "已选择"}: ${answer.slice(0, 30)}`;
+}
 function cardQuestionFilePath(): string {
   if (!APP_DATA_DIR) return path.join(sessionStateDir("."), "card-questions.json");
   ensureSessionLayoutMigrated(APP_DATA_DIR);
@@ -3382,6 +3411,18 @@ function questionOptionButtons(options: string[], sessionKey?: string, blockId?:
 }
 
 /**
+ * 单选题的两个出口（灰字「跳过」、默认收起的「手动输入」）：回调值和选项按钮同一道题。
+ * 手动输入的回调不带 opt，答案取输入框回传的内容（和选项按钮同一个 kind，走同一条作答路径）。
+ */
+function questionEscapes(idPrefix: string, sessionKey?: string, blockId?: string): QuestionEscapes {
+  return {
+    idPrefix,
+    skipValue: { kind: "question_skip", sk: sessionKey, blockId },
+    inputValue: { kind: "question", sk: sessionKey, blockId },
+  };
+}
+
+/**
  * 多选题表单：每个选项一个勾选框（旁边写「A. 选项文本」），勾选在飞书客户端本地完成、不回调；
  * 点「提交」才把整张表单一次性回传，服务端再按 namePrefix 把勾选读出来拼成答案交给 Agent。
  */
@@ -3390,6 +3431,8 @@ function multiQuestionForm(options: string[], namePrefix: string, submitValue: R
     namePrefix,
     labels: options.map((o, i) => `${questionOptionLetter(i)}. ${o}`),
     submitValue,
+    // 「跳过」和「提交」是同一道题的两个出口，回调值只差 kind
+    skipValue: { ...submitValue, kind: "question_skip" },
   };
 }
 
@@ -3751,13 +3794,21 @@ async function handleOrphanStreamQuestionAction(
   let opt: string;
   if (value.kind === "question_submit") {
     if (!block.multi) return expired;
-    const picked = readFormChoices(block.options, evt.formValue, multiQuestionNamePrefix(blockId));
-    if (!picked) {
-      log("WARN", `[${rt.cfg.name}] 多选提交没带勾选内容 (msg=${evt.messageId}, block=${blockId}) form_value=${JSON.stringify(evt.formValue ?? null)?.slice(0, 300)}`);
-      return { toast: { type: "warning", content: MULTI_NO_CHOICES_TOAST } };
+    const formPrefix = multiQuestionNamePrefix(blockId);
+    const manual = readFormManual(evt.formValue, formPrefix);
+    if (manual) {
+      opt = manual;
+    } else {
+      const picked = readFormChoices(block.options, evt.formValue, formPrefix);
+      if (!picked) {
+        log("WARN", `[${rt.cfg.name}] 多选提交没带勾选内容 (msg=${evt.messageId}, block=${blockId}) form_value=${JSON.stringify(evt.formValue ?? null)?.slice(0, 300)}`);
+        return { toast: { type: "warning", content: MULTI_NO_CHOICES_TOAST } };
+      }
+      opt = joinChoices(block.options, picked);
+      if (!opt) return { toast: { type: "warning", content: "请先勾选至少一项" } };
     }
-    opt = joinChoices(block.options, picked);
-    if (!opt) return { toast: { type: "warning", content: "请先勾选至少一项" } };
+  } else if (value.kind === "question_skip") {
+    opt = SKIP_ANSWER;
   } else {
     opt = String(value.opt ?? "").trim() || (evt.inputValue ?? "").trim();
     if (!opt) return expired;
@@ -3770,7 +3821,7 @@ async function handleOrphanStreamQuestionAction(
   }
   log("INFO", `[${rt.cfg.name}] 问题卡片选择(卡不在内存里，按登记就地更新): ${opt} (msg=${evt.messageId}, session=${sessionKey ?? "-"}, block=${blockId})`);
   block.answered = opt;
-  const ok = await replaceOrphanQuestionBlock(sender, entry.cardId, block, answeredQuestionFooter(opt));
+  const ok = await replaceOrphanQuestionBlock(sender, entry.cardId, block, answeredQuestionFooter(opt, block));
   if (!ok) {
     block.answered = undefined;
     releaseCardQuestionAnswerAttempt(dedupeKey);
@@ -3783,7 +3834,7 @@ async function handleOrphanStreamQuestionAction(
   const delivered = entry.blocks.every((b) => b.answered || b.closedNote) && deliverCardAnswersIfReady(evt.messageId, entry);
   if (delivered) return { toast: { type: "success", content: "已全部选择，正在通知 Agent" } };
   const waits = !cardQuestionRoundsEnded(entry);
-  return { toast: { type: "success", content: `已选择: ${opt.slice(0, 30)}${waits ? QUESTION_WAIT_TOAST_SUFFIX : ""}` } };
+  return { toast: { type: "success", content: `${answeredQuestionToast(opt, block)}${waits ? QUESTION_WAIT_TOAST_SUFFIX : ""}` } };
 }
 
 // 测试入口：卡片回调是个有状态的状态机（提交 / 作答），要在测试里连同它读写的卡片状态一起驱动
@@ -3815,8 +3866,9 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
     return { toast: { type: "warning", content: MULTI_LEGACY_CARD_TOAST } };
   }
 
-  // question：单选点一下即作答 / 输入框自由输入；question_submit：多选题提交，答案取表单里的勾选
-  if (value?.kind === "question" || value?.kind === "question_submit") {
+  // question：单选点一下即作答 / 输入框自由输入（含「手动输入」）；question_submit：多选题提交，答案取表单里的勾选
+  // （「手动输入」写了就以它为准）；question_skip：用户跳过这道题
+  if (value?.kind === "question" || value?.kind === "question_submit" || value?.kind === "question_skip") {
     const entry = cardQuestionMap.get(evt.messageId);
     // 优先 map；map 缺失时用按钮内嵌的 session_key（防 reply 未回 message_id 导致未登记）
     const sessionKey = entry?.sessionKey || value.sk || undefined;
@@ -3845,14 +3897,23 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
       if (!multiSrc?.multi || multiSrc.answered || multiSrc.closedNote) {
         return { toast: { type: "warning", content: "该问题已过期，请直接发消息告知选择" } };
       }
-      const picked = readFormChoices(multiSrc.options, evt.formValue, multiQuestionNamePrefix(streamQuestion ? blockId : undefined));
-      if (!picked) {
-        // 表单里没有本题的勾选框字段：旧版卡片的提交按钮，或客户端没回传勾选内容。记下原始值方便排查
-        log("WARN", `[${rt.cfg.name}] 多选提交没带勾选内容 (msg=${evt.messageId}, block=${blockId ?? "-"}) form_value=${JSON.stringify(evt.formValue ?? null)?.slice(0, 300)}`);
-        return { toast: { type: "warning", content: MULTI_NO_CHOICES_TOAST } };
+      const formPrefix = multiQuestionNamePrefix(streamQuestion ? blockId : undefined);
+      const manual = readFormManual(evt.formValue, formPrefix);
+      if (manual) {
+        // 手动输入框里写了字：以它为准，勾选忽略
+        opt = manual;
+      } else {
+        const picked = readFormChoices(multiSrc.options, evt.formValue, formPrefix);
+        if (!picked) {
+          // 表单里没有本题的勾选框字段：旧版卡片的提交按钮，或客户端没回传勾选内容。记下原始值方便排查
+          log("WARN", `[${rt.cfg.name}] 多选提交没带勾选内容 (msg=${evt.messageId}, block=${blockId ?? "-"}) form_value=${JSON.stringify(evt.formValue ?? null)?.slice(0, 300)}`);
+          return { toast: { type: "warning", content: MULTI_NO_CHOICES_TOAST } };
+        }
+        opt = joinChoices(multiSrc.options, picked);
+        if (!opt) return { toast: { type: "warning", content: "请先勾选至少一项" } };
       }
-      opt = joinChoices(multiSrc.options, picked);
-      if (!opt) return { toast: { type: "warning", content: "请先勾选至少一项" } };
+    } else if (value.kind === "question_skip") {
+      opt = SKIP_ANSWER;
     } else {
       opt = String(value.opt ?? "").trim() || (evt.inputValue ?? "").trim();
     }
@@ -3925,7 +3986,7 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
         const waitsForRound = !delivered && !!entry && !cardQuestionRoundsEnded(entry);
         const toastText = delivered
           ? "已全部选择，正在通知 Agent"
-          : `已选择: ${opt.slice(0, 30)}${waitsForRound ? QUESTION_WAIT_TOAST_SUFFIX : ""}`;
+          : `${answeredQuestionToast(opt, clickedBlock ?? entry)}${waitsForRound ? QUESTION_WAIT_TOAST_SUFFIX : ""}`;
         const resp: Record<string, unknown> = { toast: { type: "success", content: toastText } };
         if (opResult.cardJson) resp.card = { type: "raw", data: opResult.cardJson };
         return resp;
@@ -3944,8 +4005,8 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
     const body = entry?.displayBody ?? questionDisplayBody(entry?.text ?? "问题");
     const title = entry?.title;
     return {
-      toast: { type: "success", content: `已选择: ${opt.slice(0, 30)}` },
-      card: { type: "raw", data: LarkSender.buildCard(body, title, undefined, undefined, answeredQuestionFooter(opt)) },
+      toast: { type: "success", content: answeredQuestionToast(opt, entry) },
+      card: { type: "raw", data: LarkSender.buildCard(body, title, undefined, undefined, answeredQuestionFooter(opt, entry)) },
     };
   }
 
@@ -6192,7 +6253,13 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
           title,
           footer: MULTI_QUESTION_CARD_HINT,
         }, replyId, chatId)
-        : sender.sendCardWithButtons(displayBody, questionOptionButtons(opts, session_key), replyId, chatId, title, undefined, QUESTION_CARD_HINT);
+        : sender.sendQuestionCard({
+          questionText: displayBody,
+          buttons: questionOptionButtons(opts, session_key),
+          escapes: questionEscapes(STANDALONE_SINGLE_PREFIX, session_key),
+          title,
+          footer: QUESTION_CARD_HINT,
+        }, replyId, chatId);
       // p2p 直发；群聊先 reply，失败再直发（null=已回复成功勿再发）
       let sentMsgId: string | null | undefined;
       if (shouldReplyToMessage(ch, message_id)) {

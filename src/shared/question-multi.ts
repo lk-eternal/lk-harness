@@ -31,6 +31,20 @@ export function checkerFieldName(prefix: string, index: number): string {
   return `${prefix}_${index}`
 }
 
+/** 飞书表单里「手动输入」框的 name：和勾选框一样整张卡内唯一，用本题的 prefix 区分 */
+export function manualFieldName(prefix: string): string {
+  return `${prefix}_manual`
+}
+
+/**
+ * 从飞书表单提交值（form_value）读出手动输入框里写的字（去掉两端空白）。
+ * 没有这个字段（旧版卡片、客户端没回传）或什么都没写返回空串：调用方照常按勾选算。
+ */
+export function readFormManual(formValue: Readonly<Record<string, unknown>> | undefined, prefix: string): string {
+  const raw = formValue?.[manualFieldName(prefix)]
+  return typeof raw === "string" ? raw.trim() : ""
+}
+
 /** 勾选框在表单提交里的值：官方实际回传布尔，也兼容字符串 "true"（飞书开放平台官方示例同样这样判断） */
 function isChecked(raw: unknown): boolean {
   return raw === true || (typeof raw === "string" && raw.trim().toLowerCase() === "true")

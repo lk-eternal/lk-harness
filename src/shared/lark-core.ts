@@ -1,5 +1,6 @@
 import { DEFAULT_NODE_GROUP_ID, encodeRepoPairOption } from "./project-types.js";
-import { checkerFieldName } from "./question-multi.js";
+import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL } from "./question-answer.js";
+import { checkerFieldName, manualFieldName } from "./question-multi.js";
 import { RepeatLogGate } from "./stream-card-failure.js";
 import type { ImageSize } from "./image-size.js";
 import type { TurnFooterPart } from "./turn-footer.js";
@@ -126,6 +127,21 @@ export interface QuestionMultiForm {
   labels: string[];
   /** 提交按钮的回调值 */
   submitValue: Record<string, unknown>;
+  /** 有这个值就在表单里多一个灰字「跳过」（提交型文字按钮，回调值就是它）和默认收起的「手动输入」框 */
+  skipValue?: Record<string, unknown>;
+}
+
+/**
+ * 点选题（单选）的两个出口：灰字「跳过」和默认收起的「手动输入」。
+ * 多选题的出口在表单里（QuestionMultiForm.skipValue），这个是单选题块和独立单选题卡用的。
+ */
+export interface QuestionEscapes {
+  /** 元素 id / 输入框 name 的前缀：整张卡内唯一，不超过 17 个字符（拼上后缀后 element_id 仍不超过飞书的 20 字符上限） */
+  idPrefix: string;
+  /** 点「跳过」的回调值 */
+  skipValue: Record<string, unknown>;
+  /** 手动输入框回车提交的回调值；答案取回调带回的 input_value */
+  inputValue: Record<string, unknown>;
 }
 
 /** 卡片标题：字符串，或主标题 + 副标题（分支等小字） */
@@ -1204,6 +1220,8 @@ export class LarkSender {
     questionText: string;
     buttons?: CardButton[];
     input?: CardInput;
+    /** 未决单选题的出口：灰字「跳过」和默认收起的「手动输入」 */
+    escapes?: QuestionEscapes;
     footer?: string;
     elementId?: string;
     expanded?: boolean;
@@ -1217,6 +1235,7 @@ export class LarkSender {
     if (opts.buttons?.length) {
       LarkSender.appendButtonRows(inner, opts.buttons, { singleCol: !!opts.input });
     }
+    if (opts.escapes) inner.push(...LarkSender.buildQuestionEscapeElements(opts.escapes));
     if (opts.input) {
       inner.push({
         tag: "input",
@@ -1235,10 +1254,12 @@ export class LarkSender {
     if (foot) {
       inner.push({ tag: "markdown", content: foot, text_size: "notation" });
     }
+    // 跳过、手动输入的回答带用户自己的文字，先按开头的标记认，免得文字里碰巧有「已关闭」之类被认错
     const headerTitle = opts.headerTitle
-      ?? (foot?.includes("已选择") ? "✅ 已作答"
-        : foot?.includes("已关闭") || foot?.includes("⌛") ? "⌛ 已关闭"
-          : "❓ 待选择");
+      ?? (foot?.startsWith("⏭️") ? "⏭️ 已跳过"
+        : foot?.startsWith("✅") || foot?.includes("已选择") ? "✅ 已作答"
+          : foot?.includes("已关闭") || foot?.includes("⌛") ? "⌛ 已关闭"
+            : "❓ 待选择");
     return LarkSender.buildQuestionPanel(panelId, headerTitle, inner, opts.expanded ?? true);
   }
 
@@ -1270,6 +1291,55 @@ export class LarkSender {
       padding: "8px 8px 8px 8px",
       elements: inner,
     };
+  }
+
+  /** 「手动输入」：默认收起、没有边框的折叠面板，点灰色标题才展开里面的输入框 */
+  private static buildQuestionManualPanel(panelId: string, field: Record<string, unknown>): Record<string, unknown> {
+    return {
+      tag: "collapsible_panel",
+      element_id: panelId,
+      expanded: false,
+      header: {
+        title: { tag: "plain_text", content: QUESTION_MANUAL_LABEL, text_color: "grey", text_size: "notation" },
+        vertical_align: "center",
+        icon: { tag: "standard_icon", token: "down-small-ccm_outlined", size: "16px 16px", color: "grey" },
+        icon_position: "follow_text",
+        icon_expanded_angle: -180,
+      },
+      vertical_spacing: "4px",
+      padding: "0px 0px 0px 0px",
+      elements: [field],
+    };
+  }
+
+  /**
+   * 单选题的两个出口：灰字「跳过」（没有边框的可点容器）和默认收起的「手动输入」（折叠面板里一个输入框，回车提交）。
+   * 两个都不抢选项的位置；点灰字「手动输入」才展开输入框。
+   */
+  static buildQuestionEscapeElements(esc: QuestionEscapes): Record<string, unknown>[] {
+    return [
+      {
+        tag: "interactive_container",
+        element_id: `${esc.idPrefix}_sk`,
+        width: "auto",
+        has_border: false,
+        padding: "0px 0px 0px 0px",
+        behaviors: [{ type: "callback", value: esc.skipValue }],
+        elements: [{ tag: "markdown", content: `<font color='grey'>${QUESTION_SKIP_LABEL}</font>`, text_size: "notation" }],
+      },
+      LarkSender.buildQuestionManualPanel(`${esc.idPrefix}_mn`, {
+        tag: "input",
+        name: `${esc.idPrefix}_in`,
+        input_type: "multiline_text",
+        width: "fill",
+        rows: 1,
+        auto_resize: true,
+        max_rows: 8,
+        placeholder: { tag: "plain_text", content: "输入你的回答，回车提交" },
+        label_position: "top",
+        behaviors: [{ type: "callback", value: esc.inputValue }],
+      }),
+    ];
   }
 
   /**
@@ -1314,6 +1384,32 @@ export class LarkSender {
         behaviors: [{ type: "callback", value: form.submitValue }],
       },
     ];
+    // 出口：灰字「跳过」（表单里的按钮只能是提交型，用文字按钮）和默认收起的「手动输入」。
+    // 手动输入框没有自己的回调，随「提交」一起回传；写了就以它为准
+    if (form.skipValue) {
+      fields.push(
+        {
+          tag: "button",
+          name: `${form.namePrefix}_skip`,
+          text: { tag: "plain_text", content: QUESTION_SKIP_LABEL },
+          type: "text",
+          size: "small",
+          form_action_type: "submit",
+          behaviors: [{ type: "callback", value: form.skipValue }],
+        },
+        LarkSender.buildQuestionManualPanel(`${eid}_mn`.slice(0, 20), {
+          tag: "input",
+          name: manualFieldName(form.namePrefix),
+          input_type: "multiline_text",
+          width: "fill",
+          rows: 1,
+          auto_resize: true,
+          max_rows: 8,
+          placeholder: { tag: "plain_text", content: "输入你的回答，写了就以这里为准" },
+          label_position: "top",
+        }),
+      );
+    }
 
     if (opts.panel) {
       const inner: Record<string, unknown>[] = [
@@ -1362,6 +1458,38 @@ export class LarkSender {
     chatId?: string,
   ): Promise<string | null | undefined> {
     const card = LarkSender.buildQuestionMultiCard({ ...opts, questionText: `${this.messagePrefix}${opts.questionText}` });
+    return this.sendInteractiveCard(card, replyMessageId, chatId);
+  }
+
+  /**
+   * 独立的单选题卡（不在流式卡里）：会话横幅 + 题干 + 选项按钮 + 两个出口（灰字「跳过」、默认收起的「手动输入」）+ 灰字提示。
+   * 版式同 buildCard 的「正文 + 按钮 + 页脚」，只是按钮和页脚之间多了出口。
+   */
+  static buildQuestionCard(opts: {
+    questionText: string;
+    buttons: CardButton[];
+    escapes: QuestionEscapes;
+    title?: CardTitle;
+    footer?: string;
+  }): any {
+    const card = LarkSender.buildCard("", opts.title);
+    const els: Record<string, unknown>[] = card.body.elements;
+    const md = opts.questionText.replace(/\s+$/u, "");
+    if (md) els.push({ tag: "markdown", content: md });
+    LarkSender.appendButtonRows(els, opts.buttons);
+    els.push(...LarkSender.buildQuestionEscapeElements(opts.escapes));
+    const foot = opts.footer?.replace(/^\s+|\s+$/gu, "");
+    if (foot) els.push({ tag: "hr" }, { tag: "markdown", content: foot });
+    return card;
+  }
+
+  /** 发独立的单选题卡；返回值约定同 sendCardWithButtons（null = 已回复成功但无 message_id，不得再直发） */
+  async sendQuestionCard(
+    opts: Parameters<typeof LarkSender.buildQuestionCard>[0],
+    replyMessageId?: string,
+    chatId?: string,
+  ): Promise<string | null | undefined> {
+    const card = LarkSender.buildQuestionCard({ ...opts, questionText: `${this.messagePrefix}${opts.questionText}` });
     return this.sendInteractiveCard(card, replyMessageId, chatId);
   }
 
@@ -1632,7 +1760,7 @@ export class LarkSender {
       | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number } }
       | { type: "reply"; text: string }
       | { type: "todos"; items: Array<{ content: string; status: string }> }
-      | { type: "question"; questionText: string; buttons?: CardButton[]; form?: QuestionMultiForm; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
+      | { type: "question"; questionText: string; buttons?: CardButton[]; form?: QuestionMultiForm; escapes?: QuestionEscapes; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
       | { type: "image"; imageKey: string; width: number; height: number }
     >;
     thinking?: string;
@@ -1736,6 +1864,7 @@ export class LarkSender {
             els.push(LarkSender.buildQuestionBlockElement({
               questionText: seg.questionText,
               buttons: seg.buttons?.length ? seg.buttons : undefined,
+              escapes: seg.escapes,
               footer: seg.footer,
               elementId: seg.elementId,
               expanded: seg.expanded,
@@ -1968,7 +2097,7 @@ export class LarkSender {
       | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number } }
       | { type: "reply"; text: string }
       | { type: "todos"; items: Array<{ content: string; status: string }> }
-      | { type: "question"; questionText: string; buttons?: CardButton[]; form?: QuestionMultiForm; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
+      | { type: "question"; questionText: string; buttons?: CardButton[]; form?: QuestionMultiForm; escapes?: QuestionEscapes; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
       | { type: "image"; imageKey: string; width: number; height: number }
     >;
     thinking?: string;
