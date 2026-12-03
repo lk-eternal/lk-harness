@@ -10,14 +10,32 @@
 
 import { normalizeSessionKey } from "./channel-types.js";
 
-/** 等待时长：Agent 不传就用默认值；上限受引擎的工具调用超时限制（MCP 客户端库默认 60 秒，需要在 Pi 里放宽），不能无限等 */
+/** 等待时长：Agent 不传就用默认值；上限受调用方引擎的单次工具调用超时限制（见 questionWaitBudgetMs），不能无限等 */
 export const QUESTION_WAIT_DEFAULT_SECONDS = 180;
 export const QUESTION_WAIT_MAX_SECONDS = 240;
 
-/** 把 Agent 传的等待秒数收拢到允许范围；不是数字用默认值；0 = 不等 */
-export function clampWaitSeconds(raw: unknown): number {
-  if (typeof raw !== "number" || !Number.isFinite(raw)) return QUESTION_WAIT_DEFAULT_SECONDS;
-  return Math.min(QUESTION_WAIT_MAX_SECONDS, Math.max(0, Math.floor(raw)));
+/**
+ * MCP 客户端库默认的单次请求超时。没有声明放宽过的调用方一律按它算：
+ * Cursor SDK 引擎的 MCP 客户端用的就是这个默认值，配置里没有可调的项，实测 60 秒就放弃一次调用。
+ */
+export const MCP_DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+
+/** 一次调用的总时间里留给发题和回包的余量 */
+const REQUEST_SAFETY_MARGIN_MS = 10_000;
+
+/**
+ * 这次 send_question 调用（发题 + 等待）最多能挂多久：调用方声明的单次请求超时（没声明按 MCP_DEFAULT_REQUEST_TIMEOUT_MS）减去余量。
+ * 超过它，引擎先放弃这次调用，Agent 看到的是协议错误而不是「题仍然有效」的说明。
+ */
+export function questionWaitBudgetMs(clientRequestTimeoutMs?: number): number {
+  return Math.max(0, (clientRequestTimeoutMs ?? MCP_DEFAULT_REQUEST_TIMEOUT_MS) - REQUEST_SAFETY_MARGIN_MS);
+}
+
+/** 把 Agent 传的等待秒数收拢到允许范围（最长 QUESTION_WAIT_MAX_SECONDS，且不超过调用预算）；不是数字用默认值；0 = 不等 */
+export function clampWaitSeconds(raw: unknown, budgetMs: number): number {
+  const ceiling = Math.min(QUESTION_WAIT_MAX_SECONDS, Math.floor(budgetMs / 1000));
+  const wanted = typeof raw === "number" && Number.isFinite(raw) ? Math.floor(raw) : QUESTION_WAIT_DEFAULT_SECONDS;
+  return Math.min(ceiling, Math.max(0, wanted));
 }
 
 /** 引擎侧 MCP 客户端对一次工具调用的超时：要比最长等待再多留一分钟（发题本身也要时间），否则等到一半客户端先放弃 */

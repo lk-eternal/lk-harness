@@ -227,6 +227,19 @@ export function decodeInvokerSessionKey(headerValue: string | undefined): string
   return headerValue === undefined ? undefined : decodeURIComponent(headerValue)
 }
 
+/**
+ * 调用方引擎声明「我的 MCP 客户端对单次工具调用放宽到了多少毫秒」的请求头。
+ * send_question 会原地等用户，能等多久取决于调用方的单次调用超时：声明了就按声明算，没声明的按 MCP 库默认的 60 秒算。
+ */
+export const CLIENT_REQUEST_TIMEOUT_HEADER = "X-Harness-Request-Timeout-Ms"
+
+/** 没有这个头、或值不是正整数，都当作没声明 */
+export function parseClientRequestTimeoutMs(headerValue: string | undefined): number | undefined {
+  if (headerValue === undefined || !/^\d+$/.test(headerValue.trim())) return undefined
+  const ms = Number(headerValue.trim())
+  return ms > 0 ? ms : undefined
+}
+
 export function buildBuiltinMcpServers(
   port: number | null,
   includeAdmin: boolean,

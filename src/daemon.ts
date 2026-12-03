@@ -33,6 +33,7 @@ import {
   formatSentQuestions,
   formatWaitOutcome,
   normalizeQuestionInputs,
+  questionWaitBudgetMs,
   type WaitTarget,
 } from "./shared/question-wait.js";
 import { CARD_OVER_SIZE_CODE, streamCardBackoffMs, tightenByteBudget } from "./shared/stream-card-failure.js";
@@ -117,7 +118,7 @@ import {
   classifyAiScheduleOwner,
 } from "./shared/ai-schedule.js";
 import { createTempChatSession } from "./shared/temp-chat-session.js";
-import { runWithMcpInvokerSessionKey, getMcpInvokerSessionKey } from "./shared/mcp-invoker-context.js";
+import { runWithMcpInvokerSessionKey, getMcpInvokerSessionKey, runWithMcpClientRequestTimeout, getMcpClientRequestTimeoutMs } from "./shared/mcp-invoker-context.js";
 import { getHostRpc } from "./shared/host-rpc.js";
 import { resolveMcpSendSessionKey } from "./shared/mcp-outbound-session-key.js";
 import { configDir, sessionStateDir, migrateDataLayout } from "./shared/data-paths.js";
@@ -144,7 +145,9 @@ import {
   CLAW_MCP_KEY,
   ADMIN_MCP_KEY,
   INVOKER_SESSION_KEY_HEADER,
+  CLIENT_REQUEST_TIMEOUT_HEADER,
   decodeInvokerSessionKey,
+  parseClientRequestTimeoutMs,
 } from "./shared/harness-mcp-store.js";
 import {
   initHarnessRuleStore,
@@ -4717,7 +4720,7 @@ function registerMediaOutboundTools(s: McpServer): void {
 
 const SEND_QUESTION_DESCRIPTION = [
   `向用户提问并给出选项，默认单选，multi_select=true 为多选。只问一道用 text + options；一次问多道用 questions 数组（最多 ${MAX_QUESTIONS_PER_CALL} 道，每道自带 text / options / multi_select），要问的题一次发完。`,
-  `发出后默认原地等用户作答（最多 wait_seconds 秒，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}）：这批题都答完，答案就是本次调用的返回，你接着往下做，不用结束本轮。`,
+  `发出后默认原地等用户作答（最多 wait_seconds 秒，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}；你所在引擎的单次工具调用超时更短时会自动收紧，以返回里写的秒数为准）：这批题都答完，答案就是本次调用的返回，你接着往下做，不用结束本轮。`,
   "用户没点选而是直接打字回复：返回已选的答案，没答的题关闭，他的新消息在你结束本轮后交给你，请尽快收尾。",
   "到点没答完：返回「用户 N 秒内没有答完」，题仍然有效，请用一句话说明在等用户选择后结束本轮，答案会在下一轮作为一条消息交给你；不要重复发题。",
   "wait_seconds=0 表示不等：发完就返回，答案要等本轮结束且本轮的题都选完才作为一条消息交给你，此时把发题放在本轮最后一步，发完只用一句话收尾。",
@@ -4763,7 +4766,7 @@ function registerQuestionOutboundTool(s: McpServer): void {
         options: z.array(z.string()).min(1).max(10).describe("这道题的选项文本列表（1-10 个）"),
         multi_select: z.boolean().optional().describe("这道题是否多选，默认单选"),
       })).min(1).max(MAX_QUESTIONS_PER_CALL).optional().describe(`一次问多道题（最多 ${MAX_QUESTIONS_PER_CALL} 道），和 text / options 二选一。这批题都答完才一起返回`),
-      wait_seconds: z.number().optional().describe(`发完后原地等用户作答的秒数，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}；0 = 不等，发完就返回（答案在本轮结束后作为消息交给你）`),
+      wait_seconds: z.number().optional().describe(`发完后原地等用户作答的秒数，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}（引擎的单次调用超时更短时自动收紧）；0 = 不等，发完就返回（答案在本轮结束后作为消息交给你）`),
       message_id: z.string().optional().describe("要回复的消息 ID（取自用户消息 <message> 标签的 id 属性）；传入后以回复模式发送"),
     },
     async ({ text, options, multi_select, questions, wait_seconds, message_id }, extra) => {
@@ -4774,6 +4777,9 @@ function registerQuestionOutboundTool(s: McpServer): void {
         if (!input.ok) return { content: [{ type: "text" as const, text: `[send_failed] ${input.error}` }] };
 
         const invokerSessionKey = getMcpInvokerSessionKey();
+        // 发题和等待共用调用方引擎的单次调用时间：超过它引擎先放弃调用，Agent 拿到的是协议错误而不是「题仍然有效」
+        const startedAt = Date.now();
+        const budgetMs = questionWaitBudgetMs(getMcpClientRequestTimeoutMs());
         const nos: number[] = [];
         let degraded = false;
         for (const [i, q] of input.questions.entries()) {
@@ -4787,7 +4793,7 @@ function registerQuestionOutboundTool(s: McpServer): void {
           if (r.no !== undefined) nos.push(r.no);
         }
         const sent = formatSentQuestions(nos, degraded);
-        const seconds = clampWaitSeconds(wait_seconds);
+        const seconds = clampWaitSeconds(wait_seconds, budgetMs);
         if (seconds === 0) return { content: [{ type: "text" as const, text: sent }] };
 
         // 每道题都带题号 = 参与这一轮，才等得了；独立定时任务、微信、独立题卡没有题号，照旧发完就返回
@@ -4796,10 +4802,11 @@ function registerQuestionOutboundTool(s: McpServer): void {
           : { reason: "这个场景的题不参与会话回合（独立定时任务、微信或独立题卡）" };
         if ("reason" in waitable) return { content: [{ type: "text" as const, text: `${sent}。${formatNotWaitable(waitable.reason)}` }] };
 
-        log("INFO", `[send-question] 原地等答案 session=${waitable.sessionKey} 题号=${nos.join(",")} 最长 ${seconds}s`);
-        const outcome = await questionWaits.wait(waitable.sessionKey, waitable.target, seconds * 1000, extra.signal);
+        const waitMs = Math.max(0, Math.min(seconds * 1000, budgetMs - (Date.now() - startedAt)));
+        log("INFO", `[send-question] 原地等答案 session=${waitable.sessionKey} 题号=${nos.join(",")} 最长 ${Math.round(waitMs / 1000)}s`);
+        const outcome = await questionWaits.wait(waitable.sessionKey, waitable.target, waitMs, extra.signal);
         log("INFO", `[send-question] 等待结束 session=${waitable.sessionKey} 题号=${nos.join(",")} 结果=${outcome.kind}`);
-        return { content: [{ type: "text" as const, text: `${sent}。\n\n${formatWaitOutcome(outcome, seconds)}` }] };
+        return { content: [{ type: "text" as const, text: `${sent}。\n\n${formatWaitOutcome(outcome, Math.round(waitMs / 1000))}` }] };
       } catch (e: any) {
         log("ERROR", `send_question 异常: ${e?.message ?? e}`);
         return { content: [{ type: "text" as const, text: `[error] ${e?.message ?? "unknown error"}` }] };
@@ -4911,7 +4918,8 @@ function startHttpServer(): Promise<number> {
           const invokerSk = (pathname === "/mcp-admin" || pathname === "/mcp-interactive" || isVisitor || pathname === "/mcp-task" || isSchedule || isMemory)
             ? decodeInvokerSessionKey(req.headers[INVOKER_SESSION_KEY_HEADER.toLowerCase()] as string | undefined)
             : undefined;
-          await runWithMcpInvokerSessionKey(invokerSk, async () => { await transport.handleRequest(req, res); });
+          const clientTimeoutMs = parseClientRequestTimeoutMs(req.headers[CLIENT_REQUEST_TIMEOUT_HEADER.toLowerCase()] as string | undefined);
+          await runWithMcpInvokerSessionKey(invokerSk, () => runWithMcpClientRequestTimeout(clientTimeoutMs, async () => { await transport.handleRequest(req, res); }));
           return;
         }
 

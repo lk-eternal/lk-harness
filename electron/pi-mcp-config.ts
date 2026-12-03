@@ -1,4 +1,4 @@
-import { CLAW_MCP_KEY, buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
+import { CLAW_MCP_KEY, CLIENT_REQUEST_TIMEOUT_HEADER, buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
 import { QUESTION_WAIT_REQUEST_TIMEOUT_MS } from "../src/shared/question-wait.js"
 
 /** pi-mcp-adapter ServerEntry 类型，避免 tsc 依赖 adapter 源码 */
@@ -21,8 +21,12 @@ function normalizeServerEntry(name: string, cfg: Record<string, unknown>): PiMcp
   const entry = { ...cfg } as PiMcpServerEntry
   if (entry.url && !entry.lifecycle) entry.lifecycle = "eager"
   if (entry.command && !entry.lifecycle) entry.lifecycle = "lazy"
-  // send_question 会原地等用户作答（最长 QUESTION_WAIT_MAX_SECONDS 秒），MCP 客户端默认 60 秒就放弃一次调用，必须放宽
-  if (name === CLAW_MCP_KEY) entry.requestTimeoutMs = QUESTION_WAIT_REQUEST_TIMEOUT_MS
+  // send_question 会原地等用户作答（最长 QUESTION_WAIT_MAX_SECONDS 秒），MCP 客户端默认 60 秒就放弃一次调用，必须放宽；
+  // 同时在请求头里告诉 daemon 放宽到了多少，它据此决定这次最多能等多久（没声明的引擎按 60 秒算）
+  if (name === CLAW_MCP_KEY) {
+    entry.requestTimeoutMs = QUESTION_WAIT_REQUEST_TIMEOUT_MS
+    entry.headers = { ...entry.headers, [CLIENT_REQUEST_TIMEOUT_HEADER]: String(QUESTION_WAIT_REQUEST_TIMEOUT_MS) }
+  }
   return entry
 }
 

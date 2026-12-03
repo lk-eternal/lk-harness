@@ -23,10 +23,10 @@ beforeEach(async () => {
 afterEach(async () => { await d?.stop() })
 
 /** Agent 调 send_question（真实 MCP 请求）：返回工具结果的文字；会一直挂到等待结束 */
-async function sendQuestion(args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
+async function sendQuestion(args: Record<string, unknown>, signal?: AbortSignal, extraHeaders: Record<string, string> = {}): Promise<string> {
   const res = await fetch(d.base + "/mcp-interactive", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "X-Harness-Session-Key": d.sessionKey },
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "X-Harness-Session-Key": d.sessionKey, ...extraHeaders },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_question", arguments: args } }),
     signal,
   })
@@ -37,9 +37,9 @@ async function sendQuestion(args: Record<string, unknown>, signal?: AbortSignal)
 }
 
 /** 发起调用但不等结果：返回结果 promise 和「是否已有结果」的探针 */
-function startAsking(args: Record<string, unknown>, signal?: AbortSignal): { result: Promise<string>; settled: () => boolean } {
+function startAsking(args: Record<string, unknown>, signal?: AbortSignal, extraHeaders?: Record<string, string>): { result: Promise<string>; settled: () => boolean } {
   let done = false
-  const result = sendQuestion(args, signal).finally(() => { done = true })
+  const result = sendQuestion(args, signal, extraHeaders).finally(() => { done = true })
   result.catch(() => undefined)
   return { result, settled: () => done }
 }
@@ -276,5 +276,20 @@ describe("参数", () => {
     const q = await questionAt(1)
     await pick(q.id, "A")
     expect(await ask.result).toContain("回答：A")
+  })
+
+  it("调用方声明了更短的单次调用超时：等待收紧到声明值减 10 秒的余量，超大的 wait_seconds 也不例外", async () => {
+    // 声明 12 秒 → 预算 2 秒；不收紧的话会一直等到 240 秒，测试会超时
+    const started = Date.now()
+    const text = await sendQuestion({ text: "用哪个库？", options: ["A", "B"], wait_seconds: 99999 }, undefined, { "X-Harness-Request-Timeout-Ms": "12000" })
+    expect(text).toContain("2 秒内没有答完")
+    expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
+  it("调用方的声明比较宽（Pi 的 5 分钟）：答完照样立刻返回", async () => {
+    const ask = startAsking({ text: "用哪个库？", options: ["A", "B"] }, undefined, { "X-Harness-Request-Timeout-Ms": "300000" })
+    const q = await questionAt(1)
+    await pick(q.id, "B")
+    expect(await ask.result).toContain("回答：B")
   })
 })

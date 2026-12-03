@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  MCP_DEFAULT_REQUEST_TIMEOUT_MS,
   QUESTION_WAIT_DEFAULT_SECONDS,
   QUESTION_WAIT_MAX_SECONDS,
+  QUESTION_WAIT_REQUEST_TIMEOUT_MS,
   QuestionWaits,
   clampWaitSeconds,
   formatWaitOutcome,
+  questionWaitBudgetMs,
   type OwnerFilter,
   type WaitOutcome,
   type WaitTarget,
@@ -37,18 +40,53 @@ const anyone: OwnerFilter = () => true
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
+/** Pi 声明放宽后的调用预算：比最长等待还宽，最长等待说了算 */
+const WIDE_BUDGET_MS = questionWaitBudgetMs(QUESTION_WAIT_REQUEST_TIMEOUT_MS)
+
+describe("questionWaitBudgetMs：这次调用最多能挂多久", () => {
+  it("没声明：按 MCP 库默认的 60 秒算，再留 10 秒余量", () => {
+    expect(questionWaitBudgetMs()).toBe(MCP_DEFAULT_REQUEST_TIMEOUT_MS - 10_000)
+    expect(questionWaitBudgetMs()).toBe(50_000)
+  })
+
+  it("声明了：按声明的单次请求超时算，同样留余量", () => {
+    expect(questionWaitBudgetMs(300_000)).toBe(290_000)
+  })
+
+  it("声明的比余量还小：预算是 0，不会出负数", () => {
+    expect(questionWaitBudgetMs(5_000)).toBe(0)
+  })
+
+  it("Pi 声明的放宽值给出的预算，装得下最长等待", () => {
+    expect(WIDE_BUDGET_MS).toBeGreaterThanOrEqual(QUESTION_WAIT_MAX_SECONDS * 1000)
+  })
+})
+
 describe("clampWaitSeconds", () => {
-  it("不传或不是数字：用默认值", () => {
-    expect(clampWaitSeconds(undefined)).toBe(QUESTION_WAIT_DEFAULT_SECONDS)
-    expect(clampWaitSeconds("60")).toBe(QUESTION_WAIT_DEFAULT_SECONDS)
-    expect(clampWaitSeconds(Number.NaN)).toBe(QUESTION_WAIT_DEFAULT_SECONDS)
+  it("不传或不是数字：用默认值（预算够的话）", () => {
+    expect(clampWaitSeconds(undefined, WIDE_BUDGET_MS)).toBe(QUESTION_WAIT_DEFAULT_SECONDS)
+    expect(clampWaitSeconds("60", WIDE_BUDGET_MS)).toBe(QUESTION_WAIT_DEFAULT_SECONDS)
+    expect(clampWaitSeconds(Number.NaN, WIDE_BUDGET_MS)).toBe(QUESTION_WAIT_DEFAULT_SECONDS)
   })
 
   it("0 表示不等；超过上限收到上限；负数当 0；小数取整", () => {
-    expect(clampWaitSeconds(0)).toBe(0)
-    expect(clampWaitSeconds(9999)).toBe(QUESTION_WAIT_MAX_SECONDS)
-    expect(clampWaitSeconds(-5)).toBe(0)
-    expect(clampWaitSeconds(30.9)).toBe(30)
+    expect(clampWaitSeconds(0, WIDE_BUDGET_MS)).toBe(0)
+    expect(clampWaitSeconds(9999, WIDE_BUDGET_MS)).toBe(QUESTION_WAIT_MAX_SECONDS)
+    expect(clampWaitSeconds(-5, WIDE_BUDGET_MS)).toBe(0)
+    expect(clampWaitSeconds(30.9, WIDE_BUDGET_MS)).toBe(30)
+  })
+
+  it("没声明放宽的引擎（预算 50 秒）：默认值和超大的值都收到 50 秒，比预算短的照旧", () => {
+    const budget = questionWaitBudgetMs()
+    expect(clampWaitSeconds(undefined, budget)).toBe(50)
+    expect(clampWaitSeconds(9999, budget)).toBe(50)
+    expect(clampWaitSeconds(30, budget)).toBe(30)
+    expect(clampWaitSeconds(0, budget)).toBe(0)
+  })
+
+  it("预算不足 1 秒：只能不等", () => {
+    expect(clampWaitSeconds(180, 900)).toBe(0)
+    expect(clampWaitSeconds(undefined, 0)).toBe(0)
   })
 })
 
