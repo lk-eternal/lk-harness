@@ -105,6 +105,63 @@ describe("AssistantTurn 折叠", () => {
   })
 })
 
+/** 收口后只留结论：最后一段回复之前的思考、工具和中间说明折成一行 */
+describe("AssistantTurn 收口后折叠过程", () => {
+  const process = (): AppChatSegment[] => [
+    { type: "thinking", text: "先想想", ms: 800 },
+    { type: "tools", tools: [{ name: "read", status: "done", summary: "a.ts" }, { name: "grep", status: "done", summary: "TODO" }] },
+    { type: "reply", text: "中间说明" },
+    { type: "tools", tools: [{ name: "edit", status: "done", summary: "b.ts" }] },
+    { type: "reply", text: "最终结论" },
+  ]
+  const renderItem = (over: Partial<AppChatAssistantItem>, typing = false) =>
+    renderToStaticMarkup(createElement(AssistantTurnView, { item: { ...base, segments: process(), ...over }, typing, renderInline: () => null }))
+
+  it("已结束：过程折成一行，只留最后一段回复", () => {
+    const t = text(renderItem({}))
+    expect(t).toContain("过程 · 思考 1 · 工具 3 · 说明 1 段")
+    expect(t).toContain("最终结论")
+    expect(t).not.toContain("中间说明")
+    expect(t).not.toContain("先想想")
+  })
+
+  it("点开前里面的内容一概不出现（工具名、路径也不出现）", () => {
+    const t = text(renderItem({}))
+    expect(t).not.toContain("a.ts")
+    expect(t).not.toContain("edit")
+  })
+
+  it("过程里有工具失败时折叠行上标出失败数", () => {
+    const segs = process()
+    segs[1] = { type: "tools", tools: [{ name: "shell", status: "error", summary: "npm test" }] }
+    expect(text(renderItem({ segments: segs }))).toContain("1 失败")
+  })
+
+  it("回合进行中不折：中间说明照常显示", () => {
+    const t = text(renderItem({ finished: false }))
+    expect(t).toContain("中间说明")
+    expect(t).not.toContain("过程 ·")
+  })
+
+  it("被打断的回合不折：最后一段不一定是结论", () => {
+    const t = text(renderItem({ interrupted: true }))
+    expect(t).toContain("中间说明")
+    expect(t).not.toContain("过程 ·")
+  })
+
+  it("收口了但文字还在逐字显示：先不折，显示完才折", () => {
+    expect(text(renderItem({}, true))).toContain("中间说明")
+    expect(text(renderItem({}, false))).not.toContain("中间说明")
+  })
+
+  it("没有中间说明（只有一个回复）：不多套一层", () => {
+    const segs: AppChatSegment[] = [{ type: "thinking", text: "想", ms: 10 }, { type: "tools", tools: [{ name: "read", status: "done" }] }, { type: "reply", text: "结论" }]
+    const t = text(renderItem({ segments: segs }))
+    expect(t).not.toContain("过程 ·")
+    expect(t).toContain("思考 1 · 工具 1")
+  })
+})
+
 describe("AssistantTurn 内联记录", () => {
   const inline = (id: string) => createElement("em", null, `记录:${id}`)
 

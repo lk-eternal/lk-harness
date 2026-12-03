@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { AppChatSegment } from "../src/shared/app-chat-types"
-import { groupSegments, summarizeGroup, type ProcessSegment } from "../src/renderer/components/chat/segment-groups"
+import { groupSegments, layoutTurn, summarizeFold, summarizeGroup, type FoldSegment, type ProcessSegment } from "../src/renderer/components/chat/segment-groups"
 
 const thinking = (ms?: number): AppChatSegment => ({ type: "thinking", text: "...", ms })
 const tools = (...names: string[]): AppChatSegment => ({
@@ -89,5 +89,81 @@ describe("summarizeGroup", () => {
     const s = summarizeGroup(run(thinking(), { type: "tools", tools: [] }))
     expect(s.lastTool).toBeUndefined()
     expect(s.toolCalls).toBe(0)
+  })
+})
+
+describe("layoutTurn", () => {
+  const item = (itemId: string): AppChatSegment => ({ type: "item", itemId })
+  const kinds = (segs: AppChatSegment[], settled = true) => layoutTurn(segs, settled).map((b) => b.kind)
+
+  it("没收口时不折：和 groupSegments 一样", () => {
+    const segs = [thinking(), tools("a"), reply("中间"), tools("b"), reply("结论")]
+    expect(layoutTurn(segs, false)).toEqual(groupSegments(segs))
+  })
+
+  it("收口后：最后一个回复之前夹着说明的过程折成一块，最后一个回复原样留着", () => {
+    const segs = [thinking(), tools("a"), reply("中间"), tools("b"), reply("结论")]
+    const blocks = layoutTurn(segs, true)
+    expect(blocks.map((b) => b.kind)).toEqual(["fold", "single"])
+    expect(blocks[0]).toMatchObject({ kind: "fold", start: 0 })
+    expect(blocks[0].kind === "fold" && blocks[0].segs).toEqual(segs.slice(0, 4))
+    expect(blocks[1]).toMatchObject({ kind: "single", index: 4 })
+  })
+
+  it("折叠块里的子块仍按原规则分组，下标是原数组的下标", () => {
+    const segs = [thinking(), tools("a"), reply("中间"), tools("b"), thinking(), reply("结论")]
+    const fold = layoutTurn(segs, true)[0]
+    expect(fold.kind === "fold" && fold.blocks.map((b) => b.kind)).toEqual(["group", "single", "group"])
+    const last = fold.kind === "fold" ? fold.blocks[2] : undefined
+    expect(last).toMatchObject({ kind: "group", start: 3 })
+  })
+
+  it("只有一个回复：没有中间说明，不折", () => {
+    const segs = [thinking(), tools("a"), thinking(), tools("b"), reply("结论")]
+    expect(kinds(segs)).toEqual(["group", "single"])
+  })
+
+  it("没有回复：不折", () => {
+    expect(kinds([thinking(), tools("a"), thinking(), tools("b")])).toEqual(["group"])
+  })
+
+  it("结论后面还有工具：结论和它后面的内容照常显示", () => {
+    const segs = [tools("a"), reply("中间"), tools("b"), reply("结论"), tools("memory_save")]
+    const blocks = layoutTurn(segs, true)
+    expect(blocks.map((b) => b.kind)).toEqual(["fold", "single", "single"])
+    expect(blocks[2]).toMatchObject({ kind: "single", index: 4 })
+  })
+
+  it("引用的记录不折，它把前后隔成各自的区间", () => {
+    const segs = [tools("a"), reply("中间"), item("q1"), tools("b"), reply("也是中间"), tools("c"), reply("结论")]
+    const blocks = layoutTurn(segs, true)
+    expect(blocks.map((b) => b.kind)).toEqual(["fold", "single", "fold", "single"])
+    expect(blocks[1]).toMatchObject({ kind: "single", index: 2 })
+    expect(blocks[2]).toMatchObject({ kind: "fold", start: 3 })
+  })
+
+  it("只有回复的区间不折：AI 特意给出的正文夹在记录之间", () => {
+    const segs = [reply("前面的话"), item("img"), reply("后面的话")]
+    expect(kinds(segs)).toEqual(["single", "single", "single"])
+  })
+
+  it("只有过程的区间不折成一块，仍由原来的分组折成一行", () => {
+    const segs = [reply("开头"), item("img"), thinking(), tools("a"), reply("结论")]
+    expect(kinds(segs)).toEqual(["single", "single", "group", "single"])
+  })
+})
+
+describe("summarizeFold", () => {
+  const fold = (...segs: AppChatSegment[]) => segs as FoldSegment[]
+
+  it("统计思考、工具调用、失败数和中间说明的段数", () => {
+    const s = summarizeFold(fold(
+      thinking(),
+      { type: "tools", tools: [{ name: "read", status: "done" }, { name: "grep", status: "error" }] },
+      reply("一"),
+      thinking(),
+      reply("二"),
+    ))
+    expect(s).toEqual({ thinkings: 2, toolCalls: 2, failed: 1, replies: 2 })
   })
 })

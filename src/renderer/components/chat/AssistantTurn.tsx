@@ -5,7 +5,7 @@ import { buildTurnFooter, type TurnFooterPart } from "../../../shared/turn-foote
 import { MessageTime } from "./ItemViews"
 import Markdown, { CopyButton } from "./Markdown"
 import { PathText } from "./PathLink"
-import { groupSegments, summarizeGroup, type GroupSummary, type ProcessSegment } from "./segment-groups"
+import { layoutTurn, summarizeFold, summarizeGroup, type FoldSegment, type GroupSummary, type ProcessSegment, type TurnBlock } from "./segment-groups"
 import { useTypedItem } from "./useTypedItem"
 
 function fmtMs(ms: number): string {
@@ -122,6 +122,28 @@ function ProcessGroup({ segs, live, renderSegment }: { segs: ProcessSegment[]; l
   )
 }
 
+/** 回合收口后折起来的过程：最后一段回复之前的思考、工具和中间说明；点开才看到里面的内容 */
+function FoldedProcess({ segs, children }: { segs: FoldSegment[]; children: ReactNode }) {
+  const [open, toggle] = useAutoOpen(false)
+  const summary = summarizeFold(segs)
+  const counts = [
+    summary.thinkings > 0 ? `思考 ${summary.thinkings}` : "",
+    summary.toolCalls > 0 ? `工具 ${summary.toolCalls}` : "",
+    summary.replies > 0 ? `说明 ${summary.replies} 段` : "",
+  ].filter(Boolean).join(" · ")
+  return (
+    <div>
+      <button type="button" onClick={toggle} className="flex w-full items-center gap-1.5 text-left text-xs text-fg-muted transition hover:text-fg-2">
+        {open ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />}
+        <Layers size={12} className="shrink-0" />
+        <span className="shrink-0">过程 · {counts}</span>
+        {summary.failed > 0 && <span className="shrink-0 text-danger">{summary.failed} 失败</span>}
+      </button>
+      {open && <div className="mt-1 space-y-2 border-l-2 border-line-subtle pl-3">{children}</div>}
+    </div>
+  )
+}
+
 function FooterPart({ part }: { part: TurnFooterPart }) {
   switch (part.kind) {
     case "status": return <span className={part.status === "interrupted" ? "text-warning" : "text-accent"}>{part.text}</span>
@@ -182,10 +204,10 @@ export function AssistantTurnView({ item, typing, renderInline }: { item: AppCha
       case "item": return <Fragment key={i}>{renderInline(seg.itemId)}</Fragment>
     }
   }
-  return (
-    <div className="space-y-2">
-      {groupSegments(segments).map((block) => {
-        if (block.kind === "single") return renderSegment(block.seg, block.index)
+  const renderBlock = (block: TurnBlock): ReactNode => {
+    switch (block.kind) {
+      case "single": return renderSegment(block.seg, block.index)
+      case "group": {
         const end = block.start + block.segs.length - 1
         return (
           <ProcessGroup
@@ -195,7 +217,15 @@ export function AssistantTurnView({ item, typing, renderInline }: { item: AppCha
             renderSegment={(seg, offset) => renderSegment(seg, block.start + offset)}
           />
         )
-      })}
+      }
+      case "fold": return <FoldedProcess key={`fold-${block.start}`} segs={block.segs}>{block.blocks.map(renderBlock)}</FoldedProcess>
+    }
+  }
+  // 文字显示完、回合正常收口之后才折：进行中要看过程，被打断的回合最后一段不一定是结论
+  const settled = item.finished && !typing && !item.interrupted
+  return (
+    <div className="space-y-2">
+      {layoutTurn(segments, settled).map(renderBlock)}
       {!item.finished && segments.length === 0 && (
         <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>
       )}
