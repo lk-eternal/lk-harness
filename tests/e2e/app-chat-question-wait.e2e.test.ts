@@ -9,6 +9,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { startIsolatedDaemon, waitFor, type ChatItem, type IsolatedDaemon } from "../helpers/isolated-daemon"
+import { SKIP_ANSWER } from "../../src/shared/question-answer"
 
 let d: IsolatedDaemon
 
@@ -198,6 +199,61 @@ describe("等不到答案：退回原来的做法", () => {
 
     expect((await pick(q.id, "B")).ok).toBe(true)
     expect(await polled()).toEqual(["问题 1：用哪个库？\n回答：B"])
+  })
+})
+
+describe("跳过和手动输入", () => {
+  it("一批三道：一道跳过、一道手动输入、一道点选；答完才返回，汇总里跳过有标记、手动输入原样带回", async () => {
+    const ask = startAsking({
+      questions: [
+        { text: "用哪个库？", options: ["A", "B"] },
+        { text: "给哪些人开？", options: ["甲", "乙"], multi_select: true },
+        { text: "什么时候发？", options: ["今天", "明天"] },
+      ],
+    })
+    const q1 = await questionAt(1)
+    const q2 = await questionAt(2)
+    const q3 = await questionAt(3)
+
+    expect((await pick(q1.id, "都不合适，用 C 库")).ok).toBe(true)
+    expect((await pick(q2.id, SKIP_ANSWER)).ok).toBe(true)
+    await sleep(300)
+    expect(ask.settled()).toBe(false)
+    // 已作答（含跳过）的题在聊天记录里照常带答案，界面据此显示「你的回答 / 已跳过」
+    expect((await questions()).slice(0, 2)).toMatchObject([
+      { answered: "都不合适，用 C 库", held: true },
+      { answered: SKIP_ANSWER, held: true },
+    ])
+
+    await pick(q3.id, "明天")
+    const text = await ask.result
+    expect(text).toContain("问题 1：用哪个库？\n回答：都不合适，用 C 库")
+    expect(text).toContain("问题 2：给哪些人开？\n[用户选择跳过，不想回答这道题]")
+    expect(text).toContain("问题 3：什么时候发？\n回答：明天")
+    expect(await polled()).toEqual([])
+  })
+
+  it("全部跳过也算答完：调用立刻返回，不会一直等", async () => {
+    const ask = startAsking({ text: "用哪个库？", options: ["A", "B"] })
+    const q = await questionAt(1)
+    await pick(q.id, SKIP_ANSWER)
+    expect(await ask.result).toContain("问题 1：用哪个库？\n[用户选择跳过，不想回答这道题]")
+    expect(await polled()).toEqual([])
+  })
+
+  it("不等（wait_seconds=0）：跳过的答案走原来的路径，这一轮结束后作为一条消息交出", async () => {
+    await sendQuestion({ text: "用哪个库？", options: ["A", "B"], wait_seconds: 0 })
+    const q = await questionAt(1)
+    await pick(q.id, SKIP_ANSWER)
+    expect(await polled()).toEqual(["问题 1：用哪个库？\n[用户选择跳过，不想回答这道题]"])
+  })
+
+  it("跳过的题不能再改：已交付后再点 → 失败", async () => {
+    const ask = startAsking({ text: "用哪个库？", options: ["A", "B"] })
+    const q = await questionAt(1)
+    await pick(q.id, SKIP_ANSWER)
+    await ask.result
+    expect((await pick(q.id, "A")).ok).toBe(false)
   })
 })
 

@@ -17,6 +17,7 @@ import { AppChat } from "./app-channel.js";
 import { appChatSessionId, type AppChatButton, type AppChatEvent } from "./shared/app-chat-types.js";
 import { pageChatHistory, parseHistoryQuery } from "./shared/app-chat-history-page.js";
 import { searchChatItems } from "./shared/app-chat-search.js";
+import { SKIPPED_QUESTION_MARK } from "./shared/question-answer.js";
 import { formatQuestionBatchSummary } from "./shared/question-summary.js";
 import { QuestionRounds, mayAnswerQuestion, mayStopTurn } from "./shared/question-round.js";
 import { WITHDRAW_NOTE, formatWithdrawReport, withdrawOutcome, type WithdrawResult } from "./shared/question-withdraw.js";
@@ -4659,6 +4660,7 @@ const SEND_QUESTION_DESCRIPTION = [
   "用户没点选而是直接打字回复：返回已选的答案，没答的题关闭，他的新消息在你结束本轮后交给你，请尽快收尾。",
   "到点没答完：返回「用户 N 秒内没有答完」，题仍然有效，请用一句话说明在等用户选择后结束本轮，答案会在下一轮作为一条消息交给你；不要重复发题。",
   "wait_seconds=0 表示不等：发完就返回，答案要等本轮结束且本轮的题都选完才作为一条消息交给你，此时把发题放在本轮最后一步，发完只用一句话收尾。",
+  `用户每道题都可以不点选项：点「跳过」表示不想回答（该题的回答显示为「${SKIPPED_QUESTION_MARK}」，不要追问同一道题），或手动输入选项里没有的回答（原样作为该题的回答，不在选项里）。所以不用自己加「其他」「跳过」选项，处理答案时要接受它不在选项里。`,
   "后一题依赖前一题答案的，不要放进同一批，答完再发下一批。题发出后会返回题号，不再需要的题用 withdraw_question 撤回。需要用户做事而你要继续等结果时，用文字说明，不要发选项卡。",
 ].join("");
 

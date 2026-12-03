@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2 } from "lucide-react"
 import type { AppChatFileItem, AppChatNoticeItem, AppChatQuestionItem, AppChatUserItem } from "../../../shared/app-chat-types"
 import { joinChoices, splitChoices, toggleChoice } from "../../../shared/question-multi"
+import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL, SKIP_ANSWER, answerKind } from "../../../shared/question-answer"
 import { formatFullTime, formatMessageTime } from "../../time-ago"
 import { canOpenWithDefaultApp, isPreviewable, parentPath, previewTypeOf } from "../../../shared/preview-kinds"
 import { imageFailureView } from "../../../shared/app-chat-image"
@@ -112,6 +113,67 @@ export function UserBubble({ item }: { item: AppChatUserItem }) {
   )
 }
 
+/**
+ * 没有合适选项时的两个出口：「跳过」（不想回答）和「手动输入」。灰色小字、没有边框，不抢选项的位置；
+ * 输入框默认收起，点「手动输入」才展开。回答和点选项走同一条路径（onAnswer），跳过用固定的作答值。
+ */
+function QuestionEscapes({ item, onAnswer }: { item: AppChatQuestionItem; onAnswer: (questionId: string, option: string) => void }) {
+  const [typing, setTyping] = useState(false)
+  const [text, setText] = useState("")
+  const submit = () => {
+    const value = text.trim()
+    if (!value) return
+    onAnswer(item.messageId, value)
+    setText("")
+    setTyping(false)
+  }
+  const linkClass = "transition hover:text-fg-muted hover:underline"
+  return (
+    <div className="mt-2">
+      <div className="flex items-center gap-3 text-xs text-fg-faint">
+        <button type="button" onClick={() => onAnswer(item.messageId, SKIP_ANSWER)} className={linkClass}>{QUESTION_SKIP_LABEL}</button>
+        <button type="button" aria-expanded={typing} onClick={() => setTyping((v) => !v)} className={linkClass}>{QUESTION_MANUAL_LABEL}</button>
+      </div>
+      {typing && (
+        <div className="mt-1.5 flex items-center gap-2">
+          <input
+            autoFocus
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            // 输入法选字时的回车不是提交
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); submit() } }}
+            placeholder="输入你的回答，回车提交"
+            className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-focus"
+          />
+          <button
+            type="button"
+            disabled={!text.trim()}
+            onClick={submit}
+            className="rounded-md bg-primary px-3 py-1 text-sm text-on-primary transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            提交
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 不是点选项得来的回答（跳过 / 自己输入）显示在选项下面：选项里没有它可以高亮 */
+function OffOptionAnswer({ item }: { item: AppChatQuestionItem }) {
+  if (!item.answered) return null
+  const kind = answerKind(item.answered, item.options, !!item.multi)
+  if (kind === "skip") return <p className="mt-2 text-xs text-fg-muted">已跳过</p>
+  if (kind === "custom") return <p className="mt-2 break-words text-xs text-fg-muted">你的回答：{item.answered}</p>
+  return null
+}
+
+/** 多选题当前勾着的项：只有点选项得来的答案才还原成勾选，跳过 / 自己输入的文字不是勾选 */
+function pickedChoices(item: AppChatQuestionItem): string[] {
+  if (!item.answered || answerKind(item.answered, item.options, true) !== "option") return []
+  return splitChoices(item.answered, item.options)
+}
+
 /** 已选、但答案还在等：AI 这一轮没说完，或这一轮的问题还有没选的 */
 const WAITING_ANSWER_HINT = "已选择，等 AI 说完、问题都选完后一起提交；也可以直接发消息说明"
 
@@ -125,10 +187,10 @@ function MultiQuestionCard({ item, onAnswer, waiting, locked }: {
   waiting: boolean
   locked: boolean
 }) {
-  const [draft, setDraft] = useState<string[]>(() => splitChoices(item.answered, item.options))
+  const [draft, setDraft] = useState<string[]>(() => pickedChoices(item))
   // 提交结果（含另一端改的）变了就跟着变；没提交过时用户在勾的草稿不被打断
-  useEffect(() => { setDraft(splitChoices(item.answered, item.options)) }, [item.answered])
-  const shown = locked ? splitChoices(item.answered, item.options) : draft
+  useEffect(() => { setDraft(pickedChoices(item)) }, [item.answered])
+  const shown = locked ? pickedChoices(item) : draft
   const answer = joinChoices(item.options, draft)
   const dirty = answer !== (item.answered ?? "")
   return (
@@ -176,6 +238,8 @@ function MultiQuestionCard({ item, onAnswer, waiting, locked }: {
           </span>
         </div>
       )}
+      <OffOptionAnswer item={item} />
+      {!locked && <QuestionEscapes item={item} onAnswer={onAnswer} />}
       {item.closedNote && !item.answered && <p className="mt-2 text-xs text-fg-muted">{item.closedNote}</p>}
     </div>
   )
@@ -213,7 +277,9 @@ export function QuestionCard({ item, onAnswer }: { item: AppChatQuestionItem; on
           )
         })}
       </div>
+      <OffOptionAnswer item={item} />
       {waiting && <p className="mt-2 text-xs text-fg-muted">{WAITING_ANSWER_HINT}</p>}
+      {!locked && <QuestionEscapes item={item} onAnswer={onAnswer} />}
       {item.closedNote && !item.answered && <p className="mt-2 text-xs text-fg-muted">{item.closedNote}</p>}
     </div>
   )

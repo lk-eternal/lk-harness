@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { SKIP_ANSWER } from "../src/shared/question-answer"
 import { formatQuestionBatchSummary } from "../src/shared/question-summary"
 
 describe("formatQuestionBatchSummary", () => {
@@ -43,5 +44,17 @@ describe("formatQuestionBatchSummary", () => {
 
   it("已有答案的条目不看 closed：照常带整段题干和回答", () => {
     expect(formatQuestionBatchSummary([{ text: "第一行\n第二行", answered: "A", closed: true }])).toBe("问题 1：第一行\n第二行\n回答：A")
+  })
+
+  it("用户主动跳过的题：带整段题干，标明是他选择跳过（不是系统关的），编号和其它题连续", () => {
+    expect(formatQuestionBatchSummary([
+      { text: "第一题", answered: "是" },
+      { text: "第二行\n第三行", answered: SKIP_ANSWER },
+      { text: "第三题", closed: true },
+    ])).toBe("问题 1：第一题\n回答：是\n\n问题 2：第二行\n第三行\n[用户选择跳过，不想回答这道题]\n\n问题 3：第三题\n[用户未作答, 系统已自动关闭]")
+  })
+
+  it("自己输入的文字就是普通回答，原样交给 Agent", () => {
+    expect(formatQuestionBatchSummary([{ text: "用哪个库？", answered: "都不是，用 D" }])).toBe("问题 1：用哪个库？\n回答：都不是，用 D")
   })
 })
