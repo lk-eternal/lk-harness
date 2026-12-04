@@ -2655,13 +2655,15 @@ const STREAM_FOOTER_MAX_AGE_MS = 6 * 3600_000;
 
 /**
  * 给每张「还在跑、已经 ≥ 5s 没刷新过」的流式卡补一次整卡刷新（只为更新页脚耗时）。
- * 跳过：已收口的卡、仍在失败退避期的卡（别在飞书报错时再加压）、上一次走表还没跑完的卡、超过 6 小时的卡。
+ * 跳过：已收口的卡、卡上还有没答的题的卡（整卡覆盖会清掉用户在飞书里还没提交的勾选和输入）、
+ * 仍在失败退避期的卡（别在飞书报错时再加压）、上一次走表还没跑完的卡、超过 6 小时的卡。
  * 刷新入该会话的全序链执行，与事件驱动的刷新、收口互相串行；真正跑之前再确认一次这张卡还是在跑的那张。
  */
 export function tickStreamCardFooters(): void {
   const now = Date.now();
   for (const [sessionKey, state] of agentStreamCards) {
     if (state.finished || state.footerTickPending) continue;
+    if (state.questionBlocks.some(isOpenQuestion)) continue;
     if (now - (state.createdAt || now) > STREAM_FOOTER_MAX_AGE_MS) continue;
     if (state.retryNotBefore && now < state.retryNotBefore) continue;
     if (now - (state.lastRefreshAt ?? state.createdAt ?? now) < STREAM_FOOTER_TICK_MS) continue;

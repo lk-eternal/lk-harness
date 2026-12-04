@@ -234,6 +234,28 @@ describe("走表：没有事件时每 5 秒补刷一次，耗时才会往前走"
     expect(updates).toHaveLength(0)
   })
 
+  const QUESTION = { blockId: "q1", insertAt: 0, text: "选哪个？", options: ["A", "B"] }
+
+  it("卡上有没答的题：不走表（整卡覆盖会清掉飞书里还没提交的勾选和输入）", async () => {
+    const state = seedCard({ lastRefreshAt: Date.now(), questionBlocks: [QUESTION] })
+    advance(60)
+    tickStreamCardFooters()
+    expect(state.footerTickPending).toBeUndefined()
+    await flush()
+    expect(updates).toHaveLength(0)
+  })
+
+  it("题都答完或关闭了：卡上没有表单要保护，恢复走表", async () => {
+    seedCard({
+      lastRefreshAt: Date.now(),
+      questionBlocks: [{ ...QUESTION, answered: "A" }, { ...QUESTION, blockId: "q2", closedNote: "问题已关闭" }],
+    })
+    advance(60)
+    tickStreamCardFooters()
+    await settled(1)
+    expect(updates).toHaveLength(1)
+  })
+
   it("失败退避期内的卡不走表，过了退避期恢复", async () => {
     seedCard({ lastRefreshAt: Date.now(), updateFailures: 3, retryNotBefore: Date.now() + 20_000 })
     advance(10)
