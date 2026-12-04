@@ -2037,6 +2037,8 @@ interface StreamQuestionBlock {
   no?: number;
   /** 答案（或「被用户的话代替」）已经作为阻塞式提问的工具结果交给了 Agent：这一轮结束时不再作为消息交第二遍 */
   delivered?: boolean;
+  /** 同一次 send_question 调用发出的题共用的批次号：它们挂在时间线的同一个位置，不会被两题之间到达的 SDK 更新拆开。只在内存里，重启后不需要 */
+  batch?: string;
 }
 
 /** 这道题还没交给 Agent：没关掉、答案也没通过阻塞式提问交走 */
@@ -5247,8 +5249,9 @@ function registerQuestionOutboundTool(s: McpServer): void {
         const budgetMs = questionWaitBudgetMs(getMcpClientRequestTimeoutMs());
         const nos: number[] = [];
         let degraded = false;
+        const batchId = randomUUID();
         for (const [i, q] of input.questions.entries()) {
-          const r = await httpJson<{ ok: boolean; degraded?: boolean; no?: number; error?: string }>(localDaemonUrl("/api/send-question"), { text: q.text, options: q.options, multi_select: q.multi_select, message_id, session_key: routeKey, invoker_session_key: invokerSessionKey });
+          const r = await httpJson<{ ok: boolean; degraded?: boolean; no?: number; error?: string }>(localDaemonUrl("/api/send-question"), { text: q.text, options: q.options, multi_select: q.multi_select, message_id, session_key: routeKey, invoker_session_key: invokerSessionKey, batch_id: batchId });
           if (!r?.ok) {
             // 前面已发出的题仍然有效：告诉 Agent 题号，由它决定撤回还是留着
             const done = i > 0 ? `；前 ${i} 道已发出（${formatSentQuestions(nos, degraded)}），可用 withdraw_question 撤回` : "";
@@ -6632,7 +6635,7 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
 
   if (method === "POST" && pathname === "/api/send-question") {
     const body = JSON.parse(await readBody(req));
-    const { text, options, multi_select, message_id, session_key, invoker_session_key } = body as { text: string; options: unknown; multi_select?: unknown; message_id?: string; session_key?: string; invoker_session_key?: string };
+    const { text, options, multi_select, message_id, session_key, invoker_session_key, batch_id } = body as { text: string; options: unknown; multi_select?: unknown; message_id?: string; session_key?: string; invoker_session_key?: string; batch_id?: string };
     const opts = (Array.isArray(options) ? options : []).map((o) => String(o).trim()).filter(Boolean).slice(0, 10);
     // 多选：只有 2 个及以上选项才有意义（单个选项勾选无从谈起，按普通单选发）
     const multi = multi_select === true && opts.length >= 2;
@@ -6669,9 +6672,12 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
           // 回合已 finish 但仍有未决题时，后续 send_question 须续写同卡而非降级独立卡
           if (stream.finished) stream.finished = false;
           const no = questionRounds.nextQuestionNo(session_key);
+          // 同一次调用的题挂在同一个位置：流式卡的时间线要等 SDK 防抖后才推过来，每道题各取一次下标会被两题之间到达的更新拆开
+          const batchAnchor = batch_id ? stream.questionBlocks.find((b) => b.batch === batch_id) : undefined;
           stream.questionBlocks.push({
             blockId,
-            insertAt: stream.lastSegments.length,
+            insertAt: batchAnchor?.insertAt ?? stream.lastSegments.length,
+            ...(batch_id ? { batch: batch_id } : {}),
             text: displayBody,
             options: opts,
             ...(multi ? { multi: true } : {}),
