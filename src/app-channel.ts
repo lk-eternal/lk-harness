@@ -648,10 +648,6 @@ export class AppChat {
         for (const q of qs) this.upsert(entry, q.answered ? withoutHeld(q) : { ...q, closedNote: "问题已关闭" });
         return { text: formatQuestionBatchSummary(qs.map((q) => ({ text: q.text, answered: q.answered, closed: !q.answered }))) };
       },
-      progress: () => {
-        const live = batch().filter((q) => !q.closedNote);
-        return { answered: live.filter((q) => q.answered).length, total: live.length };
-      },
     };
   }
 

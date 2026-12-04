@@ -156,7 +156,7 @@ describe("同一张卡上前后发的几批题", () => {
     await first.result
 
     const second = startWaiting([2], 30)
-    expect(await second.result).toMatchObject({ kind: "timeout", answered: 0, total: 1 })
+    expect(await second.result).toEqual({ kind: "timeout" })
     await pick(messageId, "q_two", "要")
     endQuestionRound(SESSION)
 
@@ -185,7 +185,7 @@ describe("等不到答案：退回原来的做法", () => {
     const waiting = startWaiting([1, 2], 30)
     await pick(messageId, "q_one", "B")
 
-    expect(await waiting.result).toEqual({ kind: "timeout", answered: 1, total: 2 })
+    expect(await waiting.result).toEqual({ kind: "timeout" })
     expect(state.questionBlocks[0].delivered).toBeUndefined()
     expect(queued()).toEqual([])
 

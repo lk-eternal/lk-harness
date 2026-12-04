@@ -122,7 +122,7 @@ describe("答完：答案作为这次调用的返回", () => {
 })
 
 describe("等不到答案：退回原来的做法", () => {
-  it("超时：返回「没有答完」和进度，什么都不消费；已选的答案留着，这一轮结束后照旧作为一条消息交出", async () => {
+  it("超时：返回「没有答完」，什么都不消费；已选的答案留着，这一轮结束后照旧作为一条消息交出", async () => {
     const ask = startAsking({
       questions: [{ text: "用哪个库？", options: ["A", "B"] }, { text: "要不要加测试？", options: ["要", "不要"] }],
       wait_seconds: 2,
@@ -133,7 +133,7 @@ describe("等不到答案：退回原来的做法", () => {
 
     const text = await ask.result
     expect(text).toContain("2 秒内没有答完")
-    expect(text).toContain("已答 1/2")
+    expect(text).not.toContain("已答")
     expect(text).toContain("仍然有效")
     expect((await questions())[0]).toMatchObject({ answered: "A", held: true })
 

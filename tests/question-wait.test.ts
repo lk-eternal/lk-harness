@@ -30,7 +30,6 @@ function fakeBatch(total = 2, owner?: string) {
       consumed++
       return { text: answered > 0 ? `已答${answered}题` : undefined }
     },
-    progress: () => ({ answered, total }),
   }
   return { target, answer: () => { answered++ }, consumed: () => consumed }
 }
@@ -123,7 +122,7 @@ describe("QuestionWaits.wait", () => {
     expect(b.consumed()).toBe(1)
   })
 
-  it("到点没答完：按超时结算并带上进度，什么都不消费；之后再答完也不会补结算", async () => {
+  it("到点没答完：按超时结算，什么都不消费；之后再答完也不会补结算", async () => {
     const waits = new QuestionWaits()
     const b = fakeBatch(2)
     let outcome: WaitOutcome | undefined
@@ -131,7 +130,7 @@ describe("QuestionWaits.wait", () => {
     b.answer()
 
     await vi.advanceTimersByTimeAsync(5000)
-    expect(outcome).toEqual({ kind: "timeout", answered: 1, total: 2 })
+    expect(outcome).toEqual({ kind: "timeout" })
     expect(b.consumed()).toBe(0)
     expect(waits.has(SESSION)).toBe(false)
 
@@ -282,11 +281,12 @@ describe("formatWaitOutcome（写给 Agent 看的话）", () => {
     expect(t).toContain("不会再作为新消息发来")
   })
 
-  it("超时：写明秒数和进度，告诉它题仍有效、结束本轮、别重复发题", () => {
-    const t = formatWaitOutcome({ kind: "timeout", answered: 1, total: 2 }, 180)
+  it("超时：写明秒数，告诉它题仍有效、没答完时已选的不会先交给它、结束本轮、别重复发题", () => {
+    const t = formatWaitOutcome({ kind: "timeout" }, 180)
     expect(t).toContain("180 秒")
-    expect(t).toContain("已答 1/2")
+    expect(t).not.toContain("已答")
     expect(t).toContain("仍然有效")
+    expect(t).toContain("答了一部分的也不会先交给你")
     expect(t).toContain("结束本轮")
     expect(t).toContain("不要重复发题")
   })

@@ -3405,10 +3405,6 @@ function streamQuestionWaitTarget(sessionKey: string, nos: readonly number[]): W
       if (blocks.some((b) => !b.answered)) void refreshStreamQuestionCard(sessionKey);
       return { text };
     },
-    progress: () => {
-      const live = batch().filter((b) => !b.closedNote);
-      return { answered: live.filter((b) => b.answered).length, total: live.length };
-    },
   };
 }
 
@@ -5179,14 +5175,14 @@ const SEND_QUESTION_DESCRIPTION = [
   `向用户提问并给出选项，默认单选，multi_select=true 为多选。只问一道用 text + options；一次问多道用 questions 数组（最多 ${MAX_QUESTIONS_PER_CALL} 道，每道自带 text / options / multi_select），要问的题一次发完。`,
   `发出后默认原地等用户作答（最多 wait_seconds 秒，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}；你所在引擎的单次工具调用超时更短时会自动收紧，以返回里写的秒数为准）：这批题都答完，答案就是本次调用的返回，你接着往下做，不用结束本轮。`,
   "用户没点选而是直接打字回复：返回已选的答案，没答的题关闭，他的新消息在你结束本轮后交给你，请尽快收尾。",
-  "到点没答完：返回「用户 N 秒内没有答完」，题仍然有效，请用一句话说明在等用户选择后结束本轮，答案会在下一轮作为一条消息交给你；不要重复发题。",
+  "到点没答完：返回「用户 N 秒内没有答完」，题仍然有效，请用一句话说明在等用户选择后结束本轮；要等本轮的题都选完，答案才会在下一轮作为一条消息交给你，答了一部分的不会先交给你；不要重复发题。",
   "wait_seconds=0 表示不等：发完就返回，答案要等本轮结束且本轮的题都选完才作为一条消息交给你，此时把发题放在本轮最后一步，发完只用一句话收尾。",
   `用户每道题都可以不点选项：点「跳过」表示不想回答（该题的回答显示为「${SKIPPED_QUESTION_MARK}」，不要追问同一道题），或手动输入选项里没有的回答（原样作为该题的回答，不在选项里）。所以不用自己加「其他」「跳过」选项，处理答案时要接受它不在选项里。`,
   "后一题依赖前一题答案的，不要放进同一批，答完再发下一批。题发出后会返回题号，不再需要的题用 withdraw_question 撤回。需要用户做事而你要继续等结果时，用文字说明，不要发选项卡。",
 ].join("");
 
 /**
- * 阻塞式提问要等的这几道题：按通道找到它们，生成「答完了吗 / 打字关掉 / 进度」的等待目标。
+ * 阻塞式提问要等的这几道题：按通道找到它们，生成「答完了吗 / 打字关掉」的等待目标。
  * 等不了的（独立定时任务、微信没有点选卡、独立题卡、题已经不在这一轮里）返回原因，调用方照旧发完就返回。
  */
 function resolveQuestionWaitTarget(

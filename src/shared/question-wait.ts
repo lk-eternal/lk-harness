@@ -95,7 +95,7 @@ export type WaitOutcome =
   /** 这批题都答完了：答案已经在这里，不会再作为消息交给 Agent */
   | { kind: "answered"; text: string }
   /** 到点没答完：什么都没消费 */
-  | { kind: "timeout"; answered: number; total: number }
+  | { kind: "timeout" }
   /** 用户没点选、直接打字发了新消息：text 是已选的答案和被关掉的题（没有就不带） */
   | { kind: "typed"; text?: string }
   /** 这一轮结束 / 被叫停 / 调用方断开：等待作废 */
@@ -116,8 +116,6 @@ export interface WaitTarget {
    * 这个人管不了这批题（群里别人的题）、或这批题已经没有待处理的，返回 undefined，等待继续。
    */
   closeOnTyped(mayClose: OwnerFilter): { text?: string } | undefined;
-  /** 现在答了几道、一共几道（超时时告诉 Agent） */
-  progress(): { answered: number; total: number };
 }
 
 interface Waiter {
@@ -163,7 +161,7 @@ export class QuestionWaits {
           resolve(outcome);
         },
       };
-      const timer = setTimeout(() => waiter.settle({ kind: "timeout", ...target.progress() }), timeoutMs);
+      const timer = setTimeout(() => waiter.settle({ kind: "timeout" }), timeoutMs);
       const onAbort = () => waiter.settle({ kind: "cancelled" });
       if (signal?.aborted) {
         onAbort();
@@ -216,7 +214,7 @@ export function formatWaitOutcome(outcome: WaitOutcome, waitSeconds: number): st
     case "answered":
       return answeredText(outcome.text);
     case "timeout":
-      return `用户 ${waitSeconds} 秒内没有答完（已答 ${outcome.answered}/${outcome.total}）。这些题仍然有效，用户之后作答，答案会在你结束本轮后作为一条消息交给你。`
+      return `用户 ${waitSeconds} 秒内没有答完。这些题仍然有效：要等本轮的题都选完、且你结束本轮后，答案才会作为一条消息交给你，答了一部分的也不会先交给你。`
         + "现在请用一句话说明在等用户选择，然后结束本轮；不要重复发题，也不要撤回。";
     case "typed":
       return [
