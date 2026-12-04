@@ -16,6 +16,8 @@ export default function QuestionStrip({ items, onAnswer, touch = false }: {
   touch?: boolean
 }) {
   const [pickedId, setPickedId] = useState<string>()
+  // 刚翻到的那一题和翻去的方向：只有它播滑入动画；新来的题、重新渲染都不播
+  const [enter, setEnter] = useState<{ id: string; dir: "next" | "prev" }>()
   const [drafts, setDrafts] = useState<QuestionDrafts>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const pending = pendingQuestions(items)
@@ -24,11 +26,15 @@ export default function QuestionStrip({ items, onAnswer, touch = false }: {
 
   const plan = planSubmit(pending, drafts)
   const clearError = (id: string) => setErrors((e) => Object.fromEntries(Object.entries(e).filter(([errorId]) => errorId !== id)))
+  const goTo = (id: string) => {
+    if (id !== current.id) setEnter({ id, dir: pending.findIndex((q) => q.id === id) < pending.indexOf(current) ? "prev" : "next" })
+    setPickedId(id)
+  }
   const submit = (submitted: QuestionDrafts) => {
     const result = planSubmit(pending, submitted)
     setErrors(result.ok ? {} : result.errors)
     if (!result.ok) {
-      setPickedId(result.firstId)
+      goTo(result.firstId)
       return
     }
     for (const { messageId, answer } of result.answers) onAnswer(messageId, answer)
@@ -37,7 +43,7 @@ export default function QuestionStrip({ items, onAnswer, touch = false }: {
     const click = clickStrip(pending, drafts, q.id, action)
     if (!click) return
     setDrafts(click.drafts)
-    setPickedId(click.cursorId)
+    goTo(click.cursorId)
     clearError(q.id)
     if (click.submit) submit(click.drafts)
   }
@@ -62,9 +68,9 @@ export default function QuestionStrip({ items, onAnswer, touch = false }: {
           {filled > 0 && <span className="text-fg-faint">已选 {filled}</span>}
         </div>
       )}
-      <div className={`overflow-y-auto ${touch ? "max-h-[35vh]" : "max-h-[40vh]"}`}>
+      <div className={`overflow-y-auto overflow-x-hidden ${touch ? "max-h-[35vh]" : "max-h-[40vh]"}`}>
         {pending.map((q) => (
-          <div key={q.id} className={q.id === current.id ? undefined : "hidden"}>
+          <div key={q.id} className={q.id !== current.id ? "hidden" : enter?.id === q.id ? `question-enter-${enter.dir}` : undefined}>
             <QuestionCard
               item={q}
               pick={draftOf(drafts, q)}

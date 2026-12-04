@@ -162,3 +162,18 @@ svg.animate-spin > * {
   transform-origin: 12px 12px;
   animation: var(--animate-spin);
 }
+
+/*
+ * 问题条翻题：新显示的那一题用 0.2 秒从翻去的方向滑入并淡入（下一题从右、上一题从左）。
+ * 非当前的题是 display:none，显示出来时动画自然重新播放；系统开了「减少动画」时不播。
+ */
+@keyframes question-enter-next {
+  from { opacity: 0; transform: translateX(14px); }
+}
+@keyframes question-enter-prev {
+  from { opacity: 0; transform: translateX(-14px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .question-enter-next { animation: question-enter-next 0.2s ease-out; }
+  .question-enter-prev { animation: question-enter-prev 0.2s ease-out; }
+}
