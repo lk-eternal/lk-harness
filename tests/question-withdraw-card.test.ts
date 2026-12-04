@@ -103,7 +103,7 @@ describe("Agent 撤回流式卡里的题", () => {
     expect(cardQuestionMap.get(messageId)?.blocks?.map((b) => b.closedNote)).toEqual([undefined, WITHDRAW_NOTE])
   })
 
-  it("撤回的题在卡上留一个灰框记录，直接写「AI 已撤回」；没撤的题还是一页", async () => {
+  it("撤回的题在卡上留一个带边框的记录，直接写「AI 已撤回」；没撤的题还是一页", async () => {
     seedLiveCard(askedInRound(FIRST, SECOND))
 
     await withdrawStreamQuestions(SESSION, ch, [2])
@@ -114,9 +114,8 @@ describe("Agent 撤回流式卡里的题", () => {
     const page = elements.find((e) => e.element_id === "q_page")!
     expect(page.tag).toBe("collapsible_panel")
     expect(JSON.stringify(page)).toContain("用哪个库？")
-    const records = elements.filter((e) => e.tag === "collapsible_panel" && e.element_id !== "q_page")
-    expect(records.map((r) => r.header.title.content)).toEqual([`要不要加测试？　→　${WITHDRAW_NOTE}`])
-    expect(records.map((r) => r.elements[0].content)).toEqual([`<font color='grey'>要不要加测试？</font>　→　${WITHDRAW_NOTE}`])
+    const records = elements.filter((e) => e.tag === "interactive_container")
+    expect(records.map((r) => r.elements.map((row: El) => row.text.content))).toEqual([[`<font color='grey'>要不要加测试？</font>　→　${WITHDRAW_NOTE}`]])
   })
 
   it("撤掉没选的那道，其余已选的答案不再被它卡住：这一轮结束就交出，汇总里没有被撤的题", async () => {

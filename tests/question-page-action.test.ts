@@ -163,14 +163,16 @@ describe("流式卡：单选", () => {
     expect(queued()).toEqual([])
   })
 
-  it("最后一题点选项：直接把几题一起交，不用再点提交，卡上换成一个灰框记录", async () => {
+  it("最后一题点选项：直接把几题一起交，不用再点提交，卡上换成一个带边框的记录（两道题合在一个框里）", async () => {
     const { messageId, state } = seedLiveCard([Q1, Q3])
     await qp(messageId, "pick", { b: "q1", n: 2, i: 0 })
     const done = await qp(messageId, "pick", { b: "q3", n: 2, i: 1 })
 
     expect(state.questionBlocks.map((b: El) => b.answered)).toEqual(["甲", "不要"])
     expect(chosenLetters(done.card.data)).toEqual([])
-    expect(nodesIn(done.card.data, "collapsible_panel").filter((p) => String(p.header?.title?.content).includes("道题"))).toHaveLength(1)
+    const records = nodesIn(done.card.data, "interactive_container").filter((c) => c.has_border === true)
+    expect(records).toHaveLength(1)
+    expect(records[0].elements).toHaveLength(2)
     expect(done.toast).toMatchObject({ type: "success", content: `已提交 2 道题${WAIT_SUFFIX}` })
     expect(textOf(done.card.data)).toContain("　→　甲")
     expect(textOf(done.card.data)).toContain("　→　不要")
@@ -523,7 +525,7 @@ describe("重启后点翻页版的卡（卡不在内存里）：草稿记在登�
     expect(cardQuestionMap.get(messageId)!.blocks![0].draft).toMatchObject({ picked: ["运维"] })
   })
 
-  it("提交：整页换成各题的记录（一个收起的灰框、展开一题一行），把答案交给 Agent，登记摘掉", async () => {
+  it("提交：整页换成各题的记录（一个带边框的框、一题一行），把答案交给 Agent，登记摘掉", async () => {
     const { messageId, cardId } = seedRestored([Q1, Q3])
     await qp(messageId, "pick", { b: "q1", n: 2, i: 0 })
     sender.replaceCardElement.mockClear()
@@ -536,11 +538,13 @@ describe("重启后点翻页版的卡（卡不在内存里）：草稿记在登�
     const [id, elementId, element] = replaced()[0]
     expect([id, elementId]).toEqual([cardId, "q_page"])
     expect(element).toMatchObject({
-      tag: "collapsible_panel",
+      tag: "interactive_container",
       element_id: "q_page",
-      expanded: false,
-      header: { title: { content: "2 道题" } },
-      elements: [{ content: "<font color='grey'>用哪个库？</font>　→　甲\n<font color='grey'>要不要加测试？</font>　→　不要" }],
+      has_border: true,
+      elements: [
+        { text: { content: "<font color='grey'>用哪个库？</font>　→　甲" } },
+        { text: { content: "<font color='grey'>要不要加测试？</font>　→　不要" } },
+      ],
     })
     expect(queued()).toEqual(["问题 1：用哪个库？\n回答：甲\n\n问题 2：要不要加测试？\n回答：不要"])
     expect(cardQuestionMap.has(messageId)).toBe(false)

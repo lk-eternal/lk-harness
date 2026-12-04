@@ -1385,9 +1385,11 @@ export class LarkSender {
     return LarkSender.buildQuestionPanel(eid, "❓ 待选择", elements, true);
   }
 
+  /** 题的记录每行前面的图标，对应应用内聊天流里记录前的问号气泡 */
+  private static readonly QUESTION_RECORD_ICON = "help_outlined";
+
   /**
-   * 答完（或被关闭）的题留下的记录：几道题合成一个灰框、默认收起，展开后一题一行。
-   * 一道题时标题是「题干 → 回答」，几道题时标题只写题数，不重复展开后的内容。
+   * 答完（或被关闭）的题留下的记录：几道题合成一个带边框的框，不折叠、没有标题，一题一行：问号图标 + 题干 → 回答。
    * 题干和回答都压成一行、截短，免得把卡撑大。重启后把整页就地换成记录时也用它（就地替换只能一个组件换一个组件）。
    */
   static buildQuestionRecordsElement(elementId: string, rows: Array<{ title: string; answer: string }>): Record<string, unknown> {
@@ -1395,15 +1397,23 @@ export class LarkSender {
       const t = s.replace(/\s*\n\s*/g, " ").trim();
       return t.length > max ? `${t.slice(0, max)}…` : t;
     };
-    const header = rows.length === 1
-      ? `${oneLine(rows[0].title, 24)}　→　${oneLine(rows[0].answer, 40)}`
-      : `${rows.length} 道题`;
-    const lines = {
-      tag: "markdown",
-      element_id: `${elementId}_md`.slice(0, 20),
-      content: rows.map((r) => `<font color='grey'>${oneLine(r.title, 40)}</font>　→　${oneLine(r.answer, 200)}`).join("\n"),
+    return {
+      tag: "interactive_container",
+      element_id: elementId,
+      has_border: true,
+      border_color: "grey",
+      corner_radius: "5px",
+      padding: "8px 8px 8px 8px",
+      elements: rows.map((r) => ({
+        tag: "div",
+        icon: { tag: "standard_icon", token: LarkSender.QUESTION_RECORD_ICON, color: "grey" },
+        text: {
+          tag: "lark_md",
+          content: `<font color='grey'>${oneLine(r.title, 40)}</font>　→　${oneLine(r.answer, 200)}`,
+          text_size: "notation",
+        },
+      })),
     };
-    return LarkSender.buildQuestionPanel(elementId, header, [lines], false);
   }
 
   /** 独立的题卡（不在流式卡里）：会话横幅 + 一页 */

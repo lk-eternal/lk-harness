@@ -116,13 +116,13 @@ const typed = (messageId: string, text: string, blockId?: string) =>
 const submitForm = (messageId: string, blockId: string, formValue: El, kind = "question_submit") =>
   act(messageId, { kind, sk: SESSION, blockId }, { formValue })
 
-/** 最近一次整卡刷新里，某道题答完后留下的灰框记录里展开后的那一行文字 */
+/** 最近一次整卡刷新里，某道题答完后留下的记录框里那一行文字 */
 function recordOnLiveCard(blockId: string): string {
   const calls = sender.updateStreamingCard.mock.calls as unknown as [string, El][]
   const card = calls.at(-1)?.[1]
-  const record = nodesIn(card, "collapsible_panel").find((m) => m.element_id === elementIdOf(blockId))
+  const record = nodesIn(card, "interactive_container").find((m) => m.element_id === elementIdOf(blockId))
   if (!record) throw new Error(`整卡里没有题 ${blockId} 的记录`)
-  return record.elements[0].content
+  return record.elements[0].text.content
 }
 const replaced = () => sender.replaceCardElement.mock.calls as unknown as [string, string, El, number][]
 
@@ -153,16 +153,16 @@ describe("卡片结构：流式卡里的题（作答后的样子）", () => {
   it("答完 / 关闭后：两个出口都没有了", () => {
     for (const over of [{ answered: "A" }, { answered: SKIP_ANSWER }, { answered: "自己写的" }, { closedNote: "问题已关闭" }]) {
       const els = render([open(over)])
-      expect(nodesIn(els, "interactive_container")).toEqual([])
+      expect(nodesIn(els, "interactive_container").filter((c) => c.behaviors)).toEqual([])
       expect(nodesIn(els, "input")).toEqual([])
     }
   })
 
-  it("作答后留下一个灰框，展开是一行「题干 → 回答」：点选项 / 跳过 / 手动输入各写各的，关闭写关闭原因", () => {
+  it("作答后留下一个带边框的框，里面是一行「题干 → 回答」：点选项 / 跳过 / 手动输入各写各的，关闭写关闭原因", () => {
     const recordOf = (over: El) => {
       const els = render([open(over)])
       expect(els).toHaveLength(1)
-      return els[0].elements[0].content
+      return els[0].elements[0].text.content
     }
     const stem = "<font color='grey'>用哪个库？</font>　→　"
     expect(recordOf({ answered: "A" })).toBe(`${stem}A`)
@@ -176,7 +176,7 @@ describe("卡片结构：流式卡里的题（作答后的样子）", () => {
   it("手动输入的文字压成一行、截短，免得把卡撑大", () => {
     const long = `第一行\n第二行${"字".repeat(500)}`
     const [record] = render([open({ answered: long })])
-    const content: string = record.elements[0].content
+    const content: string = record.elements[0].text.content
     expect(content.startsWith("<font color='grey'>用哪个库？</font>　→　第一行 第二行")).toBe(true)
     expect(content).not.toContain("\n")
     expect(content.length).toBeLessThan(260)

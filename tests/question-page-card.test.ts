@@ -53,9 +53,10 @@ function elementIdsIn(card: unknown): string[] {
 /** 页（根节点上的灰框面板）和它里面从上到下的组件 */
 const pageOf = (els: El[]) => els.find((e) => e.element_id === "q_page")!
 const innerOf = (els: El[]) => pageOf(els).elements as El[]
-/** 记录的灰框：标题一行、默认收起，展开后是各题的完整一行 */
+/** 灰框面板的标题（页的标题） */
 const recordHeader = (el: El) => el.header.title.content as string
-const recordLines = (el: El) => el.elements[0].content as string
+/** 记录的框：带边框的容器，一题一行（问号图标 + 题干 → 回答），这里取各行的文字 */
+const recordLines = (el: El) => (el.elements as El[]).map((row) => row.text.content as string)
 const byId = (els: El[], suffix: string) => innerOf(els).find((e) => e.element_id === `q_page_${suffix}`)
 const buttonLabels = (node: unknown) => nodesIn(node, "button").map((b) => b.text.content)
 
@@ -190,59 +191,53 @@ describe("流式卡里未决的题：一页一道", () => {
   })
 })
 
-describe("已答 / 已关闭的题：原位一个灰框记录", () => {
-  it("已答、已关闭的题夹在中间：页画在第一道未决题的位置，其余未决题并进页，已答 / 已关闭的各留一个灰框", () => {
+describe("已答 / 已关闭的题：原位一个带边框的记录", () => {
+  it("已答、已关闭的题夹在中间：页画在第一道未决题的位置，其余未决题并进页，已答 / 已关闭的各留一个框", () => {
     const { els } = render([
       open("q1", { answered: "方案甲" }),
       open("q2"),
       open("q3", { closedNote: "问题已关闭" }),
       open("q4"),
     ])
-    expect(els.map((e) => e.tag)).toEqual(["collapsible_panel", "collapsible_panel", "collapsible_panel"])
+    expect(els.map((e) => e.tag)).toEqual(["interactive_container", "collapsible_panel", "interactive_container"])
     const [answered, page, closed] = els
-    expect(recordHeader(answered)).toBe("q1 怎么选？　→　方案甲")
-    expect(recordLines(answered)).toBe("<font color='grey'>q1 怎么选？</font>　→　方案甲")
-    expect(recordHeader(closed)).toBe("q3 怎么选？　→　问题已关闭")
-    expect(recordLines(closed)).toBe("<font color='grey'>q3 怎么选？</font>　→　问题已关闭")
+    expect(recordLines(answered)).toEqual(["<font color='grey'>q1 怎么选？</font>　→　方案甲"])
+    expect(recordLines(closed)).toEqual(["<font color='grey'>q3 怎么选？</font>　→　问题已关闭"])
     expect(page.element_id).toBe("q_page")
     // 页里只有两道未决题：页码 1/2，回调值里 n=2
     expect(nodesIn(page, "markdown")[0].content).toContain("1/2")
     expect(nodesIn(page, "button")[0].behaviors[0].value).toMatchObject({ b: "q2", n: 2 })
   })
 
-  it("题都答完 / 关闭后：没有页，没有任何交互组件，紧挨着的几题合成一个默认收起的灰框，标题只写题数，展开一题一行", () => {
+  it("题都答完 / 关闭后：没有页，没有任何交互组件，紧挨着的几题合成一个带边框、不折叠、没有标题的框，一题一行，每行前有问号图标", () => {
     const { els } = render([open("q1", { answered: "方案乙" }), open("q2", { closedNote: "问题已关闭" }), open("q3", { answered: SKIP_ANSWER })])
-    for (const tag of ["button", "checker", "input", "form", "column_set"]) expect(nodesIn(els, tag)).toEqual([])
+    for (const tag of ["button", "checker", "input", "form", "column_set", "collapsible_panel"]) expect(nodesIn(els, tag)).toEqual([])
     expect(els).toHaveLength(1)
-    expect(els[0]).toMatchObject({ tag: "collapsible_panel", expanded: false, border: { color: "grey", corner_radius: "5px" } })
-    expect(recordHeader(els[0])).toBe("3 道题")
-    expect(recordLines(els[0])).toBe([
+    expect(els[0]).toMatchObject({ tag: "interactive_container", has_border: true, border_color: "grey", corner_radius: "5px" })
+    expect(els[0].header).toBeUndefined()
+    expect(recordLines(els[0])).toEqual([
       "<font color='grey'>q1 怎么选？</font>　→　方案乙",
       "<font color='grey'>q2 怎么选？</font>　→　问题已关闭",
       "<font color='grey'>q3 怎么选？</font>　→　已跳过",
-    ].join("\n"))
+    ])
+    expect(nodesIn(els, "standard_icon")).toHaveLength(3)
   })
 
-  it("只有一道题答完：标题是「题干 → 回答」", () => {
+  it("只有一道题答完：一个框里一行「题干 → 回答」，不写题数", () => {
     const { els } = render([open("q1", { answered: "方案乙" })])
     expect(els).toHaveLength(1)
-    expect(recordHeader(els[0])).toBe("q1 怎么选？　→　方案乙")
+    expect(recordLines(els[0])).toEqual(["<font color='grey'>q1 怎么选？</font>　→　方案乙"])
   })
 
-  it("跳过的题写「已跳过」；标题和展开后的内容都压成一行并截短，标题更短", () => {
+  it("跳过的题写「已跳过」；题干和回答都压成一行并截短", () => {
     const skipped = render([open("q1", { answered: SKIP_ANSWER })])
-    expect(recordHeader(skipped.els[0])).toContain("→　已跳过")
-    expect(recordLines(skipped.els[0])).toContain("→　已跳过")
+    expect(recordLines(skipped.els[0])).toEqual(["<font color='grey'>q1 怎么选？</font>　→　已跳过"])
 
     const long = render([open("q1", { text: `第一行\n${"很长的题干".repeat(20)}`, answered: `${"答".repeat(300)}` })])
-    const header = recordHeader(long.els[0])
-    const lines = recordLines(long.els[0])
-    for (const text of [header, lines]) {
-      expect(text).not.toContain("\n")
-      expect(text).toContain("…")
-    }
-    expect(header.length).toBeLessThan(80)
-    expect(lines.length).toBeLessThan(300)
+    const [line] = recordLines(long.els[0])
+    expect(line).not.toContain("\n")
+    expect(line).toContain("…")
+    expect(line.length).toBeLessThan(300)
   })
 })
 
