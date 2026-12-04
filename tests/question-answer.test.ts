@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { SKIP_ANSWER, answerKind, choosePick, isSkipAnswer, pickFromAnswer, readFormAnswer, resolveAnswer, toggleSkip, type QuestionPick } from "../src/shared/question-answer"
+import { SKIP_ANSWER, answerKind, isSkipAnswer, pickFromAnswer, readFormAnswer, resolveAnswer } from "../src/shared/question-answer"
 import { checkerFieldName, joinChoices, manualFieldName, skipFieldName } from "../src/shared/question-multi"
 
 describe("answerKind", () => {
@@ -28,56 +28,6 @@ describe("answerKind", () => {
     expect(isSkipAnswer("跳过")).toBe(false)
     expect(isSkipAnswer(undefined)).toBe(false)
     expect(isSkipAnswer("")).toBe(false)
-  })
-})
-
-describe("choosePick / toggleSkip：点的那一下就处理好互斥", () => {
-  const single = { options: ["甲", "乙", "丙"] }
-  const multi = { options: ["甲", "乙", "丙"], multi: true }
-  const blank: QuestionPick = { picked: [], skip: false, manual: "" }
-
-  it("单选：点一项就是选中它，换一项会替换，再点同一项取消", () => {
-    const first = choosePick(single, blank, "乙")
-    expect(first.picked).toEqual(["乙"])
-    expect(choosePick(single, first, "丙").picked).toEqual(["丙"])
-    expect(choosePick(single, first, "乙").picked).toEqual([])
-  })
-
-  it("多选：点一项勾上，再点取消，结果按题目顺序", () => {
-    let pick = choosePick(multi, blank, "丙")
-    pick = choosePick(multi, pick, "甲")
-    expect(pick.picked).toEqual(["甲", "丙"])
-    expect(choosePick(multi, pick, "甲").picked).toEqual(["丙"])
-  })
-
-  it("选了选项就不再是「跳过」，手动输入的字不动", () => {
-    const skipped: QuestionPick = { picked: [], skip: true, manual: "备注" }
-    for (const question of [single, multi]) {
-      expect(choosePick(question, skipped, "甲")).toEqual({ picked: ["甲"], skip: false, manual: "备注" })
-    }
-  })
-
-  it("不在选项里的内容：草稿原样不动", () => {
-    const pick: QuestionPick = { ...blank, picked: ["甲"] }
-    expect(choosePick(single, pick, "不存在")).toBe(pick)
-  })
-
-  it("点「跳过」：清掉已选的选项，再点取消，手动输入的字不动", () => {
-    const skipped = toggleSkip({ picked: ["甲", "乙"], skip: false, manual: "字" })
-    expect(skipped).toEqual({ picked: [], skip: true, manual: "字" })
-    expect(toggleSkip(skipped)).toEqual({ picked: [], skip: false, manual: "字" })
-  })
-
-  it("不管怎么点：不会出现「选项和跳过一起」，单选也不会出现多项", () => {
-    const actions = [...single.options, "跳过"]
-    const walk = (question: { options: readonly string[]; multi?: boolean }, pick: QuestionPick, depth: number) => {
-      expect(pick.skip && pick.picked.length > 0).toBe(false)
-      if (!question.multi) expect(pick.picked.length).toBeLessThanOrEqual(1)
-      if (depth === 0) return
-      for (const action of actions) walk(question, action === "跳过" ? toggleSkip(pick) : choosePick(question, pick, action), depth - 1)
-    }
-    walk(single, blank, 5)
-    walk(multi, blank, 5)
   })
 })
 

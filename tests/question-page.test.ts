@@ -14,6 +14,7 @@ import {
   pickOption,
   pickSkip,
   toggleManualOpen,
+  type QuestionPageDraft,
 } from "../src/shared/question-page.js"
 
 const OPTIONS = ["甲", "乙", "丙"]
@@ -73,6 +74,18 @@ describe("pickSkip / pickManual / toggleManualOpen", () => {
     const opened = toggleManualOpen(d)
     expect(opened).toEqual({ ...d, manualOpen: true })
     expect(toggleManualOpen(opened)).toEqual(d)
+  })
+
+  it("不管怎么点选项和跳过：不会出现「选项和跳过一起」，单选也不会出现多项", () => {
+    const actions = [...OPTIONS, "跳过"]
+    const walk = (question: { options: readonly string[]; multi?: boolean }, draft: QuestionPageDraft, depth: number) => {
+      expect(draft.skip && draft.picked.length > 0).toBe(false)
+      if (!question.multi) expect(draft.picked.length).toBeLessThanOrEqual(1)
+      if (depth === 0) return
+      for (const action of actions) walk(question, action === "跳过" ? pickSkip() : pickOption(question, draft, action), depth - 1)
+    }
+    walk(single, emptyPageDraft(), 5)
+    walk(multi, emptyPageDraft(), 5)
   })
 })
 

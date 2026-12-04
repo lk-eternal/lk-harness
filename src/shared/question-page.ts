@@ -3,8 +3,8 @@
 // 记下草稿，后面还有题就翻过去，最后一题答完直接提交。多选的勾选只记下，离开本页（上一题 / 下一题 / 跳过 / 提交）才算答完。
 // 草稿存在 daemon 里，任何一次整卡刷新都按草稿画回，选过的内容不会丢。
 
-import { choosePick } from "./question-answer.js"
 import type { QuestionPick } from "./question-answer.js"
+import { toggleChoice } from "./question-multi.js"
 
 /** 一道题在卡上的草稿：选了哪些选项、是否跳过、手动输入的文字，加上手动输入框是否展开 */
 export interface QuestionPageDraft extends QuestionPick {
@@ -26,7 +26,7 @@ interface PageQuestion {
  */
 export function pickOption(question: PageQuestion, draft: QuestionPageDraft, option: string): QuestionPageDraft {
   if (!question.options.includes(option)) return draft
-  const picked = question.multi ? choosePick(question, draft, option).picked : [option]
+  const picked = question.multi ? toggleChoice(question.options, draft.picked, option) : [option]
   return { ...draft, picked, skip: false, manual: "" }
 }
 

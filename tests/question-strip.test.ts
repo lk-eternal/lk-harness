@@ -5,7 +5,7 @@ import ChatItemList from "../src/renderer/components/chat/ChatItemList"
 import QuestionStrip from "../src/renderer/components/chat/QuestionStrip"
 import { QuestionRecord } from "../src/renderer/components/chat/ItemViews"
 import {
-  currentQuestion, draftOf, editDraft, isFilled, neighborQuestion, planSubmit, questionRecordParts, type QuestionDrafts,
+  clickStrip, currentQuestion, draftOf, editDraft, isFilled, planSubmit, questionRecordParts, type QuestionDrafts,
 } from "../src/renderer/components/chat/question-strip"
 import MobileItemList from "../src/mobile/MobileItems"
 import { SKIP_ANSWER } from "../src/shared/question-answer"
@@ -56,14 +56,6 @@ describe("问题条：当前题和翻页", () => {
     expect(currentQuestion([held("a"), held("b")], undefined)?.id).toBe("a")
     expect(currentQuestion([], undefined)).toBeUndefined()
   })
-
-  it("上一题 / 下一题：到头了不绕圈", () => {
-    expect(neighborQuestion(pending, "b", -1)?.id).toBe("a")
-    expect(neighborQuestion(pending, "b", 1)?.id).toBe("c")
-    expect(neighborQuestion(pending, "a", -1)).toBeUndefined()
-    expect(neighborQuestion(pending, "c", 1)).toBeUndefined()
-    expect(neighborQuestion(pending, "none", 1)).toBeUndefined()
-  })
 })
 
 describe("问题条的草稿：勾选、跳过、输入只改本地，提交前随便改", () => {
@@ -71,17 +63,18 @@ describe("问题条的草稿：勾选、跳过、输入只改本地，提交前�
   const none: QuestionDrafts = {}
 
   it("没改过：没作答的题是空白，已提交的题从已有的作答值还原", () => {
-    expect(draftOf(none, q("a"))).toEqual({ picked: [], skip: false, manual: "" })
-    expect(draftOf(none, held("a"))).toEqual({ picked: ["甲"], skip: false, manual: "" })
+    expect(draftOf(none, q("a"))).toEqual({ picked: [], skip: false, manual: "", manualOpen: false })
+    expect(draftOf(none, held("a"))).toEqual({ picked: ["甲"], skip: false, manual: "", manualOpen: false })
     expect(draftOf(none, q("a", { answered: SKIP_ANSWER, held: true }))).toMatchObject({ skip: true })
-    expect(draftOf(none, q("a", { answered: "都不是", held: true }))).toMatchObject({ manual: "都不是" })
+    // 自己写的回答还原出来，输入框是开着的
+    expect(draftOf(none, q("a", { answered: "都不是", held: true }))).toMatchObject({ manual: "都不是", manualOpen: true })
   })
 
   it("改一部分：其余保持，各题的草稿互不影响", () => {
     const d1 = editDraft(none, multi("a"), { picked: ["甲", "丙"] })
     const d2 = editDraft(d1, multi("a"), { manual: "补一句" })
     expect(draftOf(d2, multi("a"))).toMatchObject({ picked: ["甲", "丙"], skip: false, manual: "补一句" })
-    expect(draftOf(d2, multi("b"))).toEqual({ picked: [], skip: false, manual: "" })
+    expect(draftOf(d2, multi("b"))).toEqual({ picked: [], skip: false, manual: "", manualOpen: false })
   })
 
   it("作答值变了（提交后更新、另一端改了）：之前的草稿作废，从新的作答值还原", () => {
@@ -103,6 +96,80 @@ describe("问题条的草稿：勾选、跳过、输入只改本地，提交前�
     expect(isFilled({ picked: ["甲"], skip: false, manual: "" })).toBe(true)
     expect(isFilled({ picked: [], skip: true, manual: "" })).toBe(true)
     expect(isFilled({ picked: [], skip: false, manual: "写了" })).toBe(true)
+  })
+})
+
+describe("问题条的点击：规则和飞书问题卡是同一份", () => {
+  const multi = (id: string) => q(id, { multi: true, options: ["甲", "乙", "丙"] })
+  const pick = (i: number) => ({ a: "pick" as const, i })
+  const a = q("a")
+  const three = [a, q("b"), q("c")]
+
+  it("单选点选项：记下这题的选择，翻到下一题，还不提交", () => {
+    const click = clickStrip(three, {}, "a", pick(1))
+    expect(click).toMatchObject({ cursorId: "b", submit: false })
+    expect(draftOf(click!.drafts, a)).toMatchObject({ picked: ["乙"], skip: false })
+  })
+
+  it("点「跳过」：这题记为跳过，翻到下一题", () => {
+    const click = clickStrip(three, {}, "a", { a: "skip" })
+    expect(click).toMatchObject({ cursorId: "b", submit: false })
+    expect(draftOf(click!.drafts, a)).toMatchObject({ picked: [], skip: true })
+  })
+
+  it("手动输入发送：文字（去掉两端空白）记下并翻页；空的不记也不翻页", () => {
+    const sent = clickStrip(three, {}, "a", { a: "say", text: "  自己写  " })
+    expect(sent).toMatchObject({ cursorId: "b", submit: false })
+    expect(draftOf(sent!.drafts, a)).toMatchObject({ manual: "自己写", manualOpen: true })
+    const blank = clickStrip(three, {}, "a", { a: "say", text: "  " })
+    expect(blank).toMatchObject({ cursorId: "a", submit: false })
+    expect(draftOf(blank!.drafts, a)).toEqual(draftOf({}, a))
+  })
+
+  it("最后一题：单选点选项、点跳过、手动输入发送都直接提交，停在这题", () => {
+    expect(clickStrip(three, {}, "c", pick(0))).toMatchObject({ cursorId: "c", submit: true })
+    expect(clickStrip(three, {}, "c", { a: "skip" })).toMatchObject({ cursorId: "c", submit: true })
+    expect(clickStrip(three, {}, "c", { a: "say", text: "自己写" })).toMatchObject({ cursorId: "c", submit: true })
+  })
+
+  it("只有一道单选题：点一下就提交", () => {
+    expect(clickStrip([a], {}, "a", pick(0))).toMatchObject({ cursorId: "a", submit: true })
+  })
+
+  it("多选勾选：只记下，不翻页不提交；再点同一项取消", () => {
+    const m = multi("a")
+    const pending = [m, q("b")]
+    const first = clickStrip(pending, {}, "a", pick(0))
+    expect(first).toMatchObject({ cursorId: "a", submit: false })
+    const second = clickStrip(pending, first!.drafts, "a", pick(2))
+    expect(second).toMatchObject({ cursorId: "a", submit: false })
+    expect(draftOf(second!.drafts, m).picked).toEqual(["甲", "丙"])
+    expect(draftOf(clickStrip(pending, second!.drafts, "a", pick(0))!.drafts, m).picked).toEqual(["丙"])
+  })
+
+  it("上一题 / 下一题只动当前题，不提交；到头了停在原地", () => {
+    expect(clickStrip(three, {}, "b", { a: "prev" })).toMatchObject({ cursorId: "a", submit: false })
+    expect(clickStrip(three, {}, "b", { a: "next" })).toMatchObject({ cursorId: "c", submit: false })
+    expect(clickStrip(three, {}, "a", { a: "prev" })?.cursorId).toBe("a")
+    expect(clickStrip(three, {}, "c", { a: "next" })?.cursorId).toBe("c")
+  })
+
+  it("点「提交」：要提交，停在这题，勾选保留", () => {
+    const m = multi("a")
+    const drafts = clickStrip([m], {}, "a", pick(1))!.drafts
+    const click = clickStrip([m], drafts, "a", { a: "submit" })
+    expect(click).toMatchObject({ cursorId: "a", submit: true })
+    expect(draftOf(click!.drafts, m).picked).toEqual(["乙"])
+  })
+
+  it("回看已选的单选题再点同一项：仍是选中，不会被取消", () => {
+    const first = clickStrip(three, {}, "a", pick(0))!
+    const again = clickStrip(three, first.drafts, "a", pick(0))!
+    expect(draftOf(again.drafts, a).picked).toEqual(["甲"])
+  })
+
+  it("点的那题不在待答里（已交出、已关闭）：什么都不做", () => {
+    expect(clickStrip(three, {}, "gone", pick(0))).toBeUndefined()
   })
 })
 
@@ -170,12 +237,12 @@ describe("问题条渲染", () => {
     expect(render([delivered("a"), closed("b")])).toBe("")
   })
 
-  it("只有一道：画出题干和选项，没有「第几题」和翻页按钮", () => {
+  it("只有一道单选：画出题干和选项，没有「第几题」，也没有翻页和提交按钮（点一下就交）", () => {
     const html = render([q("a")])
     expect(html).toContain("题目a")
     expect(html).toContain("甲")
     expect(html).not.toContain("题</span>")
-    expect(html).not.toContain('title="上一题"')
+    for (const label of ["上一题", "下一题", "提交", "更新选择"]) expect(html).not.toContain(`>${label}<`)
   })
 
   it("已交出的题不进问题条", () => {
@@ -190,18 +257,33 @@ describe("问题条渲染", () => {
     expect(html).toContain("已选 1")
   })
 
-  it("一个提交按钮在问题条最底下，卡片里没有各自的提交；单选题的选项是单选钮", () => {
-    const html = render([q("a"), q("b"), q("c")])
-    expect(html.match(/>提交</g)).toHaveLength(1)
-    expect(html.lastIndexOf(">提交<")).toBeGreaterThan(html.lastIndexOf("题目c"))
-    // 每题两个选项是单选钮，加一个「跳过」勾选框
-    expect(html.match(/role="radio"/g)).toHaveLength(6)
-    expect(html.match(/role="checkbox"/g)).toHaveLength(3)
+  it("翻页按钮同飞书：第一题只有「下一题」，中间「上一题」「下一题」，最后「上一题」「提交」", () => {
+    const labels = (html: string) => ["上一题", "下一题", "提交"].filter((label) => html.includes(`>${label}<`))
+    expect(labels(render([q("a"), q("b"), q("c")]))).toEqual(["下一题"])
+    expect(labels(render([held("a"), q("b"), q("c")]))).toEqual(["上一题", "下一题"])
+    expect(labels(render([held("a"), held("b"), q("c")]))).toEqual(["上一题", "提交"])
   })
 
-  it("还没选就能提交（没选的按跳过）；全是已提交的题时按钮叫「更新选择」，没改过点不了", () => {
-    expect(render([q("a")])).not.toMatch(/disabled=""[^>]*>提交</)
-    const waiting = render([held("a"), held("b")])
+  it("翻页按钮在题目下面，不在右上角；没有常驻的说明文字", () => {
+    const html = render([q("a"), q("b"), q("c")])
+    expect(html.lastIndexOf(">下一题<")).toBeGreaterThan(html.lastIndexOf("题目c"))
+    expect(html).not.toContain('title="上一题"')
+    expect(html).not.toContain("提交前可随意修改")
+  })
+
+  it("单选题的选项是单选钮；「跳过」是文字按钮，不是勾选框", () => {
+    const html = render([q("a"), q("b"), q("c")])
+    expect(html.match(/role="radio"/g)).toHaveLength(6)
+    expect(html).not.toContain('role="checkbox"')
+  })
+
+  it("只有一道多选：只有「提交」，没选也能提交（按跳过）；已提交的叫「更新选择」，没改过点不了", () => {
+    const multi = (over: Partial<AppChatQuestionItem> = {}) => q("a", { multi: true, options: ["甲", "乙", "丙"], ...over })
+    const fresh = render([multi()])
+    expect(fresh).toContain(">提交<")
+    expect(fresh).not.toContain(">上一题<")
+    expect(fresh).not.toMatch(/<button[^>]*disabled=""[^>]*>提交</)
+    const waiting = render([multi({ answered: "甲", held: true })])
     expect(waiting).toContain(">更新选择<")
     expect(waiting).toMatch(/<button[^>]*disabled=""[^>]*>更新选择</)
     expect(waiting).not.toContain(">提交<")
@@ -219,14 +301,6 @@ describe("问题条渲染", () => {
     expect(html.match(/class="hidden"/g)).toHaveLength(2)
   })
 
-  it("翻页按钮：在第一道时上一题禁用，在中间两个都可用", () => {
-    const first = render([q("a"), q("b")])
-    expect(first).toMatch(/title="上一题"[^>]*disabled=""/)
-    expect(first).not.toMatch(/title="下一题"[^>]*disabled=""/)
-    const middle = render([held("a"), q("b"), q("c")])
-    expect(middle).not.toMatch(/title="上一题"[^>]*disabled=""/)
-    expect(middle).not.toMatch(/title="下一题"[^>]*disabled=""/)
-  })
 })
 
 describe("聊天流里的问题记录", () => {

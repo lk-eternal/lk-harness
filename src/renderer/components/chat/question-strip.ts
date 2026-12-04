@@ -1,5 +1,6 @@
 import type { AppChatQuestionItem } from "../../../shared/app-chat-types"
 import { pickFromAnswer, resolveAnswer, type QuestionPick } from "../../../shared/question-answer"
+import { applyPageAction, type PageAction, type QuestionPageDraft } from "../../../shared/question-page"
 
 /**
  * 问题条当前显示哪一道。
@@ -12,20 +13,23 @@ export function currentQuestion(pending: readonly AppChatQuestionItem[], pickedI
 /**
  * 问题条里一道待答题的草稿。base 是写下它时这道题已有的作答值：
  * 作答值变了（提交后更新、另一端改了），草稿作废，重新从作答值还原。
+ * 草稿的形状和飞书问题卡的一样（含手动输入框是否展开），点击规则也共用（见 clickStrip）。
  */
-export interface QuestionDraft extends QuestionPick {
+export interface QuestionDraft extends QuestionPageDraft {
   base: string | undefined
 }
 export type QuestionDrafts = Readonly<Record<string, QuestionDraft>>
 
-/** 这道题现在的草稿：用户改过且作答值没变就是改的那份，否则从已有的作答值还原（没作答是空白） */
-export function draftOf(drafts: QuestionDrafts, q: AppChatQuestionItem): QuestionPick {
+/** 这道题现在的草稿：用户改过且作答值没变就是改的那份，否则从已有的作答值还原（没作答是空白；自己写的回答还原后输入框是开着的） */
+export function draftOf(drafts: QuestionDrafts, q: AppChatQuestionItem): QuestionPageDraft {
   const draft = drafts[q.id]
-  return draft && draft.base === q.answered ? draft : pickFromAnswer(q, q.answered)
+  if (draft && draft.base === q.answered) return draft
+  const pick = pickFromAnswer(q, q.answered)
+  return { ...pick, manualOpen: pick.manual !== "" }
 }
 
 /** 改这道题草稿的一部分 */
-export function editDraft(drafts: QuestionDrafts, q: AppChatQuestionItem, change: Partial<QuestionPick>): QuestionDrafts {
+export function editDraft(drafts: QuestionDrafts, q: AppChatQuestionItem, change: Partial<QuestionPageDraft>): QuestionDrafts {
   return { ...drafts, [q.id]: { ...draftOf(drafts, q), ...change, base: q.answered } }
 }
 
@@ -55,10 +59,29 @@ export function planSubmit(pending: readonly AppChatQuestionItem[], drafts: Ques
   return firstId === undefined ? { ok: true, answers } : { ok: false, errors, firstId }
 }
 
-/** 上一道（delta=-1）/ 下一道（delta=1）；到头了返回 undefined，不绕圈 */
-export function neighborQuestion(pending: readonly AppChatQuestionItem[], currentId: string, delta: 1 | -1): AppChatQuestionItem | undefined {
-  const at = pending.findIndex((q) => q.id === currentId)
-  return at < 0 ? undefined : pending[at + delta]
+/** 点了问题条里的一个控件之后：新的草稿、翻到哪一题、要不要提交 */
+export interface StripClick {
+  drafts: QuestionDrafts
+  cursorId: string
+  submit: boolean
+}
+
+/**
+ * 点问题条里的一个控件会怎样：单选点选项、点「跳过」、手动输入发送都算这道题答完，后面还有题就翻过去，最后一题直接提交；
+ * 多选勾选只记下。规则和飞书问题卡是同一份（applyPageAction），两端不会各走各的。
+ * currentId 是点的那一题；它不在待答里（已交出、已关闭）返回 undefined。
+ */
+export function clickStrip(
+  pending: readonly AppChatQuestionItem[],
+  drafts: QuestionDrafts,
+  currentId: string,
+  action: PageAction,
+): StripClick | undefined {
+  const current = pending.find((q) => q.id === currentId)
+  const pages = pending.map((q) => ({ id: q.id, options: q.options, multi: q.multi, draft: draftOf(drafts, q) }))
+  const click = applyPageAction(pages, currentId, action)
+  if (!current || !click) return undefined
+  return { drafts: editDraft(drafts, current, click.draft), cursorId: click.cursorId, submit: click.submit }
 }
 
 export { questionRecordParts } from "../../../shared/question-answer"

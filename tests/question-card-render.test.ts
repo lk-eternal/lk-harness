@@ -3,34 +3,36 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { QuestionCard } from "../src/renderer/components/chat/ItemViews"
 import type { AppChatQuestionItem } from "../src/shared/app-chat-types"
-import type { QuestionPick } from "../src/shared/question-answer"
+import type { QuestionPageDraft } from "../src/shared/question-page"
 
 const base: AppChatQuestionItem = {
   kind: "question", id: "q1", messageId: "q1", ts: 1, text: "用哪个库？", options: ["A", "B", "C"],
 }
-const blank: QuestionPick = { picked: [], skip: false, manual: "" }
+const blank: QuestionPageDraft = { picked: [], skip: false, manual: "", manualOpen: false }
 
-const render = (item: Partial<AppChatQuestionItem> = {}, pick: Partial<QuestionPick> = {}, error?: string) =>
-  renderToStaticMarkup(createElement(QuestionCard, { item: { ...base, ...item }, pick: { ...blank, ...pick }, error, onChange: vi.fn() }))
+const render = (item: Partial<AppChatQuestionItem> = {}, pick: Partial<QuestionPageDraft> = {}, error?: string) =>
+  renderToStaticMarkup(createElement(QuestionCard, { item: { ...base, ...item }, pick: { ...blank, ...pick }, error, onAction: vi.fn(), onType: vi.fn() }))
 
 const checkboxes = (html: string) => (html.match(/role="checkbox"/g) ?? []).length
 const radios = (html: string) => (html.match(/role="radio"/g) ?? []).length
 const checked = (html: string) => (html.match(/aria-checked="true"/g) ?? []).length
 
 describe("QuestionCard：待答的一道题", () => {
-  it("多选：每个选项一个方框勾选框，加一个「跳过」勾选框；没有序号", () => {
+  it("多选：每个选项一个方框勾选框；没有序号", () => {
     const html = render({ multi: true })
-    expect(checkboxes(html)).toBe(4)
+    expect(checkboxes(html)).toBe(3)
+    expect(html.match(/rounded-sm/g)).toHaveLength(3)
     expect(radios(html)).toBe(0)
     expect(html).toContain('role="group"')
     expect(checked(html)).toBe(0)
     expect(html).not.toMatch(/>\d+\.</)
   })
 
-  it("单选：每个选项一个圆圈单选钮（同一组），「跳过」仍是勾选框；没有序号", () => {
+  it("单选：每个选项一个圆圈单选钮（同一组），整张卡没有方框；没有序号", () => {
     const html = render()
     expect(radios(html)).toBe(3)
-    expect(checkboxes(html)).toBe(1)
+    expect(checkboxes(html)).toBe(0)
+    expect(html).not.toContain("rounded-sm")
     expect(html).toContain('role="radiogroup"')
     expect(html.match(/rounded-full/g)).toHaveLength(3)
     expect(checked(html)).toBe(0)
@@ -45,7 +47,7 @@ describe("QuestionCard：待答的一道题", () => {
     expect(render({ multi: true })).toContain(">可多选<")
   })
 
-  it("卡片里没有自己的提交按钮：只有勾选框和「手动输入」展开钮", () => {
+  it("卡片里没有自己的提交按钮：只有选项、「跳过」和「手动输入」", () => {
     const html = render({ multi: true })
     expect(html).not.toContain("提交")
     expect(html.match(/<button/g)).toHaveLength(5)
@@ -68,7 +70,7 @@ describe("QuestionCard：待答的一道题", () => {
 })
 
 describe("QuestionCard 的两个出口：跳过、手动输入", () => {
-  it("同一行：灰色小字的「跳过」勾选框和「手动输入」，输入框默认不展示", () => {
+  it("同一行：灰色小字的「跳过」和「手动输入」文字按钮，前面没有方框，输入框默认不展示", () => {
     const html = render()
     expect(html).toContain(">没有合适的选项？手动输入<")
     expect(html).toContain("跳过")
@@ -79,10 +81,11 @@ describe("QuestionCard 的两个出口：跳过、手动输入", () => {
     expect(html).toContain("text-fg-faint")
   })
 
-  it("勾了「跳过」：跳过勾选框是勾上的，选项都没勾", () => {
+  it("选了「跳过」：跳过文字高亮，选项都没选；没选时不高亮", () => {
     const html = render({}, { skip: true })
-    expect(checked(html)).toBe(1)
-    expect(html.match(/aria-checked="true"[^>]*>(?:(?!<\/button>).)*跳过/s)).not.toBeNull()
+    expect(checked(html)).toBe(0)
+    expect(html).toMatch(/aria-pressed="true"[^>]*>跳过</)
+    expect(render()).toMatch(/aria-pressed="false"[^>]*>跳过</)
   })
 
   it("手动输入框里有字：自动展开，字显示在里面", () => {
@@ -90,6 +93,23 @@ describe("QuestionCard 的两个出口：跳过、手动输入", () => {
     expect(html).toContain("<textarea")
     expect(html).toContain("都不是，我想用 D")
     expect(html).toContain('aria-expanded="true"')
+  })
+
+  it("点开「手动输入」：输入框展开，没有提示语", () => {
+    const html = render({}, { manualOpen: true })
+    expect(html).toContain("<textarea")
+    expect(html).toContain('aria-expanded="true"')
+    expect(html).not.toContain("placeholder")
+  })
+
+  it("输入框右边有发送图标：没写字点不了，写了字能点", () => {
+    expect(render({}, { manualOpen: true })).toMatch(/<button[^>]*aria-label="发送"[^>]*disabled=""/)
+    expect(render({}, { manualOpen: true, manual: "  " })).toMatch(/<button[^>]*aria-label="发送"[^>]*disabled=""/)
+    expect(render({}, { manualOpen: true, manual: "自己写" })).not.toMatch(/<button[^>]*aria-label="发送"[^>]*disabled=""/)
+  })
+
+  it("输入框没展开：没有发送图标", () => {
+    expect(render()).not.toContain('aria-label="发送"')
   })
 })
 

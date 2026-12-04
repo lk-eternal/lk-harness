@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react"
-import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion } from "lucide-react"
+import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion, SendHorizontal } from "lucide-react"
 import type { AppChatFileItem, AppChatNoticeItem, AppChatQuestionItem, AppChatUserItem } from "../../../shared/app-chat-types"
-import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL, choosePick, toggleSkip, type QuestionPick } from "../../../shared/question-answer"
+import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL } from "../../../shared/question-answer"
+import type { PageAction, QuestionPageDraft } from "../../../shared/question-page"
+import { isTouchPrimary, shouldSendOnEnter } from "../../../mobile/enter-key"
 import { questionRecordParts } from "./question-strip"
 import { formatFullTime, formatMessageTime } from "../../time-ago"
 import { canOpenWithDefaultApp, isPreviewable, parentPath, previewTypeOf } from "../../../shared/preview-kinds"
@@ -113,33 +115,33 @@ export function UserBubble({ item }: { item: AppChatUserItem }) {
   )
 }
 
-/** 选择框的小标记：多选和「跳过」是方框加对勾，单选是圆圈加圆点 */
-function CheckBox({ checked, size = 16, round = false }: { checked: boolean; size?: number; round?: boolean }) {
+/** 选项的小标记：多选是方框加对勾，单选是圆圈加圆点 */
+function CheckBox({ checked, round = false }: { checked: boolean; round?: boolean }) {
   return (
     <span
-      style={{ width: size, height: size }}
-      className={`flex shrink-0 items-center justify-center border ${round ? "rounded-full" : "rounded-sm"} ${checked ? "border-primary bg-primary text-on-primary" : "border-line"}`}
+      className={`flex h-4 w-4 shrink-0 items-center justify-center border ${round ? "rounded-full" : "rounded-sm"} ${checked ? "border-primary bg-primary text-on-primary" : "border-line"}`}
     >
-      {checked && (round ? <span style={{ width: size / 2, height: size / 2 }} className="rounded-full bg-on-primary" /> : <Check size={size - 4} />)}
+      {checked && (round ? <span className="h-2 w-2 rounded-full bg-on-primary" /> : <Check size={12} />)}
     </span>
   )
 }
 
 /**
  * 待答的一道题：题干 + 选项（单选是圆圈，多选是方框）+ 同一行的「跳过」和「手动输入」（点开才出输入框）。
- * 选、跳过、输入都只改草稿（pick，由问题条统一持有），点问题条底部的「提交」才作答；
- * 单选只能选一项、选项和「跳过」二选一，都在点的那一下处理好（choosePick / toggleSkip）。
+ * 点什么都只上报动作（onAction），怎么记、翻不翻页、交不交由问题条按飞书同一套规则处理；
+ * 输入框里敲的字随时记进草稿（onType），Enter 或右边的发送图标才算写完。pick 是问题条持有的草稿。
  */
-export function QuestionCard({ item, pick, error, onChange }: {
+export function QuestionCard({ item, pick, error, onAction, onType }: {
   item: AppChatQuestionItem
-  pick: QuestionPick
+  pick: QuestionPageDraft
   error?: string
-  onChange: (change: Partial<QuestionPick>) => void
+  onAction: (action: PageAction) => void
+  onType: (text: string) => void
 }) {
-  const [typing, setTyping] = useState(false)
   // 输入框里有字就一直开着：别处改了答案（还原出手动输入的字）时，不能把字藏起来
-  const manualOpen = typing || pick.manual !== ""
+  const manualOpen = pick.manualOpen || pick.manual !== ""
   const linkClass = "transition hover:text-fg-muted hover:underline"
+  const send = () => onAction({ a: "say", text: pick.manual })
   return (
     <div className="rounded-lg border border-line bg-surface/60 p-3">
       <Markdown text={item.text} />
@@ -153,7 +155,7 @@ export function QuestionCard({ item, pick, error, onChange }: {
               type="button"
               role={item.multi ? "checkbox" : "radio"}
               aria-checked={picked}
-              onClick={() => onChange(choosePick(item, pick, o))}
+              onClick={() => onAction({ a: "pick", i })}
               className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-left text-sm transition ${
                 picked ? "border-focus bg-primary/15 text-accent-bright" : "border-line text-fg-2 hover:border-focus hover:bg-raised"
               }`}
@@ -167,24 +169,39 @@ export function QuestionCard({ item, pick, error, onChange }: {
       <div className="mt-2 flex items-center gap-4 text-xs text-fg-faint">
         <button
           type="button"
-          role="checkbox"
-          aria-checked={pick.skip}
-          onClick={() => onChange(toggleSkip(pick))}
-          className={`flex items-center gap-1.5 ${linkClass}`}
+          aria-pressed={pick.skip}
+          onClick={() => onAction({ a: "skip" })}
+          className={pick.skip ? "font-medium text-accent-bright" : linkClass}
         >
-          <CheckBox checked={pick.skip} size={14} />
           {QUESTION_SKIP_LABEL}
         </button>
-        <button type="button" aria-expanded={manualOpen} onClick={() => setTyping((v) => !v)} className={linkClass}>{QUESTION_MANUAL_LABEL}</button>
+        <button type="button" aria-expanded={manualOpen} onClick={() => onAction({ a: "man" })} className={linkClass}>{QUESTION_MANUAL_LABEL}</button>
       </div>
       {manualOpen && (
-        <textarea
-          value={pick.manual}
-          onChange={(e) => onChange({ manual: e.target.value })}
-          rows={2}
-          placeholder="输入你的回答，写了就以这里为准"
-          className="mt-1.5 w-full resize-y rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-fg outline-none placeholder:text-fg-faint focus:border-focus"
-        />
+        <div className="mt-1.5 flex items-end gap-1.5">
+          <textarea
+            value={pick.manual}
+            onChange={(e) => onType(e.target.value)}
+            onKeyDown={(e) => {
+              const key = { key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, metaKey: e.metaKey, isComposing: e.nativeEvent.isComposing }
+              if (!shouldSendOnEnter(key, isTouchPrimary())) return
+              e.preventDefault()
+              send()
+            }}
+            rows={2}
+            className="min-w-0 flex-1 resize-y rounded-md border border-line bg-surface px-2.5 py-1 text-sm text-fg outline-none focus:border-focus"
+          />
+          <button
+            type="button"
+            title="发送"
+            aria-label="发送"
+            disabled={pick.manual.trim() === ""}
+            onClick={send}
+            className="shrink-0 rounded-md p-2 text-fg-muted transition hover:bg-raised hover:text-fg-soft disabled:cursor-not-allowed disabled:opacity-30"
+          >
+            <SendHorizontal size={16} />
+          </button>
+        </div>
       )}
       {item.answered && <p className="mt-2 text-xs text-fg-muted">已提交，等 AI 说完、问题都选完后一起交给 Agent；可以改了再提交</p>}
       {error && <p role="alert" className="mt-1.5 text-xs text-danger">{error}</p>}
