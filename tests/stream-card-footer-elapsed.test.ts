@@ -115,7 +115,7 @@ describe("收口之后再刷新这张卡，耗时不再增长", () => {
 
     const r = await click()
     expect(r.toast).toMatchObject({ type: "success" })
-    expect(JSON.stringify(updates.at(-1))).toContain("已选择: **测试**")
+    expect(JSON.stringify(updates.at(-1))).toContain("　→　测试")
     expect(lastFooter()).toBe(FOOTER_22S)
     expect(footerOf(r.card.data)).toBe(FOOTER_22S)
   })

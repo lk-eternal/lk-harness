@@ -167,35 +167,30 @@ describe("问题区样式", () => {
       status: "completed",
       segments: [
         { type: "reply", text: "上文" },
-        {
-          type: "question",
-          questionText: "**请选择**\n\n**A.** 是",
-          buttons: [{ label: "A", value: { kind: "question", opt: "是" } }],
-          footer: "✅ 已选择: **是**",
-        },
+        { type: "question", record: { elementId: "q_rec", title: "请选择", answer: "是" } },
         { type: "reply", text: "下文" },
       ],
     }) as { body: { elements: unknown[] } }
     const json = JSON.stringify(card)
     const replyIdx = json.indexOf("上文")
-    const qIdx = json.indexOf("question_block")
+    const qIdx = json.indexOf("q_rec")
     const afterIdx = json.indexOf("下文")
     expect(replyIdx).toBeGreaterThan(-1)
     expect(qIdx).toBeGreaterThan(replyIdx)
     expect(afterIdx).toBeGreaterThan(qIdx)
-    expect(json).toContain("✅ 已选择")
+    expect(json).toContain("请选择</font>　→　是")
   })
 
-  it("问题段 elementId 透传到块 element_id，缺省回落 question_block", () => {
+  it("已答的题留下的记录：elementId 原样用作组件 element_id，一题一个", () => {
     const card = LarkSender.buildStreamingCardJson({
       status: "streaming",
       segments: [
-        { type: "question", questionText: "选 A 还是 B", footer: "请选择", elementId: "question_q123" },
-        { type: "question", questionText: "第二题", footer: "请选择" },
+        { type: "question", record: { elementId: "q_one", title: "选 A 还是 B", answer: "A" } },
+        { type: "question", record: { elementId: "q_two", title: "第二题", answer: "已跳过" } },
       ],
     }) as { body: { elements: unknown[] } }
     const json = JSON.stringify(card)
-    expect(json).toContain('"element_id":"question_q123"')
-    expect(json).toContain('"element_id":"question_block"')
+    expect(json).toContain('"element_id":"q_one"')
+    expect(json).toContain('"element_id":"q_two"')
   })
 })

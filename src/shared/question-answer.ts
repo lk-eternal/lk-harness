@@ -15,6 +15,8 @@ export const SKIPPED_QUESTION_MARK = "[用户选择跳过，不想回答这道�
 /** 卡片上两个出口的文案：灰色小字，不抢选项的位置 */
 export const QUESTION_SKIP_LABEL = "跳过"
 export const QUESTION_MANUAL_LABEL = "没有合适的选项？手动输入"
+/** 飞书卡上和「跳过」并排的文字按钮，位置窄，用短的 */
+export const QUESTION_MANUAL_SHORT_LABEL = "手动输入"
 
 export function isSkipAnswer(answer: string | undefined): boolean {
   return answer === SKIP_ANSWER
@@ -69,11 +71,18 @@ export type FormAnswer =
  * 「跳过」和选项一起勾、单选题勾了多项，都算自相矛盾，不替用户猜。
  */
 export function resolveAnswer(question: { options: readonly string[]; multi?: boolean }, pick: QuestionPick): FormAnswer {
+  if (!pick.manual.trim()) {
+    if (pick.skip && pick.picked.length > 0) return { ok: false, reason: "「跳过」和选项只能选一个" }
+    if (!question.multi && pick.picked.length > 1) return { ok: false, reason: "这是单选题，只能勾一项" }
+  }
+  return { ok: true, answer: draftAnswer(question, pick) }
+}
+
+/** 草稿的作答值，不检查勾法冲突（草稿由 pickOption / pickSkip / pickManual 维护，三者互斥）：手动输入优先；什么都没选 = 跳过 */
+export function draftAnswer(question: { options: readonly string[]; multi?: boolean }, pick: QuestionPick): string {
   const manual = pick.manual.trim()
-  if (manual) return { ok: true, answer: manual }
-  if (pick.skip && pick.picked.length > 0) return { ok: false, reason: "「跳过」和选项只能选一个" }
-  if (!question.multi && pick.picked.length > 1) return { ok: false, reason: "这是单选题，只能勾一项" }
-  return { ok: true, answer: pick.picked.length === 0 ? SKIP_ANSWER : joinChoices(question.options, pick.picked) }
+  if (manual) return manual
+  return pick.picked.length === 0 ? SKIP_ANSWER : joinChoices(question.options, pick.picked)
 }
 
 /**
@@ -99,4 +108,18 @@ export function pickFromAnswer(question: { options: readonly string[]; multi?: b
   if (kind === "skip") return { picked: [], skip: true, manual: "" }
   if (kind === "custom") return { picked: [], skip: false, manual: answer }
   return { picked: question.multi ? splitChoices(answer, question.options) : [answer], skip: false, manual: "" }
+}
+
+/** 一道题答完（或被关闭）后留下的一行记录的两半：题干（取第一行、去掉加粗和代码标记）和回答。应用内聊天流和飞书卡共用 */
+export function questionRecordParts(q: {
+  text: string
+  options: readonly string[]
+  multi?: boolean
+  answered?: string
+  closedNote?: string
+}): { title: string; answer: string } {
+  const firstLine = q.text.split("\n").find((line) => line.trim()) ?? ""
+  const title = firstLine.replace(/\*\*|`/g, "").replace(/^[#>\-\s]+/, "").trim()
+  if (!q.answered) return { title, answer: q.closedNote ?? "" }
+  return { title, answer: answerKind(q.answered, q.options, !!q.multi) === "skip" ? "已跳过" : q.answered }
 }

@@ -122,7 +122,7 @@ describe("整卡什么时候开流式", () => {
   })
 
   it("卡上有问题块（不管答没答过）：关流式，正文不再是 reply_md", () => {
-    const card = build([reply("请选择"), { type: "question", questionText: "选哪个" }])
+    const card = build([reply("请选择"), { type: "question", record: { elementId: "q_rec", title: "选哪个", answer: "A" } }])
     expect(card.config.streaming_mode).toBe(false)
     expect(replyMdOf(card)).toBeUndefined()
   })

@@ -9,7 +9,7 @@ import {
   stopDaemonScheduledTasks,
   setDaemonSchedulerLogger,
 } from "./daemon-scheduled-tasks.js";
-import { stripProxyEnv, localTimestamp, createLarkClient, LarkSender, LarkMessageEvent, LarkCardActionEvent, CardButton, CardInput, CardTitle, QuestionForm, QuestionFormItem, cleanupMediaCache } from "./shared/lark-core.js";
+import { stripProxyEnv, localTimestamp, createLarkClient, LarkSender, LarkMessageEvent, LarkCardActionEvent, CardButton, CardInput, CardTitle, QuestionPageView, StreamQuestionSegment, cleanupMediaCache } from "./shared/lark-core.js";
 import type { GroupInfoReply } from "./shared/group-info.js";
 import { readImageFileSize } from "./shared/image-size.js";
 import { WeChatManager } from "./wechat-manager.js";
@@ -17,8 +17,9 @@ import { AppChat } from "./app-channel.js";
 import { appChatSessionId, type AppChatButton, type AppChatEvent } from "./shared/app-chat-types.js";
 import { pageChatHistory, parseHistoryQuery } from "./shared/app-chat-history-page.js";
 import { searchChatItems } from "./shared/app-chat-search.js";
-import { SKIPPED_QUESTION_MARK, SKIP_ANSWER, answerKind, isSkipAnswer, readFormAnswer } from "./shared/question-answer.js";
+import { SKIPPED_QUESTION_MARK, SKIP_ANSWER, answerKind, draftAnswer, isSkipAnswer, questionRecordParts, readFormAnswer } from "./shared/question-answer.js";
 import type { AnswerKind } from "./shared/question-answer.js";
+import { applyPageAction, currentPageIndex, emptyPageDraft, pageNav, parsePageAction, type PageAction, type PageQuestionState, type QuestionPageDraft } from "./shared/question-page.js";
 import { formatQuestionBatchSummary } from "./shared/question-summary.js";
 import { QuestionRounds, mayAnswerQuestion, mayStopTurn } from "./shared/question-round.js";
 import { WITHDRAW_NOTE, formatWithdrawReport, withdrawOutcome, type WithdrawResult } from "./shared/question-withdraw.js";
@@ -2006,7 +2007,7 @@ type AgentStreamSegment =
   | { type: "tools"; tools: AgentStreamToolItem[]; panelId?: string }
   | { type: "reply"; text: string }
   | { type: "todos"; items: AgentStreamTodoItem[] }
-  | { type: "question"; blockId: string; text: string; options: string[]; answered?: string; closedNote?: string; multi?: boolean }
+  | { type: "question"; blockId: string; text: string; options: string[]; answered?: string; closedNote?: string; multi?: boolean; draft?: QuestionPageDraft }
   | { type: "image"; imageKey: string; width: number; height: number };
 
 /** 流式卡内联图片块：imageKey 来自上传，width/height 是原图宽高（算显示尺寸用）；insertAt 是挂进来时卡上已有的段数 */
@@ -2024,8 +2025,10 @@ interface StreamQuestionBlock {
   options: string[];
   answered?: string;
   closedNote?: string;
-  /** 多选题：用户在飞书卡片的表单里本地勾选，点「提交」才作答（answered 是勾选项拼成的答案） */
+  /** 多选题：勾选框直接写选项全文，答案是勾选项按题目顺序拼成的（answered） */
   multi?: boolean;
+  /** 用户在卡上还没提交的选择：点选、勾选、跳过、手动输入都只改它，卡按它画；提交时才算成 answered。没动过 = 没有 */
+  draft?: QuestionPageDraft;
   /** 问这道题时 Agent 所在的那一轮（见 question-round）。没有 = 不参与轮次，选完就交 */
   round?: string;
   /** 这道题归谁：那一轮的发言人。只有他和管理员能点、他打字才算代替它。没有 = 谁都可以 */
@@ -2058,6 +2061,8 @@ interface AgentStreamTodoItem {
 
 interface AgentStreamCardPayload {
   segments: AgentStreamSegment[];
+  /** 问题卡当前翻到的那页（见 AgentStreamCardState.questionCursor） */
+  questionCursor?: string;
   /** 兼容旧字段 */
   thinking?: string;
   thinkingMs?: number;
@@ -2077,6 +2082,8 @@ interface AgentStreamCardState {
   mcpReplies: Array<{ text: string; insertAt: number }>;
   /** 流式卡内联问题块（按 insertAt 插入时间线；SDK 刷新不覆盖） */
   questionBlocks: StreamQuestionBlock[];
+  /** 问题卡当前翻到哪一页：那道未决题的 blockId；没设或那道题已答完 / 关了，就是第一道未决题 */
+  questionCursor?: string;
   /** 流式卡内联图片块（叠加方式同问题块）；没有 = 这张卡没内联过图片 */
   imageBlocks?: StreamImageBlock[];
   createdAt: number;
@@ -2174,6 +2181,7 @@ function overlayQuestionBlocks(segs: AgentStreamSegment[], blocks: StreamQuestio
       answered: b.answered,
       closedNote: b.closedNote,
       ...(b.multi ? { multi: true } : {}),
+      ...(b.draft ? { draft: b.draft } : {}),
     });
     offset++;
   }
@@ -2320,7 +2328,7 @@ type CardBodySegment =
   | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number } }
   | { type: "reply"; text: string }
   | { type: "todos"; items: Array<{ content: string; status: string }> }
-  | { type: "question"; questionText: string; form?: QuestionForm; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
+  | StreamQuestionSegment
   | { type: "image"; imageKey: string; width: number; height: number };
 
 function hideThinkingOnFinishEnabled(sessionKey: string, cfg: DaemonChannelConfig): boolean {
@@ -2339,24 +2347,17 @@ export function buildCardSegmentsFromPayload(
 ) {
   const stripFoldables = opts.finish && opts.hideThinkingOnFinish !== false;
   const out: CardBodySegment[] = [];
-  // 卡上还没答的题合成一个表单，画在第一道未决题的位置，其余未决题不再单独画；答完 / 关闭的题回到各自的问题块
+  // 卡上还没答的题合成一页（一次一题），画在第一道未决题的位置，其余未决题不再单独画；答完 / 关闭的题各自在原位留一行记录
   const openQuestions = payload.segments.filter((s): s is QuestionSegment => s.type === "question" && isOpenQuestion(s));
-  let formDrawn = false;
+  let pageDrawn = false;
   for (const seg of payload.segments) {
     if (seg.type === "question") {
       if (isOpenQuestion(seg)) {
-        if (!formDrawn) out.push(openQuestionsFormSegment(openQuestions, sessionKey));
-        formDrawn = true;
+        if (!pageDrawn) out.push(openQuestionsPageSegment(openQuestions, payload.questionCursor, sessionKey));
+        pageDrawn = true;
         continue;
       }
-      let footer: string | undefined;
-      let panel: ClosedQuestionPanel | undefined;
-      if (seg.answered) footer = answeredQuestionFooter(seg.answered, seg);
-      else if (seg.closedNote) {
-        footer = closedQuestionFooter(seg.text, seg.closedNote);
-        panel = closedQuestionPanel(seg.closedNote);
-      }
-      out.push({ type: "question", questionText: questionBodyText(seg.text, seg.options), footer, elementId: streamQuestionElementId(seg.blockId), ...panel });
+      out.push(questionRecordSegment(seg));
     } else if (seg.type === "image") {
       out.push({ type: "image", imageKey: seg.imageKey, width: seg.width, height: seg.height });
     } else if (seg.type === "thinking") {
@@ -2412,7 +2413,7 @@ export function buildCardSegmentsFromPayload(
 }
 
 function payloadFingerprint(payload: AgentStreamCardPayload, finish: boolean): string {
-  return hashStreamPart(JSON.stringify({ segments: payload.segments, finish }));
+  return hashStreamPart(JSON.stringify({ segments: payload.segments, cursor: payload.questionCursor, finish }));
 }
 
 function getSessionRuntime(sessionKey: string): SessionAgentRuntime | undefined {
@@ -2499,7 +2500,10 @@ function buildCardBaseSegments(sessionKey: string, state: AgentStreamCardState):
 
 /** 卡片渲染的唯一输入：SDK 时间线 + MCP 正文 + 内联问题块 + 内联图片块。指纹与渲染必须同源，否则去重永不命中 */
 function buildCardMergedPayload(sessionKey: string, state: AgentStreamCardState): AgentStreamCardPayload {
-  return { segments: overlayImageBlocks(buildCardBaseSegments(sessionKey, state), state.imageBlocks ?? []) };
+  return {
+    segments: overlayImageBlocks(buildCardBaseSegments(sessionKey, state), state.imageBlocks ?? []),
+    questionCursor: state.questionCursor,
+  };
 }
 
 /** 拼流式卡 JSON（纯构建，不动 sequence/lastHash/终态，供全量刷新与回调回卡共用） */
@@ -3033,8 +3037,16 @@ function retractActiveStreamCard(rt: ChannelRuntime, sessionKey: string): Promis
 interface CardQuestionEntry {
   text: string; displayBody?: string; options: string[]; sessionKey?: string; chatKey?: string;
   createdAt: number; title?: CardTitle; isStreamCard?: boolean; questionBlockId?: string;
-  /** 多选题：勾选在飞书卡片表单里本地完成，提交时才带回；这里只记「这是多选题」 */
+  /** 多选题：勾选框直接写选项全文；这里记「这是多选题」 */
   multi?: boolean;
+  /**
+   * 题卡是不是翻页版（一次一题，点选都回调、草稿存在 daemon）。没有 = 升级前发出的表单版 / 按钮版旧卡，
+   * 重启后点选、关题仍走旧卡的改法。流式卡的草稿在各题快照里，独立题卡只有一道题，草稿记在这条登记上。
+   */
+  paged?: boolean;
+  draft?: QuestionPageDraft;
+  /** 流式卡翻到哪道题（题块 ID）：重启后内存里的游标没了，翻页版的卡靠它按用户翻到的那页画回 */
+  cursor?: string;
   /**
    * 流式卡里的题：CardKit 卡片 ID 和这张卡上各题的快照（同一张卡的多道题共用这一条登记，按 messageId 存）。
    * 进程重启后内存里的流式卡没了，关题和点选都靠这两样把卡上的题就地改掉，不动卡里的思考、工具和正文。
@@ -3049,7 +3061,6 @@ interface CardQuestionEntry {
 }
 const cardQuestionMap = new Map<string, CardQuestionEntry>();
 const CARD_QUESTION_MAX = 500;
-const QUESTION_FORM_HINT = "<font color='grey'>勾选后点「提交」，提交前可随意修改；没选的题按跳过处理；也可直接回复文字</font>";
 /** 点选后答案要等 Agent 这一轮说完才提交：接在「已选择: X」后面提示用户 */
 const QUESTION_WAIT_TOAST_SUFFIX = "，AI 说完后一起提交";
 /** 群里别人点了不是问他的题：只提示，不改卡、不入队 */
@@ -3073,25 +3084,49 @@ function isOpenQuestion(q: Pick<QuestionSegment, "answered" | "closedNote">): bo
   return !q.answered && !q.closedNote;
 }
 
+/** 问题卡一页的组件 ID：一张卡上只有一页，整卡刷新和重启后就地替换都靠这个固定 ID */
+const QUESTION_PAGE_ELEMENT_ID = "q_page";
+
 /**
- * 卡上未决的题合成的表单：一个「提交」，画在第一道题的位置。
- * 提交按钮带着这些题的 ID：提交时只答这些，表单渲染之后才发出的题（还没画到卡上）不会被顺手当成跳过。
+ * 问题卡一页的内容：单选题把选项文字接在题干下面、按钮只写字母；多选题勾选框直接写选项全文。
+ * 回调值带着渲染时的未决题数 n：提交时只答用户看到的这 n 道，渲染之后才发出的题（还没画到卡上）不会被顺手当成跳过。
+ * blockId 缺省 = 独立题卡（只有一道题，不在流式卡里）。
  */
-function openQuestionsFormSegment(questions: QuestionSegment[], sessionKey?: string): CardBodySegment {
+function questionPageView(
+  q: { blockId?: string; text: string; options: string[]; multi?: boolean },
+  draft: QuestionPageDraft,
+  index: number,
+  total: number,
+  sessionKey: string | undefined,
+): QuestionPageView {
+  const stem = questionDisplayBody(q.text);
+  const titled = total > 1 ? `<font color='grey'>${index + 1}/${total}</font>　${stem}` : stem;
   return {
-    type: "question",
-    questionText: "",
-    form: {
-      items: questions.map((q) => questionFormItem(q, questionFormPrefix(q.blockId))),
-      submitValue: { kind: "question_form", sk: sessionKey, blockIds: questions.map((q) => q.blockId) },
-    },
-    footer: QUESTION_FORM_HINT,
-    elementId: streamQuestionElementId(questions[0].blockId),
+    elementId: QUESTION_PAGE_ELEMENT_ID,
+    body: q.multi ? titled : questionBodyText(titled, q.options),
+    multi: !!q.multi,
+    options: q.options.map((o, i) => ({ label: q.multi ? o : questionOptionLetter(i), picked: draft.picked.includes(o) })),
+    skipped: draft.skip,
+    manualOpen: draft.manualOpen,
+    manual: draft.manual,
+    nav: pageNav(index, total, !!q.multi),
+    action: { kind: "qp", ...(sessionKey ? { sk: sessionKey } : {}), ...(q.blockId ? { b: q.blockId } : {}), n: total },
   };
 }
 
-function questionFormItem(q: { text: string; options: string[]; multi?: boolean }, namePrefix: string): QuestionFormItem {
-  return { namePrefix, text: questionDisplayBody(q.text), options: q.options, multi: !!q.multi };
+/** 画一页 / 一行记录要用的题：活卡的题块、渲染用的题段、重启后登记里的题快照都满足 */
+type PageQuestionSource = Pick<StreamQuestionBlock, "blockId" | "text" | "options" | "multi" | "draft" | "answered" | "closedNote">;
+
+/** 卡上未决的题合成的一页（一次一题）：画在第一道未决题的位置，翻到哪页看游标 */
+function openQuestionsPageSegment(questions: PageQuestionSource[], cursorId: string | undefined, sessionKey?: string): { type: "question"; page: QuestionPageView } {
+  const index = currentPageIndex(questions.map((q) => q.blockId), cursorId);
+  const q = questions[index];
+  return { type: "question", page: questionPageView(q, q.draft ?? emptyPageDraft(), index, questions.length, sessionKey) };
+}
+
+/** 一道题答完 / 被关闭后在原位留下的一行记录 */
+function questionRecordSegment(q: PageQuestionSource): StreamQuestionSegment {
+  return { type: "question", record: { elementId: streamQuestionElementId(q.blockId), ...questionRecordParts(q) } };
 }
 
 /** 表单里勾选框、跳过、输入框 name 的前缀：流式卡里同卡可能有多道题，用题块 ID 区分；独立卡只有一道题 */
@@ -3452,6 +3487,7 @@ function snapshotQuestionBlocks(blocks: StreamQuestionBlock[]): StreamQuestionSn
     ...(b.answered ? { answered: b.answered } : {}),
     ...(b.closedNote ? { closedNote: b.closedNote } : {}),
     ...(b.delivered ? { delivered: true } : {}),
+    ...(b.draft ? { draft: { ...b.draft, picked: [...b.draft.picked] } } : {}),
     ...(b.multi ? { multi: true } : {}),
     ...(b.round ? { round: b.round } : {}),
     ...(b.owner ? { owner: b.owner } : {}),
@@ -3470,8 +3506,10 @@ function rememberStreamCardQuestion(
   rememberCardQuestion(stream.messageId, {
     ...entry,
     isStreamCard: true,
+    paged: true,
     cardId: stream.cardId,
     blocks: snapshotQuestionBlocks(stream.questionBlocks),
+    ...(stream.questionCursor ? { cursor: stream.questionCursor } : {}),
   });
 }
 
@@ -3481,6 +3519,7 @@ function syncQuestionEntrySnapshot(messageId: string | undefined, state: AgentSt
   if (!entry?.isStreamCard) return;
   entry.cardId = state.cardId;
   entry.blocks = snapshotQuestionBlocks(state.questionBlocks);
+  entry.cursor = state.questionCursor;
   scheduleCardQuestionSave();
 }
 
@@ -3505,13 +3544,33 @@ async function replaceOrphanQuestionBlock(
   return sender.replaceCardElement(cardId, elementId, element, nextOrphanCardSequence(cardId));
 }
 
-/** 内存里没有这张流式卡时，关掉卡上还开着的题。返回是否全部改成功（没有开着的题也算成功） */
+/** 翻页版的流式卡不在内存里：把卡上的那一页就地换成这些题的记录（一题一行）。页的组件 ID 固定，认得出 */
+async function replaceOrphanQuestionPage(
+  sender: LarkSender,
+  cardId: string,
+  blocks: StreamQuestionSnapshot[],
+): Promise<boolean> {
+  const element = LarkSender.buildQuestionRecordsElement(QUESTION_PAGE_ELEMENT_ID, blocks.map((b) => questionRecordParts(b)));
+  return sender.replaceCardElement(cardId, QUESTION_PAGE_ELEMENT_ID, element, nextOrphanCardSequence(cardId));
+}
+
+/**
+ * 内存里没有这张流式卡时，关掉卡上还开着的题。返回是否全部改成功（没有开着的题也算成功）。
+ * paged：翻页版的卡，开着的题合成一页，整页换成「已关闭」的记录；旧版的卡一道题一个组件，逐个换。
+ */
 async function closeOrphanStreamQuestions(
   sender: LarkSender,
   cardId: string,
   blocks: StreamQuestionSnapshot[],
   note: string,
+  paged: boolean,
 ): Promise<boolean> {
+  if (paged) {
+    const open = blocks.filter((b) => !b.answered && !b.closedNote);
+    // 先标记再发请求：期间点选或再来一次关题都按「已关闭」处理
+    for (const b of open) b.closedNote = note;
+    return open.length === 0 || await replaceOrphanQuestionPage(sender, cardId, open);
+  }
   let allOk = true;
   for (const b of blocks) {
     if (b.answered || b.closedNote) continue;
@@ -3555,7 +3614,7 @@ async function expireOpenCardQuestionsForSession(
         // 流式卡不在内存里（重启后常见）。只摘登记不改卡的话，卡上的选项会一直开着，点了还会出岔子；
         // 登记里存了卡号和各题快照就把还开着的题就地改成已关闭，没有（旧版本存下的）只能摘登记
         const closed = entry.cardId && entry.blocks
-          ? await closeOrphanStreamQuestions(sender, entry.cardId, entry.blocks, note)
+          ? await closeOrphanStreamQuestions(sender, entry.cardId, entry.blocks, note, !!entry.paged)
           : undefined;
         cardQuestionMap.delete(messageId);
         scheduleCardQuestionSave();
@@ -3936,7 +3995,8 @@ function questionFormSubmittedToast(count: number, delivered: boolean, waitsForR
 }
 
 /**
- * 题表单的「提交」：一次提问的几道题在卡上是同一个表单、一个提交，每道题的作答（勾选 / 跳过 / 手动输入，没动的按跳过）一次读出来。
+ * 旧版表单卡（升级前发出、还留在聊天里的）的「提交」：一次提问的几道题在卡上是同一个表单、一个提交，
+ * 每道题的作答（勾选 / 跳过 / 手动输入，没动的按跳过）一次读出来。现在发出的翻页版卡见 handleQuestionPageAction。
  * 任何一道题勾法自相矛盾就整张不提交，只提示重选，已勾的内容留在表单里。
  * 三种卡：内存里的流式卡；重启后内存里没有的流式卡（按登记就地改）；独立题卡（回调里没有题块 ID）。
  */
@@ -4089,12 +4149,208 @@ async function replaceOrphanQuestionForm(
   return sender.replaceCardElement(cardId, elementId, element, nextOrphanCardSequence(cardId));
 }
 
+/** 独立题卡只有一道题，没有题块 ID：翻页逻辑里用一个固定的 ID 代表它 */
+const STANDALONE_PAGE_ID = "_";
+
+function pageStateOf(b: PageQuestionSource): PageQuestionState {
+  return { id: b.blockId, options: b.options, multi: b.multi, draft: b.draft };
+}
+
+/** 翻页版问题卡的回调值（kind=qp）：a 动作，b 点的那页的题块 ID（独立题卡没有），n 渲染这页时卡上有几道未决题，i 选项下标 */
+interface QuestionPageValue {
+  sk?: string;
+  b?: string;
+  n?: number;
+  a?: string;
+  i?: number;
+}
+
+/**
+ * 翻页版问题卡上点了一个控件：先把草稿和游标记下，再看这一下该怎么办——
+ * 提交（用户看到的几页按各自的草稿作答）、重画这一页，或只记下（多选勾一下客户端已经显示了）。
+ * 三种卡：内存里的流式卡；重启后内存里没有的流式卡（按登记就地改）；独立题卡（回调里没有题块 ID）。
+ */
+async function handleQuestionPageAction(rt: ChannelRuntime, evt: LarkCardActionEvent, value: QuestionPageValue): Promise<unknown> {
+  const action = parsePageAction(value, evt.inputValue);
+  if (!action) return QUESTION_EXPIRED_TOAST;
+  const entry = cardQuestionMap.get(evt.messageId);
+  // 优先 map；map 缺失时用回调值内嵌的 session_key（防 reply 未回 message_id 导致未登记）
+  const sessionKey = entry?.sessionKey || value.sk || undefined;
+  const chatKey = makeChatKey(rt.cfg.id, evt.chatId);
+  const blockId = typeof value.b === "string" ? value.b : "";
+  if (!blockId) return handleStandalonePageAction(rt, evt, action, entry, sessionKey, chatKey);
+
+  const shownCount = typeof value.n === "number" && value.n > 0 ? value.n : undefined;
+  const streamHit = findStreamCardByMessageId(evt.messageId)
+    ?? (entry?.isStreamCard && sessionKey && agentStreamCards.get(sessionKey)
+      ? { sessionKey, state: agentStreamCards.get(sessionKey)! }
+      : undefined);
+  // 内存里没有这张卡、或者当前的活卡里没有这道题（重启后常见，按会话兜底拿到的是另一张新卡）：
+  // 不能动活卡——会把新卡上的题顺手答掉；按登记就地改旧卡
+  if (!streamHit || !streamHit.state.questionBlocks.some((b) => b.blockId === blockId)) {
+    return handleOrphanPageAction(rt, evt, action, blockId, shownCount, entry);
+  }
+  return handleLivePageAction(rt, evt, action, blockId, shownCount, streamHit, entry, chatKey);
+}
+
+/** 内存里的流式卡：草稿和游标记在题块上，提交走和旧版一样的作答流程（刷卡、通知等答案的 Agent、登记快照） */
+async function handleLivePageAction(
+  rt: ChannelRuntime,
+  evt: LarkCardActionEvent,
+  action: PageAction,
+  blockId: string,
+  shownCount: number | undefined,
+  hit: { sessionKey: string; state: AgentStreamCardState },
+  entry: CardQuestionEntry | undefined,
+  chatKey: string,
+): Promise<unknown> {
+  const { sessionKey: sk, state } = hit;
+  // 用户看到的页：渲染时卡上的前 n 道未决题。渲染之后才发出的题还没画到卡上，不能算进这次提交
+  const open = state.questionBlocks.filter(isOpenQuestion);
+  const shown = open.slice(0, shownCount ?? open.length);
+  const click = applyPageAction(shown.map(pageStateOf), blockId, action);
+  if (!click) return QUESTION_EXPIRED_TOAST;
+  if (shown.some((b) => !clickerMayAnswer(rt, evt, b.owner))) {
+    return { toast: { type: "warning", content: NOT_YOUR_QUESTION_TOAST } };
+  }
+  // 草稿和游标马上记下、不等刷卡：连点时每一下都接着上一下的结果算
+  const block = shown.find((b) => b.blockId === blockId)!;
+  block.draft = click.draft;
+  state.questionCursor = click.cursorId;
+  syncQuestionEntrySnapshot(state.messageId ?? evt.messageId, state);
+
+  if (click.submit) {
+    const dedupeKey = `${evt.messageId}:qp:${shown.map((b) => b.blockId).join(",")}`;
+    if (!markCardQuestionAnswerAttempt(dedupeKey)) {
+      log("INFO", `[${rt.cfg.name}] 问题卡片重复提交已忽略 (msg=${evt.messageId})`);
+      return { toast: { type: "info", content: "已提交，请稍候" } };
+    }
+    const answers = new Map(shown.map((b): [string, string] => [b.blockId, draftAnswer(b, b.draft ?? emptyPageDraft())]));
+    log("INFO", `[${rt.cfg.name}] 问题卡片提交: ${[...answers.values()].map((a) => a.slice(0, 30)).join(" | ")} (msg=${evt.messageId}, session=${sk}, blocks=${shown.length})`);
+    trackMessageSession(evt.messageId, sk);
+    const result = await answerLiveStreamQuestions(rt, evt, sk, entry, answers, chatKey);
+    if (!result) {
+      releaseCardQuestionAnswerAttempt(dedupeKey);
+      return { toast: { type: "warning", content: "更新失败，请重试" } };
+    }
+    const resp: Record<string, unknown> = { toast: questionFormSubmittedToast(shown.length, result.delivered, result.waitsForRound) };
+    if (result.cardJson) resp.card = { type: "raw", data: result.cardJson };
+    return resp;
+  }
+
+  if (!click.redraw) return {};
+  const cardJson = await redrawLiveStreamCard(sk);
+  if (!cardJson) return { toast: { type: "warning", content: "更新失败，请重试" } };
+  return { card: { type: "raw", data: cardJson } };
+}
+
+/** 按草稿把整张流式卡画回，返回新卡面：回调的响应里带上它，客户端当场换上。卡已收口 / 刷新失败返回 undefined */
+function redrawLiveStreamCard(sk: string): Promise<Record<string, unknown> | undefined> {
+  return enqueueCardOp(sk, async () => {
+    const state = agentStreamCards.get(sk);
+    if (!state) return undefined;
+    const ch = resolveChannel(sk, { allowDefault: false });
+    if (ch.type !== "feishu" || !(await refreshAgentStreamCard(sk, state, ch, { finish: false }))) return undefined;
+    return buildAgentStreamCardJson(sk, state, ch, false).cardJson;
+  });
+}
+
+/**
+ * 内存里已经没有这张流式卡（重启后常见）：草稿和游标记在登记里，翻页就地重画那一页；
+ * 提交就把那一页换成各题的记录，卡上别的内容不动。认不出这道题、已作答或已关闭的只提示已过期。
+ */
+async function handleOrphanPageAction(
+  rt: ChannelRuntime,
+  evt: LarkCardActionEvent,
+  action: PageAction,
+  blockId: string,
+  shownCount: number | undefined,
+  entry: CardQuestionEntry | undefined,
+): Promise<unknown> {
+  const sender = rt.sender;
+  if (!entry?.paged || !entry.cardId || !entry.blocks || !sender) return QUESTION_EXPIRED_TOAST;
+  const open = entry.blocks.filter(isOpenQuestion);
+  const shown = open.slice(0, shownCount ?? open.length);
+  const click = applyPageAction(shown.map(pageStateOf), blockId, action);
+  if (!click) return QUESTION_EXPIRED_TOAST;
+  if (shown.some((b) => !clickerMayAnswer(rt, evt, b.owner))) {
+    return { toast: { type: "warning", content: NOT_YOUR_QUESTION_TOAST } };
+  }
+  const cardId = entry.cardId;
+  const block = shown.find((b) => b.blockId === blockId)!;
+  block.draft = click.draft;
+  entry.cursor = click.cursorId;
+  scheduleCardQuestionSave();
+
+  if (!click.submit) {
+    if (!click.redraw) return {};
+    const { page } = openQuestionsPageSegment(open, entry.cursor, entry.sessionKey);
+    const ok = await sender.replaceCardElement(cardId, QUESTION_PAGE_ELEMENT_ID, LarkSender.buildQuestionPageElement(page), nextOrphanCardSequence(cardId));
+    return ok ? {} : { toast: { type: "warning", content: "更新失败，请重试" } };
+  }
+
+  const dedupeKey = `${evt.messageId}:qp:${shown.map((b) => b.blockId).join(",")}`;
+  if (!markCardQuestionAnswerAttempt(dedupeKey)) {
+    log("INFO", `[${rt.cfg.name}] 问题卡片重复提交已忽略 (msg=${evt.messageId})`);
+    return { toast: { type: "info", content: "已提交，请稍候" } };
+  }
+  for (const b of shown) b.answered = draftAnswer(b, b.draft ?? emptyPageDraft());
+  log("INFO", `[${rt.cfg.name}] 问题卡片提交(卡不在内存里，按登记就地更新): ${shown.map((b) => (b.answered ?? "").slice(0, 30)).join(" | ")} (msg=${evt.messageId}, session=${entry.sessionKey ?? "-"}, blocks=${shown.length})`);
+  if (!await replaceOrphanQuestionPage(sender, cardId, shown)) {
+    for (const b of shown) b.answered = undefined;
+    releaseCardQuestionAnswerAttempt(dedupeKey);
+    return { toast: { type: "warning", content: "更新失败，请重试" } };
+  }
+  if (evt.operatorOpenId) entry.operatorOpenId = evt.operatorOpenId;
+  scheduleCardQuestionSave();
+  // 和活卡一样：这张卡的题都选完、这一轮也结束了才把问题和回答交给 Agent，否则留着等 Agent 进入等待
+  const delivered = entry.blocks.every((b) => b.answered || b.closedNote) && deliverCardAnswersIfReady(evt.messageId, entry);
+  return { toast: questionFormSubmittedToast(shown.length, delivered, !delivered && !cardQuestionRoundsEnded(entry)) };
+}
+
+/** 独立题卡（只有一道题，不在流式卡里）：草稿记在登记上，重画就是回调响应里换一张新卡，提交按旧版的定格方式 */
+async function handleStandalonePageAction(
+  rt: ChannelRuntime,
+  evt: LarkCardActionEvent,
+  action: PageAction,
+  entry: CardQuestionEntry | undefined,
+  sessionKey: string | undefined,
+  chatKey: string,
+): Promise<unknown> {
+  if (!entry?.paged || entry.isStreamCard) return QUESTION_EXPIRED_TOAST;
+  const click = applyPageAction(
+    [{ id: STANDALONE_PAGE_ID, options: entry.options, multi: entry.multi, draft: entry.draft }],
+    STANDALONE_PAGE_ID,
+    action,
+  );
+  if (!click) return QUESTION_EXPIRED_TOAST;
+  entry.draft = click.draft;
+  scheduleCardQuestionSave();
+
+  if (click.submit) {
+    const opt = draftAnswer(entry, click.draft);
+    if (!markCardQuestionAnswerAttempt(evt.messageId)) {
+      log("INFO", `[${rt.cfg.name}] 问题卡片重复点击已忽略 (msg=${evt.messageId})`);
+      return { toast: { type: "info", content: "已提交，请稍候" } };
+    }
+    log("INFO", `[${rt.cfg.name}] 问题卡片选择: ${opt} (msg=${evt.messageId}, session=${sessionKey ?? "-"})`);
+    if (sessionKey) trackMessageSession(evt.messageId, sessionKey);
+    return answerStandaloneQuestion(rt, evt, entry, opt, chatKey);
+  }
+
+  if (!click.redraw) return {};
+  const page = questionPageView(entry, click.draft, 0, 1, sessionKey);
+  return {
+    card: { type: "raw", data: LarkSender.buildQuestionPageCard({ page: { ...page, body: `${MESSAGE_PREFIX}${page.body}` }, title: entry.title }) },
+  };
+}
+
 // 测试入口：卡片回调是个有状态的状态机（提交 / 作答），要在测试里连同它读写的卡片状态一起驱动
-export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
+export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, streamQuestionElementId, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
 
 /** 卡片按钮点击回调；返回值作为 card.action.trigger 响应（toast + 更新卡片） */
 async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): Promise<unknown> {
-  const value = evt.value as { kind?: string; opt?: string; cmd?: string; sk?: string; approve?: string; dir?: string; blockId?: string } | undefined;
+  const value = evt.value as { kind?: string; opt?: string; cmd?: string; sk?: string; approve?: string; dir?: string; blockId?: string; b?: string; n?: number; a?: string; i?: number } | undefined;
   const chatKey = makeChatKey(rt.cfg.id, evt.chatId);
 
   const panelMatch = evt.elementId?.match(/^(?:think|tool)_(.+)$/);
@@ -4112,13 +4368,16 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
     return {};
   }
 
-  // 旧版多选卡（每个选项一个开关按钮）已经不再支持：新版多选题是表单勾选框，勾选不回调。
-  // 升级前发出、还留在聊天里的旧卡点开关会走到这里，直接说明，别让用户点了没反应
+  // 翻页版问题卡（一次一题）：页上每个控件都回调，选了什么记在草稿里
+  if (value?.kind === "qp") return handleQuestionPageAction(rt, evt, value);
+
+  // 旧版多选卡（每个选项一个开关按钮）已经不再支持：升级前发出、还留在聊天里的旧卡点开关会走到这里，
+  // 直接说明，别让用户点了没反应
   if (value?.kind === "question_toggle") {
     return { toast: { type: "warning", content: MULTI_LEGACY_CARD_TOAST } };
   }
 
-  // 题表单的「提交」：一次提问的几道题一起提交
+  // 题表单的「提交」：升级前发出的表单版旧卡，一次提问的几道题一起提交
   if (value?.kind === "question_form") return handleQuestionFormSubmit(rt, evt, value);
 
   // 以下三种是题表单之前的旧卡（升级前发出、还留在聊天里的）：每道题各自回调。
@@ -6445,15 +6704,10 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
         tasks: readTasksSafe(),
       });
       const displayBody = questionBodyWithOptions(text, opts);
-      // 表单：每个选项一个勾选框、同一行的「跳过」和「手动输入」、一个「提交」。答完用 displayBody（带 A./B. 选项表）定格。
-      const sendQuestionCard = (replyId?: string, chatId?: string) => sender.sendQuestionFormCard({
-        form: {
-          items: [questionFormItem({ text, options: opts, multi }, STANDALONE_FORM_PREFIX)],
-          submitValue: { kind: "question_form", sk: session_key },
-        },
-        elementId: STANDALONE_FORM_PREFIX,
+      // 独立题卡只有一道题：一页（选项、「跳过」「手动输入」，多选另有「提交」）。答完用 displayBody（带 A./B. 选项表）定格。
+      const sendQuestionCard = (replyId?: string, chatId?: string) => sender.sendQuestionPageCard({
+        page: questionPageView({ text, options: opts, multi }, emptyPageDraft(), 0, 1, session_key),
         title,
-        footer: QUESTION_FORM_HINT,
       }, replyId, chatId);
       // p2p 直发；群聊先 reply，失败再直发（null=已回复成功勿再发）
       let sentMsgId: string | null | undefined;
@@ -6472,7 +6726,7 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
         rememberCardQuestion(sentMsgId, {
           text, displayBody, options: opts, sessionKey: session_key,
           chatKey: session_key ? chatIdFromSessionKey(session_key) : (ch.chatId ? makeChatKey(ch.rt.cfg.id, ch.chatId) : undefined),
-          createdAt: Date.now(), title,
+          createdAt: Date.now(), title, paged: true,
           ...(multi ? { multi: true } : {}),
         });
         if (session_key) trackMessageSession(sentMsgId, session_key);

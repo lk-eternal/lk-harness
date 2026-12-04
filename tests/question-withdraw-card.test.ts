@@ -103,18 +103,19 @@ describe("Agent 撤回流式卡里的题", () => {
     expect(cardQuestionMap.get(messageId)?.blocks?.map((b) => b.closedNote)).toEqual([undefined, WITHDRAW_NOTE])
   })
 
-  it("撤回的题在卡上折叠，标题栏直接写「AI 已撤回」；没撤的题照旧展开", async () => {
+  it("撤回的题在卡上留一行记录，直接写「AI 已撤回」；没撤的题还是一页", async () => {
     seedLiveCard(askedInRound(FIRST, SECOND))
 
     await withdrawStreamQuestions(SESSION, ch, [2])
 
     const card = sender.updateStreamingCard.mock.calls.at(-1)![1] as El
     const elements = card.body.elements as El[]
-    // 没撤的题在表单里的灰框面板里（表单在根节点），撤回的题是根节点上的折叠面板
-    const openPanel = elements.find((e) => e.tag === "form")!.elements[0]
-    expect([openPanel.expanded, openPanel.header.title.content]).toEqual([true, "❓ 待选择"])
-    const closedPanels = elements.filter((e) => e.tag === "collapsible_panel")
-    expect(closedPanels.map((p) => [p.expanded, p.header.title.content])).toEqual([[false, `⌛ ${WITHDRAW_NOTE}`]])
+    // 没撤的题是一页（只剩一道未决题，没有页码），撤回的题在原位留一行灰字记录
+    const page = elements.find((e) => e.element_id === "q_page")!
+    expect(page.tag).toBe("column_set")
+    expect(JSON.stringify(page)).toContain("用哪个库？")
+    const records = elements.filter((e) => e.tag === "markdown" && String(e.content).includes("　→　"))
+    expect(records.map((r) => r.content)).toEqual([`<font color='grey'>要不要加测试？</font>　→　${WITHDRAW_NOTE}`])
   })
 
   it("撤掉没选的那道，其余已选的答案不再被它卡住：这一轮结束就交出，汇总里没有被撤的题", async () => {

@@ -1,10 +1,10 @@
 /**
- * 飞书题表单的「提交」：一次提问的几道题是同一个表单、一个提交，点提交才回调一次，
+ * 旧版表单卡（升级前发出、还留在聊天里的）的「提交」：一次提问的几道题是同一个表单、一个提交，点提交才回调一次，
  * 每道题的作答（勾选 / 跳过 / 手动输入，没动的按跳过）一次读出来。
  *
  * 直接驱动 daemon 里真实的 handleCardAction（kind=question_form），通道里挂假的飞书发送器，队列是真实的文件队列。
  * 三种卡：内存里的流式卡、重启后内存里没有的流式卡（按登记就地改）、独立题卡（回调里没有题块 ID）。
- * 卡片结构见 question-form-card.test.ts；发在这个改版之前的旧卡的回调见 question-multi-card-action / question-escapes-feishu。
+ * 现在发出的是翻页版的卡（见 question-page-card / question-page-action）；更早的按钮版旧卡的回调见 question-multi-card-action / question-escapes-feishu。
  */
 import * as fs from "node:fs"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
@@ -19,8 +19,8 @@ const h = vi.hoisted(() => {
 })
 
 import {
-  agentStreamCards, buildCardSegmentsFromPayload, cardQuestionMap, channels, handleCardAction,
-  questionRounds, questionWaits, rememberStreamCardQuestion, streamQuestionWaitTarget,
+  agentStreamCards, cardQuestionMap, channels, handleCardAction,
+  questionRounds, questionWaits, rememberStreamCardQuestion, streamQuestionElementId, streamQuestionWaitTarget,
 } from "../src/daemon.js"
 import { clearAllQueueMessages, getQueueMessages, initFileQueue } from "../src/file-queue.js"
 import { SKIP_ANSWER } from "../src/shared/question-answer.js"
@@ -70,17 +70,8 @@ function countTag(card: unknown, tag: string): number {
   return n
 }
 
-/** 题在卡上的组件 ID（也是表单勾选框 name 的前缀）：取自真实渲染，和客户端实际回传的字段名同源 */
-function prefixOf(blockId: string): string {
-  const [seg] = buildCardSegmentsFromPayload(
-    { segments: [{ type: "question", blockId, text: "x", options: OPTS }] },
-    { finish: false, showThinking: false },
-    undefined,
-    SESSION,
-  )
-  if (seg.type !== "question" || !seg.form) throw new Error("没渲染出表单")
-  return seg.form.items[0].namePrefix
-}
+/** 旧版表单里题的勾选框 name 前缀 = 题在卡上的组件 ID（升级前发出的卡就是这样回传字段的） */
+const prefixOf = streamQuestionElementId
 
 /** 一道题在提交时飞书回传的表单值：每个选项的勾选、跳过的勾选、手动输入框里的字 */
 function fieldsOf(prefix: string, options: readonly string[], pick: { checked?: string[]; skip?: boolean; manual?: string } = {}): El {
@@ -168,8 +159,8 @@ describe("流式卡：提交表单", () => {
     expect(r.card.type).toBe("raw")
     expect(countTag(r.card.data, "form")).toBe(0)
     expect(countTag(r.card.data, "checker")).toBe(0)
-    expect(textOf(r.card.data)).toContain("已选择: **乙**")
-    expect(textOf(r.card.data)).toContain("已跳过")
+    expect(textOf(r.card.data)).toContain("　→　乙")
+    expect(textOf(r.card.data)).toContain("　→　已跳过")
   })
 
   it("这一轮还没结束：答案只记在题上，等 AI 说完后一起交给 Agent", async () => {
@@ -190,7 +181,7 @@ describe("流式卡：提交表单", () => {
     const r = await submit(messageId, ["q1"], fieldsOfBlock(Q1, { checked: ["甲"], manual: "  都不合适，用 D 库  " }))
     expect(state.questionBlocks[0].answered).toBe("都不合适，用 D 库")
     expect(r.toast.content).toBe("已提交，AI 说完后一起提交")
-    expect(textOf(r.card.data)).toContain("你的回答: 都不合适，用 D 库")
+    expect(textOf(r.card.data)).toContain("　→　都不合适，用 D 库")
   })
 
   it("勾了「跳过」：这道题记成跳过", async () => {
@@ -314,9 +305,10 @@ describe("流式卡：没读到表单内容 / 过期 / 重复", () => {
     const r = await submit(messageId, ["q1", "q2"], { ...fieldsOfBlock(Q1, { checked: ["丙"] }), ...fieldsOfBlock(Q2, { checked: ["甲"] }) })
     expect(state.questionBlocks.map((b: El) => b.answered)).toEqual(["丙", undefined, undefined])
     expect(r.toast.content).toBe("已提交，AI 说完后一起提交")
-    // q3 还开着：新的表单只带它
-    expect(countTag(r.card.data, "form")).toBe(1)
-    expect(textOf(r.card.data)).toContain('"blockIds":["q3"]')
+    // q3 还开着：卡上画的是翻页版的一页，只有它
+    expect(countTag(r.card.data, "form")).toBe(0)
+    expect(textOf(r.card.data)).toContain('"kind":"qp"')
+    expect(textOf(r.card.data)).toContain('"b":"q3","n":1')
   })
 
   it("同时点两次提交：只作答一次，另一次提示已提交；整卡只刷一次", async () => {

@@ -1,6 +1,6 @@
 import { DEFAULT_NODE_GROUP_ID, encodeRepoPairOption } from "./project-types.js";
-import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL } from "./question-answer.js";
-import { checkerFieldName, manualFieldName, skipFieldName } from "./question-multi.js";
+import { QUESTION_MANUAL_SHORT_LABEL, QUESTION_SKIP_LABEL } from "./question-answer.js";
+import type { PageNav } from "./question-page.js";
 import { RepeatLogGate } from "./stream-card-failure.js";
 import type { ImageSize } from "./image-size.js";
 import type { TurnFooterPart } from "./turn-footer.js";
@@ -125,27 +125,38 @@ export interface CardButton {
   section?: string;
 }
 
-/** 题表单里的一道题 */
-export interface QuestionFormItem {
-  /** 勾选框、「跳过」、手动输入框 name 的前缀：整张卡内唯一，不超过 17 个字符（拼上后缀后 element_id 仍不超过飞书的 20 字符上限） */
-  namePrefix: string;
-  /** 题干（markdown） */
-  text: string;
-  /** 选项文字，按题目顺序；每项一个勾选框，下标就是勾选框 name 的序号（见 checkerFieldName） */
-  options: string[];
-  /** 多选；否则单选（单选靠提交时校验，飞书没有单选框） */
-  multi: boolean;
+/** 问题卡一页里的一个选项：label 是控件上的文字（单选是字母，选项全文在题干里；多选是选项全文） */
+export interface QuestionPageOption {
+  label: string;
+  picked: boolean;
 }
 
 /**
- * 一次提问的几道题：同一个表单、一个「提交」。勾选、跳过、手动输入都只在飞书客户端本地生效，
- * 点「提交」才一次性回调，各题的作答随提交按钮回传在 form_value 里（字段 name 见 checkerFieldName / skipFieldName / manualFieldName）。
+ * 问题卡的一页（一次一题）：题干 + 选项 + 「跳过」「手动输入」+ 导航按钮。
+ * 整页是一个根节点，流式卡整卡刷新、重启后就地替换这一页都靠 elementId 定位它。
+ * 点哪个控件都回调，回调值是 action 加上 a（动作）和 i（选项下标）；选了什么存在 daemon 的草稿里，页面按草稿画。
  */
-export interface QuestionForm {
-  items: QuestionFormItem[];
-  /** 提交按钮的回调值 */
-  submitValue: Record<string, unknown>;
+export interface QuestionPageView {
+  /** 整页的组件 ID：各控件的 ID 在它后面接后缀，整张卡内唯一，每个不超过飞书的 20 字符上限 */
+  elementId: string;
+  /** 题干 markdown：单选题已带上 A. B. C. 的选项文字，多道题时前面已带「第几题 / 共几题」 */
+  body: string;
+  multi: boolean;
+  options: QuestionPageOption[];
+  /** 这道题记为跳过 */
+  skipped: boolean;
+  manualOpen: boolean;
+  /** 手动输入框里的字（草稿） */
+  manual: string;
+  nav: PageNav;
+  /** 回调值的公共部分，各控件在它上面加 a（动作）和 i（选项下标） */
+  action: Record<string, unknown>;
 }
+
+/** 流式卡里的问题段：卡上未决的题合成的一页，或一道已答完 / 已关闭的题留下的一行记录 */
+export type StreamQuestionSegment =
+  | { type: "question"; page: QuestionPageView }
+  | { type: "question"; record: { elementId: string; title: string; answer: string } };
 
 /** 卡片标题：字符串，或主标题 + 副标题（分支等小字） */
 export type CardTitle = string | { title: string; subtitle?: string };
@@ -1293,160 +1304,122 @@ export class LarkSender {
     };
   }
 
-  /** 「手动输入」：默认收起、没有边框的折叠面板，点灰色标题才展开里面的输入框 */
-  private static buildQuestionManualPanel(panelId: string, field: Record<string, unknown>): Record<string, unknown> {
+  /**
+   * 问题卡的一页（一次一题）：题干、选项、「跳过」「手动输入」、导航按钮，整页包在一个分栏容器里，是一个根节点。
+   * 单选：选项文字在题干里，按钮只写字母，选中的蓝底；多选：勾选框直接写选项全文。
+   * 点哪个控件都回调（回调值见 QuestionPageView.action），不用表单，所以输入框带飞书自带的发送图标，点它才回传文字。
+   */
+  static buildQuestionPageElement(view: QuestionPageView): Record<string, unknown> {
+    const eid = view.elementId;
+    const on = (a: string, i?: number) => [{ type: "callback", value: { ...view.action, a, ...(i === undefined ? {} : { i }) } }];
+    const rowOf = (id: string, items: Record<string, unknown>[], spacing: string, flex: "none" | "flow") => ({
+      tag: "column_set",
+      element_id: id,
+      flex_mode: flex,
+      horizontal_spacing: spacing,
+      columns: items.map((item) => ({ tag: "column", width: "auto", elements: [item] })),
+    });
+    const textButton = (suffix: string, label: string, a: string, active: boolean) => ({
+      tag: "button",
+      element_id: `${eid}_${suffix}`,
+      type: active ? "primary_text" : "text",
+      size: "small",
+      text: { tag: "plain_text", content: label },
+      behaviors: on(a),
+    });
+    const navButton = (suffix: string, label: string, a: string, type: "default" | "primary") => ({
+      tag: "button",
+      element_id: `${eid}_${suffix}`,
+      type,
+      size: "small",
+      text: { tag: "plain_text", content: label },
+      behaviors: on(a),
+    });
+
+    const elements: Record<string, unknown>[] = [{ tag: "markdown", element_id: `${eid}_t`, content: view.body }];
+    if (view.multi) {
+      view.options.forEach((o, i) => elements.push({
+        tag: "checker",
+        element_id: `${eid}_c${i}`,
+        name: `${eid}_c${i}`,
+        checked: o.picked,
+        text: { tag: "plain_text", content: o.label },
+        behaviors: on("pick", i),
+      }));
+    } else {
+      elements.push(rowOf(`${eid}_o`, view.options.map((o, i) => ({
+        tag: "button",
+        element_id: `${eid}_b${i}`,
+        type: o.picked ? "primary_filled" : "default",
+        text: { tag: "plain_text", content: o.label },
+        behaviors: on("pick", i),
+      })), "8px", "flow"));
+    }
+    elements.push(rowOf(`${eid}_r`, [
+      textButton("s", QUESTION_SKIP_LABEL, "skip", view.skipped),
+      textButton("m", QUESTION_MANUAL_SHORT_LABEL, "man", view.manualOpen),
+    ], "16px", "none"));
+    if (view.manualOpen) {
+      elements.push({
+        tag: "input",
+        element_id: `${eid}_i`,
+        name: `${eid}_i`,
+        input_type: "multiline_text",
+        width: "fill",
+        rows: 1,
+        auto_resize: true,
+        max_rows: 8,
+        ...(view.manual ? { default_value: view.manual } : {}),
+        placeholder: { tag: "plain_text", content: "输入你的回答" },
+        behaviors: on("say"),
+      });
+    }
+    const navButtons: Record<string, unknown>[] = [];
+    if (view.nav.prev) navButtons.push(navButton("np", "上一题", "prev", "default"));
+    if (view.nav.next) navButtons.push(navButton("nn", "下一题", "next", "default"));
+    if (view.nav.submit) navButtons.push(navButton("ns", "提交", "submit", "primary"));
+    if (navButtons.length) elements.push(rowOf(`${eid}_n`, navButtons, "8px", "none"));
+
     return {
-      tag: "collapsible_panel",
-      element_id: panelId,
-      expanded: false,
-      header: {
-        title: { tag: "plain_text", content: QUESTION_MANUAL_LABEL, text_color: "grey", text_size: "notation" },
-        vertical_align: "center",
-        icon: { tag: "standard_icon", token: "down-small-ccm_outlined", size: "16px 16px", color: "grey" },
-        icon_position: "follow_text",
-        icon_expanded_angle: -180,
-      },
-      vertical_spacing: "4px",
-      padding: "0px 0px 0px 0px",
-      elements: [field],
+      tag: "column_set",
+      element_id: eid,
+      flex_mode: "none",
+      columns: [{ tag: "column", width: "weighted", weight: 1, vertical_spacing: "8px", elements }],
     };
   }
 
-  /** 表单里一道题：题干 + 每个选项一个勾选框 + 同一行的「跳过」（勾选框）和默认收起的「手动输入」 */
-  private static buildQuestionFormItemElements(item: QuestionFormItem, index: number, total: number): Record<string, unknown>[] {
-    const prefix = item.namePrefix;
-    const heading = total > 1 ? `**${index + 1}.** ${item.text}` : item.text;
-    // 飞书客户端会校验交互组件带 value（缺了点勾选时报 200340）；表单里的勾选不触发回调，这个值不会被用到
-    const checkValue = { kind: "question_check" };
-    return [
-      {
-        tag: "markdown",
-        content: `${heading}\n<font color='grey'>${item.multi ? "可多选" : "单选"}</font>`,
-        element_id: `${prefix}_md`.slice(0, 20),
-      },
-      ...item.options.map((option, i) => ({
-        tag: "checker",
-        name: checkerFieldName(prefix, i),
-        checked: false,
-        text: { tag: "plain_text", content: option },
-        value: checkValue,
-      })),
-      {
-        tag: "column_set",
-        flex_mode: "none",
-        horizontal_spacing: "12px",
-        columns: [
-          {
-            tag: "column",
-            width: "auto",
-            vertical_align: "top",
-            elements: [{
-              tag: "checker",
-              name: skipFieldName(prefix),
-              checked: false,
-              text: { tag: "plain_text", content: QUESTION_SKIP_LABEL, text_color: "grey", text_size: "notation" },
-              value: checkValue,
-            }],
-          },
-          {
-            tag: "column",
-            width: "weighted",
-            weight: 1,
-            vertical_align: "top",
-            elements: [LarkSender.buildQuestionManualPanel(`${prefix}_mn`.slice(0, 20), {
-              tag: "input",
-              name: manualFieldName(prefix),
-              input_type: "multiline_text",
-              width: "fill",
-              rows: 1,
-              auto_resize: true,
-              max_rows: 8,
-              placeholder: { tag: "plain_text", content: "输入你的回答，写了就以这里为准" },
-              label_position: "top",
-            })],
-          },
-        ],
-      },
-    ];
+  /** 一道题答完（或被关闭）后留下的一行：灰字题干 → 回答。题干和回答都压成一行、截短，免得把卡撑大 */
+  static buildQuestionRecordElement(opts: { elementId: string; title: string; answer: string }): Record<string, unknown> {
+    return LarkSender.buildQuestionRecordsElement(opts.elementId, [opts]);
   }
 
-  /**
-   * 未决的题：一个表单，各题按顺序排开，最底下一个「提交」，提交前随便改。
-   * 飞书规定表单容器只能放在卡片根节点，不能放进折叠面板（也不能放进分栏、交互容器），
-   * 但表单自己可以包折叠面板——所以流式卡里（panel: true）是根节点一个表单，
-   * 表单里一个和别的问题块同款的灰框面板，题干、勾选框、提交按钮、提示都在面板里，边框不会丢。
-   * 独立的题卡（不传 panel）没有灰框，提示在表单外面。
-   * 提交后回到 buildQuestionBlockElement 的面板样式（每题一个）。
-   * 勾选、跳过、输入都在客户端本地完成，点「提交」才回调一次，所以操作时没有等待渲染。
-   */
-  static buildQuestionFormElements(opts: {
-    form: QuestionForm;
-    footer?: string;
-    /** 表单的组件 ID（不超过 20 个字符）；面板的 ID 在它后面接 _pn */
-    elementId: string;
-    /** 题和提交按钮、提示一起放进表单里的灰框面板（流式卡用） */
-    panel?: boolean;
-  }): Record<string, unknown>[] {
-    const { form } = opts;
-    const eid = opts.elementId;
-    const foot = opts.footer?.replace(/^\s+|\s+$/gu, "");
-    const fields: Record<string, unknown>[] = form.items.flatMap((item, i) => [
-      ...(i > 0 ? [{ tag: "hr" }] : []),
-      ...LarkSender.buildQuestionFormItemElements(item, i, form.items.length),
-    ]);
-    fields.push({
-      tag: "button",
-      name: `${eid}_submit`,
-      text: { tag: "plain_text", content: "提交" },
-      type: "primary",
-      // 面板自己有 8px 的组件间距，不用再额外垫一段
-      margin: opts.panel ? "0px" : "8px 0px 0px 0px",
-      form_action_type: "submit",
-      behaviors: [{ type: "callback", value: form.submitValue }],
-    });
-
-    if (opts.panel) {
-      if (foot) fields.push({ tag: "markdown", content: foot, text_size: "notation" });
-      const title = form.items.length > 1 ? `❓ ${form.items.length} 道题待回答` : "❓ 待选择";
-      return [{
-        tag: "form",
-        name: `${eid}_form`,
-        element_id: eid,
-        elements: [LarkSender.buildQuestionPanel(`${eid}_pn`.slice(0, 20), title, fields, true)],
-      }];
-    }
-
-    const els: Record<string, unknown>[] = [{
-      tag: "form",
-      name: `${eid}_form`,
-      element_id: eid,
-      vertical_spacing: "4px",
-      elements: fields,
-    }];
-    if (foot) els.push({ tag: "markdown", content: foot, text_size: "notation" });
-    return els;
+  /** 几道题的记录合成一个组件、一题一行：重启后把整页就地换成记录时用（就地替换只能一个组件换一个组件） */
+  static buildQuestionRecordsElement(elementId: string, rows: Array<{ title: string; answer: string }>): Record<string, unknown> {
+    const oneLine = (s: string, max: number) => {
+      const t = s.replace(/\s*\n\s*/g, " ").trim();
+      return t.length > max ? `${t.slice(0, max)}…` : t;
+    };
+    return {
+      tag: "markdown",
+      element_id: elementId,
+      content: rows.map((r) => `<font color='grey'>${oneLine(r.title, 40)}</font>　→　${oneLine(r.answer, 200)}`).join("\n"),
+    };
   }
 
-  /** 独立的题卡（不在流式卡里）：会话横幅 + buildQuestionFormElements */
-  static buildQuestionFormCard(opts: {
-    form: QuestionForm;
-    elementId: string;
-    title?: CardTitle;
-    footer?: string;
-  }): any {
+  /** 独立的题卡（不在流式卡里）：会话横幅 + 一页 */
+  static buildQuestionPageCard(opts: { page: QuestionPageView; title?: CardTitle }): any {
     const card = LarkSender.buildCard("", opts.title);
-    card.body.elements.push(...LarkSender.buildQuestionFormElements(opts));
+    card.body.elements.push(LarkSender.buildQuestionPageElement(opts.page));
     return card;
   }
 
   /** 发独立的题卡；返回值约定同 sendCardWithButtons（null = 已回复成功但无 message_id，不得再直发） */
-  async sendQuestionFormCard(
-    opts: Parameters<typeof LarkSender.buildQuestionFormCard>[0],
+  async sendQuestionPageCard(
+    opts: Parameters<typeof LarkSender.buildQuestionPageCard>[0],
     replyMessageId?: string,
     chatId?: string,
   ): Promise<string | null | undefined> {
-    const items = opts.form.items.map((item, i) => (i === 0 ? { ...item, text: `${this.messagePrefix}${item.text}` } : item));
-    const card = LarkSender.buildQuestionFormCard({ ...opts, form: { ...opts.form, items } });
+    const card = LarkSender.buildQuestionPageCard({ ...opts, page: { ...opts.page, body: `${this.messagePrefix}${opts.page.body}` } });
     return this.sendInteractiveCard(card, replyMessageId, chatId);
   }
 
@@ -1717,7 +1690,7 @@ export class LarkSender {
       | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number } }
       | { type: "reply"; text: string }
       | { type: "todos"; items: Array<{ content: string; status: string }> }
-      | { type: "question"; questionText: string; form?: QuestionForm; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
+      | StreamQuestionSegment
       | { type: "image"; imageKey: string; width: number; height: number }
     >;
     thinking?: string;
@@ -1808,23 +1781,7 @@ export class LarkSender {
         if (seg.type === "omitted") {
           els.push({ tag: "markdown", content: seg.text, element_id: "omitted_notice" });
         } else if (seg.type === "question") {
-          if (seg.form) {
-            // 未决的题：表单必须在根节点，不能被折叠面板包着；灰框面板放在表单里面，边框和别的问题块一致
-            els.push(...LarkSender.buildQuestionFormElements({
-              form: seg.form,
-              footer: seg.footer,
-              elementId: seg.elementId ?? "question_form",
-              panel: true,
-            }));
-          } else {
-            els.push(LarkSender.buildQuestionBlockElement({
-              questionText: seg.questionText,
-              footer: seg.footer,
-              elementId: seg.elementId,
-              expanded: seg.expanded,
-              headerTitle: seg.headerTitle,
-            }));
-          }
+          els.push("page" in seg ? LarkSender.buildQuestionPageElement(seg.page) : LarkSender.buildQuestionRecordElement(seg.record));
         } else if (seg.type === "image") {
           els.push(LarkSender.buildImageElement(seg.imageKey, { width: seg.width, height: seg.height }));
         } else if (seg.type === "thinking") {
@@ -2051,7 +2008,7 @@ export class LarkSender {
       | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number } }
       | { type: "reply"; text: string }
       | { type: "todos"; items: Array<{ content: string; status: string }> }
-      | { type: "question"; questionText: string; form?: QuestionForm; footer?: string; elementId?: string; expanded?: boolean; headerTitle?: string }
+      | StreamQuestionSegment
       | { type: "image"; imageKey: string; width: number; height: number }
     >;
     thinking?: string;
@@ -2814,7 +2771,7 @@ export class LarkSender {
             elementTag: data?.action?.tag,
             expanded: data?.action?.expanded,
           };
-          this.log("INFO", `卡片按钮点击: msg=${evt.messageId} value=${JSON.stringify(evt.value)?.slice(0, 200)}`);
+          this.log("INFO", `卡片按钮点击: msg=${evt.messageId} value=${JSON.stringify(evt.value)?.slice(0, 200)}${data?.action?.checked === undefined ? "" : ` checked=${data.action.checked}`}${evt.inputValue === undefined ? "" : ` input=${evt.inputValue.slice(0, 60)}`}`);
           if (!onCardAction) return {};
           return (await onCardAction(evt)) ?? {};
         } catch (e: any) {

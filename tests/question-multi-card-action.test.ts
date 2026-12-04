@@ -1,13 +1,13 @@
 /**
  * 旧版飞书多选题卡（题表单之前发出、每道题各带一个「提交」）的卡片回调：直接驱动 daemon 里真实的 handleCardAction，
  * 通道里挂一个假的飞书发送器（记录每次整卡刷新），验证「表单提交 → 读勾选 → 作答」这套状态机。
- * 新卡（一次提问一个表单、一个提交）见 question-form-submit.test.ts。
+ * 现在发出的翻页版新卡见 question-page-card.test.ts / question-page-action.test.ts；表单版旧卡的提交见 question-form-submit.test.ts。
  *
  * 勾选在飞书客户端本地完成、不回调；服务端只会收到「提交」这一次回调，
  * 勾选内容在 formValue 里（LarkSender 收到回调时已把布尔值转成字符串 "true" / "false"）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { agentStreamCards, cardQuestionMap, channels, buildCardSegmentsFromPayload, handleCardAction } from "../src/daemon.js"
+import { agentStreamCards, cardQuestionMap, channels, handleCardAction, streamQuestionElementId } from "../src/daemon.js"
 import { checkerFieldName } from "../src/shared/question-multi.js"
 
 type El = Record<string, any>
@@ -45,17 +45,8 @@ function seedCard(block: El = {}, ...more: El[]) {
 
 const blockOf = (id = "q1") => agentStreamCards.get(SESSION)!.questionBlocks.find((b) => b.blockId === id)!
 
-/** 卡片上这道题的勾选框 name 前缀：取自真实渲染出的表单，和客户端实际回传的字段名同源 */
-function prefixOf(blockId = "q1"): string {
-  const [seg] = buildCardSegmentsFromPayload(
-    { segments: [{ type: "question", blockId, text: "x", options: OPTIONS, multi: true }] },
-    { finish: false, showThinking: false },
-    undefined,
-    SESSION,
-  )
-  if (seg.type !== "question" || !seg.form) throw new Error("没渲染出表单")
-  return seg.form.items[0].namePrefix
-}
+/** 旧版表单里这道题的勾选框 name 前缀 = 题在卡上的组件 ID（升级前发出的卡就是这样回传字段的） */
+const prefixOf = (blockId = "q1"): string => streamQuestionElementId(blockId)
 
 /** 提交时飞书回传的表单值：每个勾选框一个 "true" / "false" */
 const formOf = (checked: string[], prefix = prefixOf()) =>
@@ -109,10 +100,10 @@ describe("飞书多选题：提交", () => {
     expect(r.card.type).toBe("raw")
     expect(countTag(r.card.data, "form")).toBe(0)
     expect(countTag(r.card.data, "checker")).toBe(0)
-    expect(JSON.stringify(r.card.data)).toContain("已选择: **SUB_CHILD、SUB_ADULT**")
+    expect(JSON.stringify(r.card.data)).toContain("　→　SUB_CHILD、SUB_ADULT")
     // 同时把整张卡推给飞书（流式卡全量更新）
     expect(sender.updateStreamingCard).toHaveBeenCalledTimes(1)
-    expect(JSON.stringify(updates[0])).toContain("已选择: **SUB_CHILD、SUB_ADULT**")
+    expect(JSON.stringify(updates[0])).toContain("　→　SUB_CHILD、SUB_ADULT")
   })
 
   it("只勾一项：答案就是这个选项本身", async () => {
@@ -167,15 +158,15 @@ describe("飞书多选题：提交", () => {
 })
 
 describe("飞书多选题：同一张卡里有两道题", () => {
-  it("提交第一题只读第一题的勾选；第二题还开着，表单和勾选框原样留在卡上", async () => {
+  it("提交第一题只读第一题的勾选；第二题还开着，卡上画成翻页版的一页（只有第二题的勾选框）", async () => {
     seedCard({ blockId: "q1" }, { blockId: "q2", text: "第二题？" })
     const r = await submit(formOf(["SUB_TEEN"], prefixOf("q1")), "q1")
     expect(blockOf("q1").answered).toBe("SUB_TEEN")
     expect(blockOf("q2").answered).toBeUndefined()
     expect(r.toast.content).toContain("已选择")
-    expect(countTag(r.card.data, "form")).toBe(1)
-    // 第二题的表单：每个选项一个勾选框，外加「跳过」
-    expect(countTag(r.card.data, "checker")).toBe(OPTIONS.length + 1)
+    expect(countTag(r.card.data, "form")).toBe(0)
+    // 第二题的一页：每个选项一个勾选框
+    expect(countTag(r.card.data, "checker")).toBe(OPTIONS.length)
   })
 
   it("别的题的勾选框字段不会算到这道题头上", async () => {

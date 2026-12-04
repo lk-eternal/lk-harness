@@ -1,6 +1,6 @@
 /**
  * 旧版飞书点选题卡（题表单之前发出、每道题各自回调）的两个出口：灰字「跳过」和默认收起的「手动输入」。
- * 新卡（一次提问一个表单、一个提交）见 question-form-card.test.ts / question-form-submit.test.ts。
+ * 现在发出的翻页版新卡见 question-page-card.test.ts / question-page-action.test.ts；表单版旧卡的提交见 question-form-submit.test.ts。
  *
  * 规则：
  *   · 跳过 = 这道题的作答值是固定的 SKIP_ANSWER，汇总里交给 Agent 的是「用户选择跳过」；
@@ -23,7 +23,7 @@ const h = vi.hoisted(() => {
 
 import {
   agentStreamCards, buildCardSegmentsFromPayload, cardQuestionMap, channels, handleCardAction,
-  questionRounds, questionWaits, rememberStreamCardQuestion, streamQuestionWaitTarget,
+  questionRounds, questionWaits, rememberStreamCardQuestion, streamQuestionElementId, streamQuestionWaitTarget,
 } from "../src/daemon.js"
 import { clearAllQueueMessages, getQueueMessages, initFileQueue } from "../src/file-queue.js"
 import { LarkSender } from "../src/shared/lark-core.js"
@@ -68,17 +68,8 @@ function nodesIn(node: unknown, tag: string, out: El[] = []): El[] {
   return out
 }
 
-/** 题目在卡上的组件 ID（也是多选表单勾选框 name 的前缀）：取自真实渲染 */
-function elementIdOf(blockId: string): string {
-  const [seg] = buildCardSegmentsFromPayload(
-    { segments: [{ type: "question", blockId, text: "x", options: ["a", "b"] }] },
-    { finish: false, showThinking: false },
-    undefined,
-    SESSION,
-  )
-  if (seg.type !== "question" || !seg.elementId) throw new Error("没渲染出题目组件")
-  return seg.elementId
-}
+/** 题目在卡上的组件 ID：旧版多选表单勾选框 name 的前缀，答完后一行记录的组件 ID 也是它 */
+const elementIdOf = streamQuestionElementId
 
 /** 活卡（在内存里）+ 登记，和 /api/send-question 发出题之后的状态一致 */
 function seedLiveCard(blocks: El[]): { messageId: string; state: any } {
@@ -125,13 +116,13 @@ const typed = (messageId: string, text: string, blockId?: string) =>
 const submitForm = (messageId: string, blockId: string, formValue: El, kind = "question_submit") =>
   act(messageId, { kind, sk: SESSION, blockId }, { formValue })
 
-/** 最近一次整卡刷新里，某个组件 ID 对应的折叠面板 */
-function panelOnLiveCard(elementId: string): El {
+/** 最近一次整卡刷新里，某道题答完后留下的那一行记录的文字 */
+function recordOnLiveCard(blockId: string): string {
   const calls = sender.updateStreamingCard.mock.calls as unknown as [string, El][]
   const card = calls.at(-1)?.[1]
-  const panel = nodesIn(card, "collapsible_panel").find((p) => p.element_id === elementId)
-  if (!panel) throw new Error(`整卡里没有组件 ${elementId}`)
-  return panel
+  const record = nodesIn(card, "markdown").find((m) => m.element_id === elementIdOf(blockId))
+  if (!record) throw new Error(`整卡里没有题 ${blockId} 的记录`)
+  return record.content
 }
 const replaced = () => sender.replaceCardElement.mock.calls as unknown as [string, string, El, number][]
 
@@ -159,25 +150,6 @@ describe("卡片结构：流式卡里的题（作答后的样子）", () => {
   }
   const open = (over: El = {}) => ({ type: "question", blockId: "q1", text: "用哪个库？", options: ["A", "B"], ...over })
 
-  it("多道题：element_id 不超过 20 个字符、整卡不重名，输入框 name 不重名", () => {
-    const els = render([open({ blockId: "q1" }), open({ blockId: "q2", multi: true }), open({ blockId: "q3" })])
-    const ids: string[] = []
-    const walk = (x: unknown) => {
-      if (Array.isArray(x)) return x.forEach(walk)
-      if (x && typeof x === "object") {
-        const el = x as El
-        if (typeof el.element_id === "string") ids.push(el.element_id)
-        Object.values(el).forEach(walk)
-      }
-    }
-    walk(els)
-    expect(new Set(ids).size).toBe(ids.length)
-    expect(ids.every((id) => id.length <= 20 && /^[A-Za-z][A-Za-z0-9_]*$/.test(id))).toBe(true)
-    const inputNames = nodesIn(els, "input").map((i) => i.name as string)
-    expect(inputNames).toHaveLength(3)
-    expect(new Set(inputNames).size).toBe(3)
-  })
-
   it("答完 / 关闭后：两个出口都没有了", () => {
     for (const over of [{ answered: "A" }, { answered: SKIP_ANSWER }, { answered: "自己写的" }, { closedNote: "问题已关闭" }]) {
       const els = render([open(over)])
@@ -186,35 +158,30 @@ describe("卡片结构：流式卡里的题（作答后的样子）", () => {
     }
   })
 
-  it("作答后折叠面板标题和灰字：点选项 / 跳过 / 手动输入各写各的；用户的文字里有「已关闭」也不会被认成关闭", () => {
-    const titleOf = (over: El) => render([open(over)]).find((e) => e.tag === "collapsible_panel")!.header.title.content
-    const footerOf = (over: El) => {
-      const panel = render([open(over)]).find((e) => e.tag === "collapsible_panel")!
-      return panel.elements.at(-1).content
+  it("作答后留下一行「题干 → 回答」：点选项 / 跳过 / 手动输入各写各的，关闭写关闭原因", () => {
+    const recordOf = (over: El) => {
+      const els = render([open(over)])
+      expect(els).toHaveLength(1)
+      return els[0].content
     }
-    expect(titleOf({ answered: "A" })).toBe("✅ 已作答")
-    expect(footerOf({ answered: "A" })).toBe("✅ 已选择: **A**")
-
-    expect(titleOf({ answered: SKIP_ANSWER })).toBe("⏭️ 已跳过")
-    expect(footerOf({ answered: SKIP_ANSWER })).toBe("⏭️ 已跳过")
-
-    expect(titleOf({ answered: "都不合适，用 C 库" })).toBe("✅ 已作答")
-    expect(footerOf({ answered: "都不合适，用 C 库" })).toBe("✅ 你的回答: 都不合适，用 C 库")
-    expect(titleOf({ answered: "问题已关闭，别问了" })).toBe("✅ 已作答")
-
-    expect(titleOf({ closedNote: "问题已关闭" })).toBe("⌛ 问题已关闭")
+    const stem = "<font color='grey'>用哪个库？</font>　→　"
+    expect(recordOf({ answered: "A" })).toBe(`${stem}A`)
+    expect(recordOf({ answered: SKIP_ANSWER })).toBe(`${stem}已跳过`)
+    expect(recordOf({ answered: "都不合适，用 C 库" })).toBe(`${stem}都不合适，用 C 库`)
+    // 用户的文字里有「已关闭」，照原样当回答写出来
+    expect(recordOf({ answered: "问题已关闭，别问了" })).toBe(`${stem}问题已关闭，别问了`)
+    expect(recordOf({ closedNote: "问题已关闭" })).toBe(`${stem}问题已关闭`)
   })
 
   it("手动输入的文字压成一行、截短，免得把卡撑大", () => {
     const long = `第一行\n第二行${"字".repeat(500)}`
-    const panel = render([open({ answered: long })]).find((e) => e.tag === "collapsible_panel")!
-    const footer: string = panel.elements.at(-1).content
-    expect(footer.startsWith("✅ 你的回答: 第一行 第二行")).toBe(true)
-    expect(footer).not.toContain("\n")
-    expect(footer.length).toBeLessThan(230)
-    expect(footer.endsWith("…")).toBe(true)
+    const [record] = render([open({ answered: long })])
+    const content: string = record.content
+    expect(content.startsWith("<font color='grey'>用哪个库？</font>　→　第一行 第二行")).toBe(true)
+    expect(content).not.toContain("\n")
+    expect(content.length).toBeLessThan(260)
+    expect(content.endsWith("…")).toBe(true)
   })
-
 })
 
 describe("流式卡里作答：单选", () => {
@@ -224,9 +191,7 @@ describe("流式卡里作答：单选", () => {
 
     expect(r.toast).toMatchObject({ type: "success", content: "已跳过，AI 说完后一起提交" })
     expect(state.questionBlocks[0].answered).toBe(SKIP_ANSWER)
-    const panel = panelOnLiveCard(elementIdOf("q_single"))
-    expect(panel.header.title.content).toBe("⏭️ 已跳过")
-    expect(panel.elements.at(-1).content).toBe("⏭️ 已跳过")
+    expect(recordOnLiveCard("q_single")).toBe("<font color='grey'>用哪个库？</font>　→　已跳过")
     expect(queued()).toEqual([])
   })
 
@@ -236,9 +201,7 @@ describe("流式卡里作答：单选", () => {
 
     expect(r.toast).toMatchObject({ type: "success", content: "已提交: 我想用 C 库，AI 说完后一起提交" })
     expect(state.questionBlocks[0].answered).toBe("我想用 C 库")
-    const panel = panelOnLiveCard(elementIdOf("q_single"))
-    expect(panel.header.title.content).toBe("✅ 已作答")
-    expect(panel.elements.at(-1).content).toBe("✅ 你的回答: 我想用 C 库")
+    expect(recordOnLiveCard("q_single")).toBe("<font color='grey'>用哪个库？</font>　→　我想用 C 库")
   })
 
   it("手动输入什么都没写：当作过期提示，题不动", async () => {
@@ -293,14 +256,14 @@ describe("流式卡里作答：多选", () => {
     const r = await submitForm(messageId, "q_multi", fields([true, false, false], "  只要产品  "))
     expect(state.questionBlocks[0].answered).toBe("只要产品")
     expect(r.toast.content).toContain("已提交: 只要产品")
-    expect(panelOnLiveCard(elementIdOf("q_multi")).elements.at(-1).content).toBe("✅ 你的回答: 只要产品")
+    expect(recordOnLiveCard("q_multi")).toBe("<font color='grey'>给哪些人开？</font>　→　只要产品")
   })
 
   it("点表单里的「跳过」：不看勾选，这道题记成跳过", async () => {
     const { messageId, state } = seedLiveCard([MULTI])
     await submitForm(messageId, "q_multi", fields([true, true, false], "写了也不算"), "question_skip")
     expect(state.questionBlocks[0].answered).toBe(SKIP_ANSWER)
-    expect(panelOnLiveCard(elementIdOf("q_multi")).header.title.content).toBe("⏭️ 已跳过")
+    expect(recordOnLiveCard("q_multi")).toBe("<font color='grey'>给哪些人开？</font>　→　已跳过")
   })
 
   it("什么都没勾、手动输入也是空：提示先勾选，题不动", async () => {

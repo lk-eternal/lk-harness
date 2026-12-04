@@ -1,5 +1,5 @@
 import type { AppChatQuestionItem } from "../../../shared/app-chat-types"
-import { answerKind, pickFromAnswer, resolveAnswer, type QuestionPick } from "../../../shared/question-answer"
+import { pickFromAnswer, resolveAnswer, type QuestionPick } from "../../../shared/question-answer"
 
 /**
  * 问题条当前显示哪一道。
@@ -61,10 +61,4 @@ export function neighborQuestion(pending: readonly AppChatQuestionItem[], curren
   return at < 0 ? undefined : pending[at + delta]
 }
 
-/** 聊天流里那一行只读记录的两半：题干（取第一行、去掉加粗和代码标记）和回答 */
-export function questionRecordParts(item: AppChatQuestionItem): { title: string; answer: string } {
-  const firstLine = item.text.split("\n").find((line) => line.trim()) ?? ""
-  const title = firstLine.replace(/\*\*|`/g, "").replace(/^[#>\-\s]+/, "").trim()
-  if (!item.answered) return { title, answer: item.closedNote ?? "" }
-  return { title, answer: answerKind(item.answered, item.options, !!item.multi) === "skip" ? "已跳过" : item.answered }
-}
+export { questionRecordParts } from "../../../shared/question-answer"

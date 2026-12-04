@@ -27,8 +27,8 @@ const h = vi.hoisted(() => {
 })
 
 import {
-  agentStreamCards, buildCardSegmentsFromPayload, cardQuestionMap, channels, expireOpenCardQuestionsForSession,
-  handleCardAction, rememberStreamCardQuestion,
+  agentStreamCards, cardQuestionMap, channels, expireOpenCardQuestionsForSession,
+  handleCardAction, rememberStreamCardQuestion, streamQuestionElementId,
 } from "../src/daemon.js"
 import { clearAllQueueMessages, getQueueMessages, initFileQueue } from "../src/file-queue.js"
 import { checkerFieldName } from "../src/shared/question-multi.js"
@@ -59,17 +59,8 @@ const rt: any = {
 let seq = 0
 const queued = () => getQueueMessages().map((m) => m.preview)
 
-/** 题目在卡上的组件 ID：取自真实渲染，和关题 / 作答时替换的是同一个 */
-function elementIdOf(blockId: string): string {
-  const [seg] = buildCardSegmentsFromPayload(
-    { segments: [{ type: "question", blockId, text: "x", options: ["a", "b"] }] },
-    { finish: false, showThinking: false },
-    undefined,
-    SESSION,
-  )
-  if (seg.type !== "question" || !seg.elementId) throw new Error("没渲染出题目组件")
-  return seg.elementId
-}
+/** 旧版卡（一道题一个组件）上题目的组件 ID：关题 / 作答时替换的就是它 */
+const elementIdOf = streamQuestionElementId
 
 /** 重启后登记里的样子：有卡号、各题快照；内存里没有这张卡 */
 function seedRestored(blocks: El[], over: El = {}) {
@@ -204,6 +195,48 @@ describe("用户打字（那一轮已结束，重启后常见）：把卡上还�
     expect(cardQuestionMap.has(mine.messageId)).toBe(false)
     expect(cardQuestionMap.has(other.messageId)).toBe(true)
     expect(replaced().map((c) => c[0])).toEqual([mine.cardId])
+  })
+})
+
+describe("翻页版的卡（一次一题）：重启后用户打字，开着的题合成的那一页整页换成已关闭的记录", () => {
+  const pagedRestored = (blocks: El[], over: El = {}) => seedRestored(blocks, { paged: true, ...over })
+
+  it("几道题开着：只发一次请求，把页（固定组件 ID q_page）换成一个组件，一题一行「题干 → 已关闭」，别的内容不碰，登记摘掉", async () => {
+    const { messageId, cardId } = pagedRestored([SINGLE, MULTI])
+    await expireOpenCardQuestionsForSession(SESSION, NOTE)
+
+    expect(replaced()).toHaveLength(1)
+    const [id, elementId, el] = replaced()[0]
+    expect([id, elementId]).toEqual([cardId, "q_page"])
+    expect(el.tag).toBe("markdown")
+    expect(el.element_id).toBe("q_page")
+    expect(el.content).toBe(`<font color='grey'>状态怎么样？</font>　→　${NOTE}\n<font color='grey'>给哪些人开？</font>　→　${NOTE}`)
+    for (const tag of ["button", "checker", "input", "form"]) expect(hasTag(el, tag)).toBe(false)
+    expect(sender.updateStreamingCard).not.toHaveBeenCalled()
+    expect(sender.patchCard).not.toHaveBeenCalled()
+    expect(sender.patchRawCard).not.toHaveBeenCalled()
+    expect(cardQuestionMap.has(messageId)).toBe(false)
+  })
+
+  it("已经答过的题不在那一页里：只写还开着的", async () => {
+    pagedRestored([{ ...SINGLE, answered: "正常" }, MULTI])
+    await expireOpenCardQuestionsForSession(SESSION, NOTE)
+    expect(replaced()).toHaveLength(1)
+    expect(replaced()[0][2].content).toBe(`<font color='grey'>给哪些人开？</font>　→　${NOTE}`)
+  })
+
+  it("题都已经答完 / 关掉：不发任何请求，登记照样摘掉", async () => {
+    const { messageId } = pagedRestored([{ ...SINGLE, answered: "正常" }, { ...MULTI, closedNote: "老的" }])
+    await expireOpenCardQuestionsForSession(SESSION, NOTE)
+    expect(sender.replaceCardElement).not.toHaveBeenCalled()
+    expect(cardQuestionMap.has(messageId)).toBe(false)
+  })
+
+  it("改卡失败：登记也摘掉（和旧版一样，之后点这张卡只会提示已过期）", async () => {
+    sender.replaceCardElement.mockResolvedValueOnce(false)
+    const { messageId } = pagedRestored([SINGLE])
+    await expireOpenCardQuestionsForSession(SESSION, NOTE)
+    expect(cardQuestionMap.has(messageId)).toBe(false)
   })
 })
 
@@ -362,7 +395,24 @@ describe("登记里的题目快照跟着活卡走", () => {
     agentStreamCards.delete(SESSION)
     sender.replaceCardElement.mockClear()
     await expireOpenCardQuestionsForSession(SESSION, NOTE)
-    expect(replaced().map((c) => c[1])).toEqual([elementIdOf("q_multi")])
+    // 翻页版的卡：开着的题合成一页，整页换成「已关闭」的记录；已答的那道不在里面
+    expect(replaced().map((c) => c[1])).toEqual(["q_page"])
+    expect(textOf(replaced()[0][2])).toContain("给哪些人开？")
+    expect(textOf(replaced()[0][2])).not.toContain("状态怎么样？")
+  })
+
+  it("翻页版的登记：带上翻页版标记、翻到哪一题、各题的草稿；存盘再恢复（JSON 往返）后原样还在", () => {
+    const messageId = seedLiveCard([SINGLE, MULTI])
+    const stream = agentStreamCards.get(SESSION)!
+    stream.questionCursor = "q_multi"
+    stream.questionBlocks[1].draft = { picked: ["测试"], skip: false, manual: "", manualOpen: false }
+    rememberStreamCardQuestion(stream, {
+      text: MULTI.text, options: MULTI.options, sessionKey: SESSION, chatKey: CHAT, createdAt: Date.now(),
+    })
+    const restored = JSON.parse(JSON.stringify(Object.fromEntries(cardQuestionMap)))[messageId]
+    expect(restored).toMatchObject({ paged: true, cursor: "q_multi" })
+    expect(restored.blocks[0].draft).toBeUndefined()
+    expect(restored.blocks[1].draft).toEqual({ picked: ["测试"], skip: false, manual: "", manualOpen: false })
   })
 
   it("登记经过存盘再恢复（JSON 往返）后，关题照样认得出", async () => {
