@@ -157,6 +157,14 @@ describe("流式卡里未决的题：一页一道", () => {
     expect(buttonLabels(byId(render(blocks, "q3").els, "n"))).toEqual(["上一题", "提交"])
   })
 
+  it("手动输入框展开时没有上一题 / 下一题 / 提交（输入框的字只有点发送图标才回传，点这些按钮会丢字），收起后又有", () => {
+    const pageWith = (manualOpen: boolean) =>
+      render([open("q1"), open("q2", { multi: true, draft: { ...emptyPageDraft(), manualOpen } }), open("q3")], "q2").els
+    expect(byId(pageWith(true), "n")).toBeUndefined()
+    expect(nodesIn(pageWith(true), "input")).toHaveLength(1)
+    expect(buttonLabels(byId(pageWith(false), "n"))).toEqual(["上一题", "下一题"])
+  })
+
   it("导航按钮的回调值：动作、会话、这页的题块 ID、未决题数；提交是主按钮", () => {
     const { els } = render([open("q1"), open("q2")], "q2")
     const [prev, submit] = nodesIn(byId(els, "n"), "button")

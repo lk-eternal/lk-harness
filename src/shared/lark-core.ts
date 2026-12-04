@@ -1374,10 +1374,12 @@ export class LarkSender {
         behaviors: on("say"),
       });
     }
+    // 输入框展开时不放翻页和提交：输入框里的字只有点它的发送图标才会回传，点这些按钮服务端读不到，字会丢
+    const nav = view.manualOpen ? undefined : view.nav;
     const navButtons: Record<string, unknown>[] = [];
-    if (view.nav.prev) navButtons.push(navButton("np", "上一题", "prev", "default"));
-    if (view.nav.next) navButtons.push(navButton("nn", "下一题", "next", "default"));
-    if (view.nav.submit) navButtons.push(navButton("ns", "提交", "submit", "primary"));
+    if (nav?.prev) navButtons.push(navButton("np", "上一题", "prev", "default"));
+    if (nav?.next) navButtons.push(navButton("nn", "下一题", "next", "default"));
+    if (nav?.submit) navButtons.push(navButton("ns", "提交", "submit", "primary"));
     if (navButtons.length) elements.push(rowOf(`${eid}_n`, navButtons, "8px", "none"));
 
     return LarkSender.buildQuestionPanel(eid, "❓ 待选择", elements, true);

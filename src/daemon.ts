@@ -4246,15 +4246,27 @@ async function handleLivePageAction(
   return { card: { type: "raw", data: cardJson } };
 }
 
-/** 按草稿把整张流式卡画回，返回新卡面：回调的响应里带上它，客户端当场换上。卡已收口 / 刷新失败返回 undefined */
-function redrawLiveStreamCard(sk: string): Promise<Record<string, unknown> | undefined> {
-  return enqueueCardOp(sk, async () => {
+/**
+ * 按草稿把整张流式卡画回，返回新卡面：回调的响应里带上它，客户端当场换上，不等服务端那份卡刷完（等的话每点一下多转一个整卡 PUT 的来回）。
+ * 服务端的卡随后在链里补刷，失败只记日志：草稿已经记下，下一次刷新会按同样的草稿画。卡已收口返回 undefined
+ */
+async function redrawLiveStreamCard(sk: string): Promise<Record<string, unknown> | undefined> {
+  const cardJson = await enqueueCardOp(sk, () => {
     const state = agentStreamCards.get(sk);
     if (!state) return undefined;
     const ch = resolveChannel(sk, { allowDefault: false });
-    if (ch.type !== "feishu" || !(await refreshAgentStreamCard(sk, state, ch, { finish: false }))) return undefined;
-    return buildAgentStreamCardJson(sk, state, ch, false).cardJson;
+    return ch.type === "feishu" ? buildAgentStreamCardJson(sk, state, ch, false).cardJson : undefined;
   });
+  if (cardJson) {
+    enqueueCardOp(sk, async () => {
+      const state = agentStreamCards.get(sk);
+      const ch = resolveChannel(sk, { allowDefault: false });
+      if (state && ch.type === "feishu") await refreshAgentStreamCard(sk, state, ch, { finish: false });
+    }).catch((e: any) => {
+      log("WARN", `[StreamCard] 问题卡点击后补刷整卡异常 session=${sk}: ${e?.message ?? e}`);
+    });
+  }
+  return cardJson;
 }
 
 /**

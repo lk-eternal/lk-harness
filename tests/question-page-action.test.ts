@@ -406,26 +406,39 @@ describe("流式卡：过期 / 重复 / 失败", () => {
     expect(state.questionBlocks.map((b: El) => b.answered)).toEqual(["甲", "不要"])
   })
 
-  it("翻页时刷卡失败：提示重试；草稿和游标已经记下，下一次操作就能画出来", async () => {
+  it("回调不等整卡刷新：服务端的卡还没刷完，回调就带着新卡面返回", async () => {
+    const { messageId } = seedLiveCard([Q1, Q3])
+    let finishRefresh: () => void = () => {}
+    sender.updateStreamingCard.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finishRefresh = () => resolve(true) }))
+    const r = await qp(messageId, "man", { b: "q1", n: 2 })
+    expect(r.card).toBeDefined()
+    await vi.waitFor(() => expect(refreshes()).toBe(1))
+    finishRefresh()
+  })
+
+  it("翻页时整卡补刷失败：回调照样带回新卡面，草稿和游标已经记下，不提示失败，下一次操作照常画", async () => {
     const { messageId, state } = seedLiveCard([Q1, Q3])
     sender.updateStreamingCard.mockResolvedValueOnce(false)
-    const failed = await qp(messageId, "pick", { b: "q1", n: 2, i: 1 })
-    expect(failed.toast).toMatchObject({ type: "warning", content: "更新失败，请重试" })
-    expect(failed.card).toBeUndefined()
+    const r = await qp(messageId, "pick", { b: "q1", n: 2, i: 1 })
+    expect(r.toast).toBeUndefined()
+    expect(r.card).toBeDefined()
+    await vi.waitFor(() => expect(refreshes()).toBe(1))
     expect(state.questionBlocks[0].draft.picked).toEqual(["乙"])
 
     const next = await qp(messageId, "prev", { b: "q3", n: 2 })
     expect(chosenLetters(next.card.data)).toEqual(["B"])
   })
 
-  it("卡已经收口（内存里没有活卡了）：翻页提示更新失败", async () => {
+  it("点击后、画卡前卡已经收口（内存里没有活卡了）：翻页提示更新失败，不补刷", async () => {
     const { messageId } = seedLiveCard([Q1, Q3])
     const hit = agentStreamCards.get(SESSION)!
-    // 点击时活卡还在（认得出这张卡），刷卡时已经被摘掉
-    sender.updateStreamingCard.mockImplementationOnce(async () => { agentStreamCards.delete(SESSION); return false })
-    const r = await qp(messageId, "next", { b: "q1", n: 2 })
+    // 点击时活卡还在（认得出这张卡），排进链里的画卡任务执行前已经被摘掉
+    const pending = qp(messageId, "next", { b: "q1", n: 2 })
+    agentStreamCards.delete(SESSION)
+    const r = await pending
     expect(r.toast).toMatchObject({ type: "warning" })
     expect(hit.questionBlocks[0].answered).toBeUndefined()
+    expect(refreshes()).toBe(0)
   })
 })
 
