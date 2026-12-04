@@ -4,7 +4,7 @@
 //   · 手动输入：没有合适的选项，自己写一句。作答值就是用户写的文字，和点选项走同一条路径。
 // 飞书卡片、应用内对话（桌面端和手机端）共用这里的约定。
 
-import { joinChoices, readFormChoices, readFormManual, readFormSkip, splitChoices } from "./question-multi.js"
+import { joinChoices, readFormChoices, readFormManual, readFormSkip, splitChoices, toggleChoice } from "./question-multi.js"
 
 /** 「跳过」这道题的作答值：显示出来也读得懂，用户自己输入这串字也只会被当成跳过，无害 */
 export const SKIP_ANSWER = "[已跳过]"
@@ -37,6 +37,23 @@ export interface QuestionPick {
   picked: readonly string[]
   skip: boolean
   manual: string
+}
+
+/**
+ * 点一个选项后的草稿：单选 = 选中它（替换原来选的，再点一次取消）；多选 = 勾上或取消勾选。
+ * 选了选项就不再是「跳过」；不在选项里的内容忽略。
+ */
+export function choosePick(question: { options: readonly string[]; multi?: boolean }, pick: QuestionPick, option: string): QuestionPick {
+  if (!question.options.includes(option)) return pick
+  const picked = question.multi
+    ? toggleChoice(question.options, pick.picked, option)
+    : pick.picked.includes(option) ? [] : [option]
+  return { ...pick, picked, skip: false }
+}
+
+/** 点「跳过」后的草稿：勾上就清掉已选的选项（两者互斥），再点取消 */
+export function toggleSkip(pick: QuestionPick): QuestionPick {
+  return pick.skip ? { ...pick, skip: false } : { ...pick, picked: [], skip: true }
 }
 
 /** 草稿读出来的结果：ok:false = 勾法自相矛盾，要用户重选 */

@@ -190,12 +190,13 @@ describe("问题条渲染", () => {
     expect(html).toContain("已选 1")
   })
 
-  it("一个提交按钮在问题条最底下，卡片里没有各自的提交；每道题的选项是勾选框", () => {
+  it("一个提交按钮在问题条最底下，卡片里没有各自的提交；单选题的选项是单选钮", () => {
     const html = render([q("a"), q("b"), q("c")])
     expect(html.match(/>提交</g)).toHaveLength(1)
     expect(html.lastIndexOf(">提交<")).toBeGreaterThan(html.lastIndexOf("题目c"))
-    // 每题两个选项 + 一个「跳过」，都是勾选框
-    expect(html.match(/role="checkbox"/g)).toHaveLength(9)
+    // 每题两个选项是单选钮，加一个「跳过」勾选框
+    expect(html.match(/role="radio"/g)).toHaveLength(6)
+    expect(html.match(/role="checkbox"/g)).toHaveLength(3)
   })
 
   it("还没选就能提交（没选的按跳过）；全是已提交的题时按钮叫「更新选择」，没改过点不了", () => {

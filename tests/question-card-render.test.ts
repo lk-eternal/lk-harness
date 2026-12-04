@@ -14,16 +14,27 @@ const render = (item: Partial<AppChatQuestionItem> = {}, pick: Partial<QuestionP
   renderToStaticMarkup(createElement(QuestionCard, { item: { ...base, ...item }, pick: { ...blank, ...pick }, error, onChange: vi.fn() }))
 
 const checkboxes = (html: string) => (html.match(/role="checkbox"/g) ?? []).length
+const radios = (html: string) => (html.match(/role="radio"/g) ?? []).length
 const checked = (html: string) => (html.match(/aria-checked="true"/g) ?? []).length
 
 describe("QuestionCard：待答的一道题", () => {
-  it("每个选项一个勾选框，加一个「跳过」勾选框；单选多选都是，没有选项按钮和序号", () => {
-    for (const multi of [false, true]) {
-      const html = render({ multi })
-      expect(checkboxes(html)).toBe(4)
-      expect(checked(html)).toBe(0)
-      expect(html).not.toMatch(/>\d+\.</)
-    }
+  it("多选：每个选项一个方框勾选框，加一个「跳过」勾选框；没有序号", () => {
+    const html = render({ multi: true })
+    expect(checkboxes(html)).toBe(4)
+    expect(radios(html)).toBe(0)
+    expect(html).toContain('role="group"')
+    expect(checked(html)).toBe(0)
+    expect(html).not.toMatch(/>\d+\.</)
+  })
+
+  it("单选：每个选项一个圆圈单选钮（同一组），「跳过」仍是勾选框；没有序号", () => {
+    const html = render()
+    expect(radios(html)).toBe(3)
+    expect(checkboxes(html)).toBe(1)
+    expect(html).toContain('role="radiogroup"')
+    expect(html.match(/rounded-full/g)).toHaveLength(3)
+    expect(checked(html)).toBe(0)
+    expect(html).not.toMatch(/>\d+\.</)
   })
 
   it("题干和选项原文都画出来，提示写明单选 / 可多选", () => {
@@ -40,10 +51,11 @@ describe("QuestionCard：待答的一道题", () => {
     expect(html.match(/<button/g)).toHaveLength(5)
   })
 
-  it("草稿里勾着的选项显示为已勾（单选多选一样）", () => {
+  it("草稿里选着的选项显示为已选：多选是对勾，单选是圆点", () => {
     expect(checked(render({}, { picked: ["B"] }))).toBe(1)
     expect(checked(render({ multi: true }, { picked: ["A", "C"] }))).toBe(2)
-    expect(render({}, { picked: ["B"] })).toContain("lucide-check")
+    expect(render({ multi: true }, { picked: ["A"] })).toContain("lucide-check")
+    expect(render({}, { picked: ["B"] })).not.toContain("lucide-check")
   })
 
   it("单选题勾了多项也照画（提交时才校验）", () => {

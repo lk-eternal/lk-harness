@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react"
 import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion } from "lucide-react"
 import type { AppChatFileItem, AppChatNoticeItem, AppChatQuestionItem, AppChatUserItem } from "../../../shared/app-chat-types"
-import { toggleChoice } from "../../../shared/question-multi"
-import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL, type QuestionPick } from "../../../shared/question-answer"
+import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL, choosePick, toggleSkip, type QuestionPick } from "../../../shared/question-answer"
 import { questionRecordParts } from "./question-strip"
 import { formatFullTime, formatMessageTime } from "../../time-ago"
 import { canOpenWithDefaultApp, isPreviewable, parentPath, previewTypeOf } from "../../../shared/preview-kinds"
@@ -114,22 +113,22 @@ export function UserBubble({ item }: { item: AppChatUserItem }) {
   )
 }
 
-/** 勾选框的小方块：选项和「跳过」共用 */
-function CheckBox({ checked, size = 16 }: { checked: boolean; size?: number }) {
+/** 选择框的小标记：多选和「跳过」是方框加对勾，单选是圆圈加圆点 */
+function CheckBox({ checked, size = 16, round = false }: { checked: boolean; size?: number; round?: boolean }) {
   return (
     <span
       style={{ width: size, height: size }}
-      className={`flex shrink-0 items-center justify-center rounded-sm border ${checked ? "border-primary bg-primary text-on-primary" : "border-line"}`}
+      className={`flex shrink-0 items-center justify-center border ${round ? "rounded-full" : "rounded-sm"} ${checked ? "border-primary bg-primary text-on-primary" : "border-line"}`}
     >
-      {checked && <Check size={size - 4} />}
+      {checked && (round ? <span style={{ width: size / 2, height: size / 2 }} className="rounded-full bg-on-primary" /> : <Check size={size - 4} />)}
     </span>
   )
 }
 
 /**
- * 待答的一道题：题干 + 每个选项一个勾选框 + 同一行的「跳过」（勾选框）和「手动输入」（点开才出输入框）。
- * 勾选、跳过、输入都只改草稿（pick，由问题条统一持有），点问题条底部的「提交」才作答；
- * 单选题也用勾选框，勾多了、或「跳过」和选项一起勾，到提交时才提示重选（error）。
+ * 待答的一道题：题干 + 选项（单选是圆圈，多选是方框）+ 同一行的「跳过」和「手动输入」（点开才出输入框）。
+ * 选、跳过、输入都只改草稿（pick，由问题条统一持有），点问题条底部的「提交」才作答；
+ * 单选只能选一项、选项和「跳过」二选一，都在点的那一下处理好（choosePick / toggleSkip）。
  */
 export function QuestionCard({ item, pick, error, onChange }: {
   item: AppChatQuestionItem
@@ -145,21 +144,21 @@ export function QuestionCard({ item, pick, error, onChange }: {
     <div className="rounded-lg border border-line bg-surface/60 p-3">
       <Markdown text={item.text} />
       <p className="mt-1 text-xs text-fg-muted">{item.multi ? "可多选" : "单选"}</p>
-      <div className="mt-2 flex flex-col gap-1.5">
+      <div role={item.multi ? "group" : "radiogroup"} className="mt-2 flex flex-col gap-1.5">
         {item.options.map((o, i) => {
           const picked = pick.picked.includes(o)
           return (
             <button
               key={`${i}-${o}`}
               type="button"
-              role="checkbox"
+              role={item.multi ? "checkbox" : "radio"}
               aria-checked={picked}
-              onClick={() => onChange({ picked: toggleChoice(item.options, pick.picked, o) })}
+              onClick={() => onChange(choosePick(item, pick, o))}
               className={`flex items-center gap-2 rounded-md border px-3 py-1.5 text-left text-sm transition ${
                 picked ? "border-focus bg-primary/15 text-accent-bright" : "border-line text-fg-2 hover:border-focus hover:bg-raised"
               }`}
             >
-              <CheckBox checked={picked} />
+              <CheckBox checked={picked} round={!item.multi} />
               <span className="min-w-0 flex-1 break-words">{o}</span>
             </button>
           )
@@ -170,7 +169,7 @@ export function QuestionCard({ item, pick, error, onChange }: {
           type="button"
           role="checkbox"
           aria-checked={pick.skip}
-          onClick={() => onChange({ skip: !pick.skip })}
+          onClick={() => onChange(toggleSkip(pick))}
           className={`flex items-center gap-1.5 ${linkClass}`}
         >
           <CheckBox checked={pick.skip} size={14} />
