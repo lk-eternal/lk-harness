@@ -33,6 +33,14 @@ export function editDraft(drafts: QuestionDrafts, q: AppChatQuestionItem, change
   return { ...drafts, [q.id]: { ...draftOf(drafts, q), ...change, base: q.answered } }
 }
 
+/**
+ * 在手动输入框里敲字：敲了字就以它为准，已选的选项和跳过当场清掉（和点发送一样的规则，只是还没算答完，所以不翻页）。
+ * 全是空白不算敲了字，已选的保留，否则误敲一个空格就会让这题按跳过交出。
+ */
+export function typeManual(drafts: QuestionDrafts, q: AppChatQuestionItem, text: string): QuestionDrafts {
+  return editDraft(drafts, q, text.trim() === "" ? { manual: text } : { picked: [], skip: false, manual: text })
+}
+
 /** 草稿里有没有动过：勾了选项、勾了跳过、或写了字 */
 export function isFilled(pick: QuestionPick): boolean {
   return pick.picked.length > 0 || pick.skip || pick.manual.trim() !== ""

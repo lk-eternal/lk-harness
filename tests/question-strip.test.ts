@@ -5,7 +5,7 @@ import ChatItemList from "../src/renderer/components/chat/ChatItemList"
 import QuestionStrip from "../src/renderer/components/chat/QuestionStrip"
 import { QuestionRecord } from "../src/renderer/components/chat/ItemViews"
 import {
-  clickStrip, currentQuestion, draftOf, editDraft, isFilled, planSubmit, questionRecordParts, type QuestionDrafts,
+  clickStrip, currentQuestion, draftOf, editDraft, isFilled, planSubmit, questionRecordParts, typeManual, type QuestionDrafts,
 } from "../src/renderer/components/chat/question-strip"
 import MobileItemList from "../src/mobile/MobileItems"
 import { SKIP_ANSWER } from "../src/shared/question-answer"
@@ -88,6 +88,18 @@ describe("问题条的草稿：勾选、跳过、输入只改本地，提交前�
     const item = multi("a", { answered: "甲、丙", held: true })
     const drafts = editDraft(none, item, { skip: false, picked: ["甲"] })
     expect(draftOf(drafts, item)).toMatchObject({ picked: ["甲"], skip: false, manual: "" })
+  })
+
+  it("在手动输入框里敲字：已选的选项和跳过当场清掉，文字原样记下（不去掉两端空白）", () => {
+    const picked = editDraft(none, multi("a"), { picked: ["甲", "丙"], manualOpen: true })
+    expect(draftOf(typeManual(picked, multi("a"), "补一"), multi("a"))).toMatchObject({ picked: [], skip: false, manual: "补一", manualOpen: true })
+    const skipped = editDraft(none, q("a"), { skip: true, manualOpen: true })
+    expect(draftOf(typeManual(skipped, q("a"), "写点 "), q("a"))).toMatchObject({ skip: false, manual: "写点 " })
+  })
+
+  it("敲的全是空白：不算敲了字，已选的保留", () => {
+    const picked = editDraft(none, q("a"), { picked: ["甲"], manualOpen: true })
+    expect(draftOf(typeManual(picked, q("a"), "  "), q("a"))).toMatchObject({ picked: ["甲"], manual: "  " })
   })
 
   it("isFilled：勾了选项、勾了跳过、写了字都算动过；空白和纯空白字符不算", () => {

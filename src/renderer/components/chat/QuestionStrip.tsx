@@ -2,7 +2,7 @@ import { useState } from "react"
 import { pendingQuestions, type AppChatItem, type AppChatQuestionItem } from "../../../shared/app-chat-types"
 import { pageNav, type PageAction } from "../../../shared/question-page"
 import { QuestionCard } from "./ItemViews"
-import { clickStrip, currentQuestion, draftOf, editDraft, isFilled, planSubmit, type QuestionDrafts } from "./question-strip"
+import { clickStrip, currentQuestion, draftOf, isFilled, planSubmit, typeManual, type QuestionDrafts } from "./question-strip"
 
 /**
  * 输入框上方的问题条：待回答的问题画在这里，不在聊天流里（答完才在流里留一行只读记录）。
@@ -42,7 +42,7 @@ export default function QuestionStrip({ items, onAnswer, touch = false }: {
     if (click.submit) submit(click.drafts)
   }
   const type = (q: AppChatQuestionItem, text: string) => {
-    setDrafts((d) => editDraft(d, q, { manual: text }))
+    setDrafts((d) => typeManual(d, q, text))
     clearError(q.id)
   }
 
