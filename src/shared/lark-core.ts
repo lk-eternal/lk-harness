@@ -1386,7 +1386,7 @@ export class LarkSender {
   }
 
   /** 题的记录每行前面的图标，对应应用内聊天流里记录前的问号气泡 */
-  private static readonly QUESTION_RECORD_ICON = "help_outlined";
+  private static readonly QUESTION_RECORD_ICON = "faq_outlined";
 
   /**
    * 答完（或被关闭）的题留下的记录：几道题合成一个带边框的框，不折叠、没有标题，一题一行：问号图标 + 题干 → 回答。
