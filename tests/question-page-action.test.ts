@@ -513,7 +513,7 @@ describe("重启后点翻页版的卡（卡不在内存里）：草稿记在登�
     expect(cardQuestionMap.get(messageId)!.blocks![0].draft).toMatchObject({ picked: ["运维"] })
   })
 
-  it("提交：整页换成各题的记录（一个组件、一题一行），把答案交给 Agent，登记摘掉", async () => {
+  it("提交：整页换成各题的记录（一个收起的灰框、展开一题一行），把答案交给 Agent，登记摘掉", async () => {
     const { messageId, cardId } = seedRestored([Q1, Q3])
     await qp(messageId, "pick", { b: "q1", n: 2, i: 0 })
     await qp(messageId, "pick", { b: "q3", n: 2, i: 1 })
@@ -527,9 +527,11 @@ describe("重启后点翻页版的卡（卡不在内存里）：草稿记在登�
     const [id, elementId, element] = replaced()[0]
     expect([id, elementId]).toEqual([cardId, "q_page"])
     expect(element).toMatchObject({
-      tag: "markdown",
+      tag: "collapsible_panel",
       element_id: "q_page",
-      content: "<font color='grey'>用哪个库？</font>　→　甲\n<font color='grey'>要不要加测试？</font>　→　不要",
+      expanded: false,
+      header: { title: { content: "2 道题" } },
+      elements: [{ content: "<font color='grey'>用哪个库？</font>　→　甲\n<font color='grey'>要不要加测试？</font>　→　不要" }],
     })
     expect(queued()).toEqual(["问题 1：用哪个库？\n回答：甲\n\n问题 2：要不要加测试？\n回答：不要"])
     expect(cardQuestionMap.has(messageId)).toBe(false)

@@ -50,21 +50,25 @@ function elementIdsIn(card: unknown): string[] {
   return ids
 }
 
-/** 页（根节点上的分栏容器）和它里面从上到下的组件 */
+/** 页（根节点上的灰框面板）和它里面从上到下的组件 */
 const pageOf = (els: El[]) => els.find((e) => e.element_id === "q_page")!
-const innerOf = (els: El[]) => pageOf(els).columns[0].elements as El[]
+const innerOf = (els: El[]) => pageOf(els).elements as El[]
+/** 记录的灰框：标题一行、默认收起，展开后是各题的完整一行 */
+const recordHeader = (el: El) => el.header.title.content as string
+const recordLines = (el: El) => el.elements[0].content as string
 const byId = (els: El[], suffix: string) => innerOf(els).find((e) => e.element_id === `q_page_${suffix}`)
 const buttonLabels = (node: unknown) => nodesIn(node, "button").map((b) => b.text.content)
 
 describe("流式卡里未决的题：一页一道", () => {
-  it("一道单选：根节点一个页，里面是题干、一行字母按钮、一行跳过 / 手动输入，没有导航、没有提示语", () => {
+  it("一道单选：根节点一个灰框展开的页，里面是题干、一行字母按钮、一行跳过 / 手动输入，没有导航、没有提示语", () => {
     const { els } = render([open("q1")])
-    expect(els.map((e) => e.tag)).toEqual(["column_set"])
+    expect(els.map((e) => e.tag)).toEqual(["collapsible_panel"])
+    expect(els[0]).toMatchObject({ expanded: true, border: { color: "grey", corner_radius: "5px" } })
+    expect(recordHeader(els[0])).toBe("❓ 待选择")
     expect(innerOf(els).map((e) => e.element_id)).toEqual(["q_page_t", "q_page_o", "q_page_r"])
     expect(nodesIn(els, "markdown")).toHaveLength(1)
     expect(nodesIn(els, "form")).toEqual([])
     expect(nodesIn(els, "checker")).toEqual([])
-    expect(nodesIn(els, "collapsible_panel")).toEqual([])
   })
 
   it("单选：选项全文接在题干后面，按钮只写字母", () => {
@@ -178,43 +182,58 @@ describe("流式卡里未决的题：一页一道", () => {
   })
 })
 
-describe("已答 / 已关闭的题：原位一行记录", () => {
-  it("已答、已关闭的题夹在中间：页画在第一道未决题的位置，其余未决题并进页，已答 / 已关闭的各留一行", () => {
+describe("已答 / 已关闭的题：原位一个灰框记录", () => {
+  it("已答、已关闭的题夹在中间：页画在第一道未决题的位置，其余未决题并进页，已答 / 已关闭的各留一个灰框", () => {
     const { els } = render([
       open("q1", { answered: "方案甲" }),
       open("q2"),
       open("q3", { closedNote: "问题已关闭" }),
       open("q4"),
     ])
-    expect(els.map((e) => e.tag)).toEqual(["markdown", "column_set", "markdown"])
+    expect(els.map((e) => e.tag)).toEqual(["collapsible_panel", "collapsible_panel", "collapsible_panel"])
     const [answered, page, closed] = els
-    expect(answered.content).toBe("<font color='grey'>q1 怎么选？</font>　→　方案甲")
-    expect(closed.content).toBe("<font color='grey'>q3 怎么选？</font>　→　问题已关闭")
+    expect(recordHeader(answered)).toBe("q1 怎么选？　→　方案甲")
+    expect(recordLines(answered)).toBe("<font color='grey'>q1 怎么选？</font>　→　方案甲")
+    expect(recordHeader(closed)).toBe("q3 怎么选？　→　问题已关闭")
+    expect(recordLines(closed)).toBe("<font color='grey'>q3 怎么选？</font>　→　问题已关闭")
     expect(page.element_id).toBe("q_page")
     // 页里只有两道未决题：页码 1/2，回调值里 n=2
     expect(nodesIn(page, "markdown")[0].content).toContain("1/2")
     expect(nodesIn(page, "button")[0].behaviors[0].value).toMatchObject({ b: "q2", n: 2 })
   })
 
-  it("题都答完 / 关闭后：没有页，没有任何交互组件，一题一行写着题干 → 回答", () => {
+  it("题都答完 / 关闭后：没有页，没有任何交互组件，一题一个默认收起的灰框，标题写着题干 → 回答", () => {
     const { els } = render([open("q1", { answered: "方案乙" }), open("q2", { closedNote: "问题已关闭" }), open("q3", { answered: SKIP_ANSWER })])
-    for (const tag of ["button", "checker", "input", "form", "column_set", "collapsible_panel"]) expect(nodesIn(els, tag)).toEqual([])
-    expect(els.map((e) => e.content)).toEqual([
+    for (const tag of ["button", "checker", "input", "form", "column_set"]) expect(nodesIn(els, tag)).toEqual([])
+    for (const el of els) {
+      expect(el).toMatchObject({ tag: "collapsible_panel", expanded: false, border: { color: "grey", corner_radius: "5px" } })
+    }
+    expect(els.map(recordHeader)).toEqual([
+      "q1 怎么选？　→　方案乙",
+      "q2 怎么选？　→　问题已关闭",
+      "q3 怎么选？　→　已跳过",
+    ])
+    expect(els.map(recordLines)).toEqual([
       "<font color='grey'>q1 怎么选？</font>　→　方案乙",
       "<font color='grey'>q2 怎么选？</font>　→　问题已关闭",
       "<font color='grey'>q3 怎么选？</font>　→　已跳过",
     ])
   })
 
-  it("跳过的题写「已跳过」；题干、回答都压成一行并截短", () => {
+  it("跳过的题写「已跳过」；标题和展开后的内容都压成一行并截短，标题更短", () => {
     const skipped = render([open("q1", { answered: SKIP_ANSWER })])
-    expect(skipped.els[0].content).toContain("→　已跳过")
+    expect(recordHeader(skipped.els[0])).toContain("→　已跳过")
+    expect(recordLines(skipped.els[0])).toContain("→　已跳过")
 
     const long = render([open("q1", { text: `第一行\n${"很长的题干".repeat(20)}`, answered: `${"答".repeat(300)}` })])
-    const content = long.els[0].content as string
-    expect(content).not.toContain("\n")
-    expect(content.length).toBeLessThan(300)
-    expect(content).toContain("…")
+    const header = recordHeader(long.els[0])
+    const lines = recordLines(long.els[0])
+    for (const text of [header, lines]) {
+      expect(text).not.toContain("\n")
+      expect(text).toContain("…")
+    }
+    expect(header.length).toBeLessThan(80)
+    expect(lines.length).toBeLessThan(300)
   })
 })
 
@@ -254,17 +273,17 @@ describe("独立题卡（不在流式卡里）", () => {
     action: { kind: "qp", sk: "sk1" },
   }
 
-  it("会话横幅（灰字 + 细线）+ 一页：页在根节点", () => {
+  it("会话横幅（灰字 + 细线）+ 一页：页是根节点上的灰框", () => {
     const card = LarkSender.buildQuestionPageCard({ page, title: "会话A" })
     expect(card.schema).toBe("2.0")
-    expect(card.body.elements.map((e: El) => e.tag)).toEqual(["markdown", "hr", "column_set"])
+    expect(card.body.elements.map((e: El) => e.tag)).toEqual(["markdown", "hr", "collapsible_panel"])
     expect(card.body.elements[2].element_id).toBe("q_page")
     expect(nodesIn(card, "checker").map((c) => [c.text.content, c.checked])).toEqual([["甲", false], ["乙", true]])
   })
 
   it("没有标题时不画标题条", () => {
     const card = LarkSender.buildQuestionPageCard({ page, title: undefined })
-    expect(card.body.elements.map((e: El) => e.tag)).toEqual(["column_set"])
+    expect(card.body.elements.map((e: El) => e.tag)).toEqual(["collapsible_panel"])
   })
 
   describe("发送", () => {

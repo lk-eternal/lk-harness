@@ -201,16 +201,16 @@ describe("用户打字（那一轮已结束，重启后常见）：把卡上还�
 describe("翻页版的卡（一次一题）：重启后用户打字，开着的题合成的那一页整页换成已关闭的记录", () => {
   const pagedRestored = (blocks: El[], over: El = {}) => seedRestored(blocks, { paged: true, ...over })
 
-  it("几道题开着：只发一次请求，把页（固定组件 ID q_page）换成一个组件，一题一行「题干 → 已关闭」，别的内容不碰，登记摘掉", async () => {
+  it("几道题开着：只发一次请求，把页（固定组件 ID q_page）换成一个收起的灰框，标题写题数，展开是一题一行「题干 → 已关闭」，别的内容不碰，登记摘掉", async () => {
     const { messageId, cardId } = pagedRestored([SINGLE, MULTI])
     await expireOpenCardQuestionsForSession(SESSION, NOTE)
 
     expect(replaced()).toHaveLength(1)
     const [id, elementId, el] = replaced()[0]
     expect([id, elementId]).toEqual([cardId, "q_page"])
-    expect(el.tag).toBe("markdown")
-    expect(el.element_id).toBe("q_page")
-    expect(el.content).toBe(`<font color='grey'>状态怎么样？</font>　→　${NOTE}\n<font color='grey'>给哪些人开？</font>　→　${NOTE}`)
+    expect(el).toMatchObject({ tag: "collapsible_panel", element_id: "q_page", expanded: false, border: { color: "grey" } })
+    expect(el.header.title.content).toBe("2 道题")
+    expect(el.elements[0].content).toBe(`<font color='grey'>状态怎么样？</font>　→　${NOTE}\n<font color='grey'>给哪些人开？</font>　→　${NOTE}`)
     for (const tag of ["button", "checker", "input", "form"]) expect(hasTag(el, tag)).toBe(false)
     expect(sender.updateStreamingCard).not.toHaveBeenCalled()
     expect(sender.patchCard).not.toHaveBeenCalled()
@@ -222,7 +222,8 @@ describe("翻页版的卡（一次一题）：重启后用户打字，开着的�
     pagedRestored([{ ...SINGLE, answered: "正常" }, MULTI])
     await expireOpenCardQuestionsForSession(SESSION, NOTE)
     expect(replaced()).toHaveLength(1)
-    expect(replaced()[0][2].content).toBe(`<font color='grey'>给哪些人开？</font>　→　${NOTE}`)
+    expect(replaced()[0][2].header.title.content).toBe(`给哪些人开？　→　${NOTE}`)
+    expect(replaced()[0][2].elements[0].content).toBe(`<font color='grey'>给哪些人开？</font>　→　${NOTE}`)
   })
 
   it("题都已经答完 / 关掉：不发任何请求，登记照样摘掉", async () => {

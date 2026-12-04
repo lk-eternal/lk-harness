@@ -1274,7 +1274,7 @@ export class LarkSender {
     return LarkSender.buildQuestionPanel(panelId, headerTitle, inner, opts.expanded ?? true);
   }
 
-  /** 问题区的灰框折叠面板（待选 / 已作答 / 已关闭同款）：单选题块和表单里的多选题共用，边框和标题样式只此一份 */
+  /** 问题区的灰框折叠面板：旧版题块、待答的页、答完的记录共用，边框和标题样式只此一份 */
   private static buildQuestionPanel(
     panelId: string,
     headerTitle: string,
@@ -1305,7 +1305,7 @@ export class LarkSender {
   }
 
   /**
-   * 问题卡的一页（一次一题）：题干、选项、「跳过」「手动输入」、导航按钮，整页包在一个分栏容器里，是一个根节点。
+   * 问题卡的一页（一次一题）：题干、选项、「跳过」「手动输入」、导航按钮，整页包在一个灰框折叠面板里，是一个根节点。
    * 单选：选项文字在题干里，按钮只写字母，选中的蓝底；多选：勾选框直接写选项全文。
    * 点哪个控件都回调（回调值见 QuestionPageView.action），不用表单，所以输入框带飞书自带的发送图标，点它才回传文字。
    */
@@ -1380,30 +1380,32 @@ export class LarkSender {
     if (view.nav.submit) navButtons.push(navButton("ns", "提交", "submit", "primary"));
     if (navButtons.length) elements.push(rowOf(`${eid}_n`, navButtons, "8px", "none"));
 
-    return {
-      tag: "column_set",
-      element_id: eid,
-      flex_mode: "none",
-      columns: [{ tag: "column", width: "weighted", weight: 1, vertical_spacing: "8px", elements }],
-    };
+    return LarkSender.buildQuestionPanel(eid, "❓ 待选择", elements, true);
   }
 
-  /** 一道题答完（或被关闭）后留下的一行：灰字题干 → 回答。题干和回答都压成一行、截短，免得把卡撑大 */
+  /** 一道题答完（或被关闭）后留下的灰框记录，标题就是一行「题干 → 回答」；题干和回答都压成一行、截短，免得把卡撑大 */
   static buildQuestionRecordElement(opts: { elementId: string; title: string; answer: string }): Record<string, unknown> {
     return LarkSender.buildQuestionRecordsElement(opts.elementId, [opts]);
   }
 
-  /** 几道题的记录合成一个组件、一题一行：重启后把整页就地换成记录时用（就地替换只能一个组件换一个组件） */
+  /**
+   * 几道题的记录合成一个灰框、默认收起，展开后一题一行：重启后把整页就地换成记录时用（就地替换只能一个组件换一个组件）。
+   * 一道题时标题是「题干 → 回答」，几道题时标题只写题数。
+   */
   static buildQuestionRecordsElement(elementId: string, rows: Array<{ title: string; answer: string }>): Record<string, unknown> {
     const oneLine = (s: string, max: number) => {
       const t = s.replace(/\s*\n\s*/g, " ").trim();
       return t.length > max ? `${t.slice(0, max)}…` : t;
     };
-    return {
+    const header = rows.length === 1
+      ? `${oneLine(rows[0].title, 24)}　→　${oneLine(rows[0].answer, 40)}`
+      : `${rows.length} 道题`;
+    const lines = {
       tag: "markdown",
-      element_id: elementId,
+      element_id: `${elementId}_md`.slice(0, 20),
       content: rows.map((r) => `<font color='grey'>${oneLine(r.title, 40)}</font>　→　${oneLine(r.answer, 200)}`).join("\n"),
     };
+    return LarkSender.buildQuestionPanel(elementId, header, [lines], false);
   }
 
   /** 独立的题卡（不在流式卡里）：会话横幅 + 一页 */
