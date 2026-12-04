@@ -71,7 +71,16 @@ const SILENT_LOGGER = {
   trace: () => {},
 };
 
+/**
+ * 飞书 HTTP 请求的无响应超时（socket 空闲这么久就中止）。SDK 默认的 axios 实例不设超时：
+ * 连接半死（本地连接不断、对端不再回）时请求永远不返回，而卡片操作按会话串行排队，
+ * 一个永不返回的请求会让该会话此后所有卡片操作都排在它后面。
+ */
+const LARK_HTTP_TIMEOUT_MS = 30_000;
+
 export function createLarkClient(appId: string, appSecret: string): Lark.Client {
+  // Client 和换 token 的请求共用 SDK 的默认实例：超时设在这个实例上才能全部覆盖，自建实例会丢掉 SDK 挂在它上面的响应拦截器
+  Lark.defaultHttpInstance.defaults.timeout = LARK_HTTP_TIMEOUT_MS;
   return new Lark.Client({
     appId,
     appSecret,
