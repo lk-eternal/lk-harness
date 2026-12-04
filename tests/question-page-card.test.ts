@@ -202,22 +202,23 @@ describe("已答 / 已关闭的题：原位一个灰框记录", () => {
     expect(nodesIn(page, "button")[0].behaviors[0].value).toMatchObject({ b: "q2", n: 2 })
   })
 
-  it("题都答完 / 关闭后：没有页，没有任何交互组件，一题一个默认收起的灰框，标题写着题干 → 回答", () => {
+  it("题都答完 / 关闭后：没有页，没有任何交互组件，紧挨着的几题合成一个默认收起的灰框，标题只写题数，展开一题一行", () => {
     const { els } = render([open("q1", { answered: "方案乙" }), open("q2", { closedNote: "问题已关闭" }), open("q3", { answered: SKIP_ANSWER })])
     for (const tag of ["button", "checker", "input", "form", "column_set"]) expect(nodesIn(els, tag)).toEqual([])
-    for (const el of els) {
-      expect(el).toMatchObject({ tag: "collapsible_panel", expanded: false, border: { color: "grey", corner_radius: "5px" } })
-    }
-    expect(els.map(recordHeader)).toEqual([
-      "q1 怎么选？　→　方案乙",
-      "q2 怎么选？　→　问题已关闭",
-      "q3 怎么选？　→　已跳过",
-    ])
-    expect(els.map(recordLines)).toEqual([
+    expect(els).toHaveLength(1)
+    expect(els[0]).toMatchObject({ tag: "collapsible_panel", expanded: false, border: { color: "grey", corner_radius: "5px" } })
+    expect(recordHeader(els[0])).toBe("3 道题")
+    expect(recordLines(els[0])).toBe([
       "<font color='grey'>q1 怎么选？</font>　→　方案乙",
       "<font color='grey'>q2 怎么选？</font>　→　问题已关闭",
       "<font color='grey'>q3 怎么选？</font>　→　已跳过",
-    ])
+    ].join("\n"))
+  })
+
+  it("只有一道题答完：标题是「题干 → 回答」", () => {
+    const { els } = render([open("q1", { answered: "方案乙" })])
+    expect(els).toHaveLength(1)
+    expect(recordHeader(els[0])).toBe("q1 怎么选？　→　方案乙")
   })
 
   it("跳过的题写「已跳过」；标题和展开后的内容都压成一行并截短，标题更短", () => {

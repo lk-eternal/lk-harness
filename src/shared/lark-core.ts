@@ -153,10 +153,10 @@ export interface QuestionPageView {
   action: Record<string, unknown>;
 }
 
-/** 流式卡里的问题段：卡上未决的题合成的一页，或一道已答完 / 已关闭的题留下的一行记录 */
+/** 流式卡里的问题段：卡上未决的题合成的一页，或紧挨着的几道已答完 / 已关闭的题合成的一个灰框记录（一题一行） */
 export type StreamQuestionSegment =
   | { type: "question"; page: QuestionPageView }
-  | { type: "question"; record: { elementId: string; title: string; answer: string } };
+  | { type: "question"; records: { elementId: string; rows: Array<{ title: string; answer: string }> } };
 
 /** 卡片标题：字符串，或主标题 + 副标题（分支等小字） */
 export type CardTitle = string | { title: string; subtitle?: string };
@@ -1383,14 +1383,10 @@ export class LarkSender {
     return LarkSender.buildQuestionPanel(eid, "❓ 待选择", elements, true);
   }
 
-  /** 一道题答完（或被关闭）后留下的灰框记录，标题就是一行「题干 → 回答」；题干和回答都压成一行、截短，免得把卡撑大 */
-  static buildQuestionRecordElement(opts: { elementId: string; title: string; answer: string }): Record<string, unknown> {
-    return LarkSender.buildQuestionRecordsElement(opts.elementId, [opts]);
-  }
-
   /**
-   * 几道题的记录合成一个灰框、默认收起，展开后一题一行：重启后把整页就地换成记录时用（就地替换只能一个组件换一个组件）。
-   * 一道题时标题是「题干 → 回答」，几道题时标题只写题数。
+   * 答完（或被关闭）的题留下的记录：几道题合成一个灰框、默认收起，展开后一题一行。
+   * 一道题时标题是「题干 → 回答」，几道题时标题只写题数，不重复展开后的内容。
+   * 题干和回答都压成一行、截短，免得把卡撑大。重启后把整页就地换成记录时也用它（就地替换只能一个组件换一个组件）。
    */
   static buildQuestionRecordsElement(elementId: string, rows: Array<{ title: string; answer: string }>): Record<string, unknown> {
     const oneLine = (s: string, max: number) => {
@@ -1783,7 +1779,7 @@ export class LarkSender {
         if (seg.type === "omitted") {
           els.push({ tag: "markdown", content: seg.text, element_id: "omitted_notice" });
         } else if (seg.type === "question") {
-          els.push("page" in seg ? LarkSender.buildQuestionPageElement(seg.page) : LarkSender.buildQuestionRecordElement(seg.record));
+          els.push("page" in seg ? LarkSender.buildQuestionPageElement(seg.page) : LarkSender.buildQuestionRecordsElement(seg.records.elementId, seg.records.rows));
         } else if (seg.type === "image") {
           els.push(LarkSender.buildImageElement(seg.imageKey, { width: seg.width, height: seg.height }));
         } else if (seg.type === "thinking") {

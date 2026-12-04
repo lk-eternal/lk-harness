@@ -1,6 +1,6 @@
 /**
  * 翻页版飞书问题卡（一次一题）上的点击：页上每个控件都回调（kind=qp），选了什么记在 daemon 的草稿里，
- * 点选 / 跳过 / 手动输入发送算「这道题答完了」，后面还有题就翻过去，最后一题停留，点「提交」才把用户看到的几页一起作答。
+ * 点选 / 跳过 / 手动输入发送算「这道题答完了」，后面还有题就翻过去，最后一题答完就把用户看到的几页一起作答（多选勾选只记下，点「提交」才交）。
  *
  * 直接驱动 daemon 里真实的 handleCardAction，通道里挂假的飞书发送器，队列是真实的文件队列。
  * 三种卡：内存里的流式卡、重启后内存里没有的流式卡（按登记就地改）、独立题卡（回调里没有题块 ID）。
@@ -163,17 +163,14 @@ describe("流式卡：单选", () => {
     expect(queued()).toEqual([])
   })
 
-  it("最后一题点选项：记下后停留，卡上选中的字母是蓝底；点提交才把几题一起交", async () => {
+  it("最后一题点选项：直接把几题一起交，不用再点提交，卡上换成一个灰框记录", async () => {
     const { messageId, state } = seedLiveCard([Q1, Q3])
     await qp(messageId, "pick", { b: "q1", n: 2, i: 0 })
-    const stay = await qp(messageId, "pick", { b: "q3", n: 2, i: 1 })
+    const done = await qp(messageId, "pick", { b: "q3", n: 2, i: 1 })
 
-    expect(state.questionBlocks.map((b: El) => b.answered)).toEqual([undefined, undefined])
-    expect(state.questionCursor).toBe("q3")
-    expect(chosenLetters(stay.card.data)).toEqual(["B"])
-
-    const done = await qp(messageId, "submit", { b: "q3", n: 2 })
     expect(state.questionBlocks.map((b: El) => b.answered)).toEqual(["甲", "不要"])
+    expect(chosenLetters(done.card.data)).toEqual([])
+    expect(nodesIn(done.card.data, "collapsible_panel").filter((p) => String(p.header?.title?.content).includes("道题"))).toHaveLength(1)
     expect(done.toast).toMatchObject({ type: "success", content: `已提交 2 道题${WAIT_SUFFIX}` })
     expect(textOf(done.card.data)).toContain("　→　甲")
     expect(textOf(done.card.data)).toContain("　→　不要")
@@ -318,10 +315,10 @@ describe("流式卡：交给 Agent", () => {
     await qp(messageId, "pick", { b: "q1", n: 3, i: 1 })
     await qp(messageId, "pick", { b: "q2", n: 3, i: 0 })
     await qp(messageId, "next", { b: "q2", n: 3 })
-    await qp(messageId, "say", { b: "q3", n: 3 }, { inputValue: "看情况" })
     expect(state.questionBlocks.map((b: El) => b.answered)).toEqual([undefined, undefined, undefined])
 
-    const r = await qp(messageId, "submit", { b: "q3", n: 3 })
+    // 最后一题用输入框发送文字：这一下就把三题一起交出去
+    const r = await qp(messageId, "say", { b: "q3", n: 3 }, { inputValue: "看情况" })
     expect(r.toast).toMatchObject({ type: "success", content: "已提交 3 道题，正在通知 Agent" })
     expect(await waiting).toEqual({
       kind: "answered",
@@ -397,12 +394,12 @@ describe("流式卡：过期 / 重复 / 失败", () => {
   it("提交时刷卡失败：答案不留在题上，提示重试；草稿还在，重试能成功", async () => {
     const { messageId, state } = seedLiveCard([Q1, Q3])
     await qp(messageId, "pick", { b: "q1", n: 2, i: 0 })
-    await qp(messageId, "pick", { b: "q3", n: 2, i: 1 })
     sender.updateStreamingCard.mockResolvedValueOnce(false)
 
-    const failed = await qp(messageId, "submit", { b: "q3", n: 2 })
+    const failed = await qp(messageId, "pick", { b: "q3", n: 2, i: 1 })
     expect(failed.toast).toMatchObject({ type: "warning", content: "更新失败，请重试" })
     expect(state.questionBlocks.map((b: El) => b.answered)).toEqual([undefined, undefined])
+    expect(state.questionBlocks[1].draft.picked).toEqual(["不要"])
 
     const retry = await qp(messageId, "submit", { b: "q3", n: 2 })
     expect(retry.toast).toMatchObject({ type: "success" })
@@ -516,10 +513,9 @@ describe("重启后点翻页版的卡（卡不在内存里）：草稿记在登�
   it("提交：整页换成各题的记录（一个收起的灰框、展开一题一行），把答案交给 Agent，登记摘掉", async () => {
     const { messageId, cardId } = seedRestored([Q1, Q3])
     await qp(messageId, "pick", { b: "q1", n: 2, i: 0 })
-    await qp(messageId, "pick", { b: "q3", n: 2, i: 1 })
     sender.replaceCardElement.mockClear()
 
-    const r = await qp(messageId, "submit", { b: "q3", n: 2 })
+    const r = await qp(messageId, "pick", { b: "q3", n: 2, i: 1 })
     expect(r.toast).toMatchObject({ type: "success", content: "已提交 2 道题，正在通知 Agent" })
     expect(r.card).toBeUndefined()
     expect(refreshes()).toBe(0)
@@ -537,11 +533,10 @@ describe("重启后点翻页版的卡（卡不在内存里）：草稿记在登�
     expect(cardQuestionMap.has(messageId)).toBe(false)
   })
 
-  it("跳过 / 输入框发送文字：和活卡一样记草稿、翻页、提交", async () => {
+  it("跳过 / 输入框发送文字：和活卡一样记草稿、翻页，最后一题发送文字就提交", async () => {
     const { messageId } = seedRestored([Q1, Q3])
     await qp(messageId, "skip", { b: "q1", n: 2 })
     await qp(messageId, "say", { b: "q3", n: 2 }, { inputValue: "看情况" })
-    await qp(messageId, "submit", { b: "q3", n: 2 })
     expect(queued()).toEqual([`问题 1：用哪个库？\n${SKIPPED}\n\n问题 2：要不要加测试？\n回答：看情况`])
   })
 

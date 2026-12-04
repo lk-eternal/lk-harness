@@ -1,6 +1,6 @@
 // ── 飞书问题卡的翻页：一次一题 ───────────────────────────────────────────
 // 一次提问的几道题，卡上一次只显示一页。单选点选项、点「跳过」、手动输入框点发送，都是「这道题答完了」：
-// 记下草稿，后面还有题就翻过去。多选的勾选只记下，离开本页（上一题 / 下一题 / 跳过 / 提交）才算答完。
+// 记下草稿，后面还有题就翻过去，最后一题答完直接提交。多选的勾选只记下，离开本页（上一题 / 下一题 / 跳过 / 提交）才算答完。
 // 草稿存在 daemon 里，任何一次整卡刷新都按草稿画回，选过的内容不会丢。
 
 import { choosePick } from "./question-answer.js"
@@ -70,12 +70,11 @@ export function pageNav(index: number, total: number, multi: boolean): PageNav {
   return { prev: index > 0, next: !last, submit: last }
 }
 
-/** 一道题答完后卡上接着做什么：只有一道题就直接提交；后面还有题就翻过去；最后一题停留，等用户点「提交」 */
-export type AfterAnswer = "submit" | "next" | "stay"
+/** 一道题答完后卡上接着做什么：后面还有题就翻过去；没有了（只有一道题、或已是最后一题）就直接提交 */
+export type AfterAnswer = "submit" | "next"
 
 export function afterAnswer(index: number, total: number): AfterAnswer {
-  if (total <= 1) return "submit"
-  return index < total - 1 ? "next" : "stay"
+  return index < total - 1 ? "next" : "submit"
 }
 
 /** 页上的一个控件被点了：动作和它带的参数（pick 的 i 是选项下标，say 的 text 是输入框里的字） */
@@ -139,11 +138,10 @@ export function applyPageAction(
   const before = q.draft ?? emptyPageDraft()
   const stay: PageClick = { draft: before, cursorId: currentId, submit: false, redraw: true }
   const neighbor = (delta: 1 | -1): string => questions[index + delta]?.id ?? currentId
-  const answered = (draft: QuestionPageDraft): PageClick => {
-    const next = afterAnswer(index, questions.length)
-    if (next === "submit") return { ...stay, draft, submit: true }
-    return { ...stay, draft, cursorId: next === "next" ? neighbor(1) : currentId }
-  }
+  const answered = (draft: QuestionPageDraft): PageClick =>
+    afterAnswer(index, questions.length) === "submit"
+      ? { ...stay, draft, submit: true }
+      : { ...stay, draft, cursorId: neighbor(1) }
 
   switch (action.a) {
     case "pick": {

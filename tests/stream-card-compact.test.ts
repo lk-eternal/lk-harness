@@ -167,7 +167,7 @@ describe("问题区样式", () => {
       status: "completed",
       segments: [
         { type: "reply", text: "上文" },
-        { type: "question", record: { elementId: "q_rec", title: "请选择", answer: "是" } },
+        { type: "question", records: { elementId: "q_rec", rows: [{ title: "请选择", answer: "是" }] } },
         { type: "reply", text: "下文" },
       ],
     }) as { body: { elements: unknown[] } }
@@ -181,12 +181,12 @@ describe("问题区样式", () => {
     expect(json).toContain("请选择</font>　→　是")
   })
 
-  it("已答的题留下的记录：elementId 原样用作组件 element_id，一题一个", () => {
+  it("已答的题留下的记录：elementId 原样用作组件 element_id，一个记录段一个组件", () => {
     const card = LarkSender.buildStreamingCardJson({
       status: "streaming",
       segments: [
-        { type: "question", record: { elementId: "q_one", title: "选 A 还是 B", answer: "A" } },
-        { type: "question", record: { elementId: "q_two", title: "第二题", answer: "已跳过" } },
+        { type: "question", records: { elementId: "q_one", rows: [{ title: "选 A 还是 B", answer: "A" }] } },
+        { type: "question", records: { elementId: "q_two", rows: [{ title: "第二题", answer: "已跳过" }] } },
       ],
     }) as { body: { elements: unknown[] } }
     const json = JSON.stringify(card)

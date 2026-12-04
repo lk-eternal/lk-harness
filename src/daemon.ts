@@ -2347,7 +2347,7 @@ export function buildCardSegmentsFromPayload(
 ) {
   const stripFoldables = opts.finish && opts.hideThinkingOnFinish !== false;
   const out: CardBodySegment[] = [];
-  // 卡上还没答的题合成一页（一次一题），画在第一道未决题的位置，其余未决题不再单独画；答完 / 关闭的题各自在原位留一行记录
+  // 卡上还没答的题合成一页（一次一题），画在第一道未决题的位置，其余未决题不再单独画；答完 / 关闭的题在原位留记录，紧挨着的合成一个灰框
   const openQuestions = payload.segments.filter((s): s is QuestionSegment => s.type === "question" && isOpenQuestion(s));
   let pageDrawn = false;
   for (const seg of payload.segments) {
@@ -2357,7 +2357,7 @@ export function buildCardSegmentsFromPayload(
         pageDrawn = true;
         continue;
       }
-      out.push(questionRecordSegment(seg));
+      appendQuestionRecord(out, seg);
     } else if (seg.type === "image") {
       out.push({ type: "image", imageKey: seg.imageKey, width: seg.width, height: seg.height });
     } else if (seg.type === "thinking") {
@@ -3124,9 +3124,15 @@ function openQuestionsPageSegment(questions: PageQuestionSource[], cursorId: str
   return { type: "question", page: questionPageView(q, q.draft ?? emptyPageDraft(), index, questions.length, sessionKey) };
 }
 
-/** 一道题答完 / 被关闭后在原位留下的一行记录 */
-function questionRecordSegment(q: PageQuestionSource): StreamQuestionSegment {
-  return { type: "question", record: { elementId: streamQuestionElementId(q.blockId), ...questionRecordParts(q) } };
+/** 一道题答完 / 被关闭后在原位留下的记录：紧挨着前一条记录的，并进同一个灰框 */
+function appendQuestionRecord(out: CardBodySegment[], q: PageQuestionSource): void {
+  const row = questionRecordParts(q);
+  const last = out.at(-1);
+  if (last?.type === "question" && "records" in last) {
+    last.records.rows.push(row);
+    return;
+  }
+  out.push({ type: "question", records: { elementId: streamQuestionElementId(q.blockId), rows: [row] } });
 }
 
 /** 表单里勾选框、跳过、输入框 name 的前缀：流式卡里同卡可能有多道题，用题块 ID 区分；独立卡只有一道题 */

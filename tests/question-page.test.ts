@@ -133,10 +133,10 @@ describe("afterAnswer", () => {
     expect(afterAnswer(0, 1)).toBe("submit")
   })
 
-  it("后面还有题：翻到下一题；最后一题：停留，等用户点提交", () => {
+  it("后面还有题：翻到下一题；最后一题：直接提交", () => {
     expect(afterAnswer(0, 3)).toBe("next")
     expect(afterAnswer(1, 3)).toBe("next")
-    expect(afterAnswer(2, 3)).toBe("stay")
+    expect(afterAnswer(2, 3)).toBe("submit")
   })
 })
 
@@ -184,22 +184,27 @@ describe("applyPageAction", () => {
     expect(r).toMatchObject({ cursorId: "a", submit: true })
   })
 
-  it("单选点选项：最后一题记下后停留，重画出选中，等用户点提交", () => {
+  it("单选点选项：最后一题记下后直接提交", () => {
     const r = applyPageAction(three, "c", { a: "pick", i: 2 })
     expect(r?.draft.picked).toEqual(["丙"])
-    expect(r).toMatchObject({ cursorId: "c", submit: false, redraw: true })
+    expect(r).toMatchObject({ cursorId: "c", submit: true })
   })
 
-  it("跳过：和单选一样，记下后翻页 / 提交 / 停留", () => {
+  it("跳过：和单选一样，记下后翻页 / 提交；最后一题跳过也提交", () => {
     expect(applyPageAction(three, "a", { a: "skip" })).toMatchObject({ cursorId: "b", submit: false })
     expect(applyPageAction([page("a", true)], "a", { a: "skip" })).toMatchObject({ submit: true })
-    expect(applyPageAction(three, "c", { a: "skip" })).toMatchObject({ cursorId: "c", submit: false })
+    expect(applyPageAction(three, "c", { a: "skip" })).toMatchObject({ cursorId: "c", submit: true })
     expect(applyPageAction(three, "a", { a: "skip" })?.draft.skip).toBe(true)
   })
 
   it("多选点选项：只记下，不翻页、不提交、不重画（客户端已经显示勾上了）", () => {
     const r = applyPageAction(three, "b", { a: "pick", i: 0 })
     expect(r?.draft.picked).toEqual(["甲"])
+    expect(r).toMatchObject({ cursorId: "b", submit: false, redraw: false })
+  })
+
+  it("多选点选项：最后一题也只记下，不提交（勾几个要用户自己点提交）", () => {
+    const r = applyPageAction([page("a"), page("b", true)], "b", { a: "pick", i: 0 })
     expect(r).toMatchObject({ cursorId: "b", submit: false, redraw: false })
   })
 
@@ -212,11 +217,13 @@ describe("applyPageAction", () => {
     expect(r?.draft.manual).toBe("")
   })
 
-  it("手动输入发送：记下后和单选一样翻页 / 提交 / 停留", () => {
+  it("手动输入发送：记下后和单选一样翻页 / 提交；最后一题发送也提交，不管它是单选还是多选", () => {
     const r = applyPageAction(three, "a", { a: "say", text: " 我的回答 " })
     expect(r?.draft).toMatchObject({ manual: "我的回答", picked: [], skip: false })
     expect(r).toMatchObject({ cursorId: "b", submit: false, redraw: true })
     expect(applyPageAction([page("a")], "a", { a: "say", text: "好" })).toMatchObject({ submit: true })
+    expect(applyPageAction(three, "c", { a: "say", text: "好" })).toMatchObject({ cursorId: "c", submit: true })
+    expect(applyPageAction([page("a"), page("b", true)], "b", { a: "say", text: "好" })).toMatchObject({ submit: true })
   })
 
   it("手动输入发送空内容：什么都不变，不翻页、不重画", () => {
