@@ -145,6 +145,26 @@ export function inlinedItemIds(items: readonly AppChatItem[]): Set<string> {
   return ids;
 }
 
+/** 聊天流里的一个位置：一条记录，或同一轮问的几道相邻的问题（答案晚到时整组一起落在流末尾，见 AppChannel.relocateToEnd） */
+export type AppChatStreamEntry =
+  | { kind: "item"; item: AppChatItem }
+  | { kind: "questions"; items: AppChatQuestionItem[] };
+
+/** 把要在聊天流里画的记录排成位置：相邻、同一轮问的问题并成一组；没记轮次的旧记录各占一个位置 */
+export function streamEntries(items: readonly AppChatItem[]): AppChatStreamEntry[] {
+  const entries: AppChatStreamEntry[] = [];
+  for (const item of items) {
+    if (item.kind !== "question") {
+      entries.push({ kind: "item", item });
+      continue;
+    }
+    const last = entries[entries.length - 1];
+    if (last?.kind === "questions" && item.round !== undefined && last.items[0].round === item.round) last.items.push(item);
+    else entries.push({ kind: "questions", items: [item] });
+  }
+  return entries;
+}
+
 /** 还没交给 Agent 的问题：没选的，和已选但在等这一轮结束、或等其余问题的；已交出、已关闭的不算 */
 export function isUndeliveredQuestion(item: AppChatItem): item is AppChatQuestionItem {
   return item.kind === "question" && !item.closedNote && (!item.answered || item.held === true);

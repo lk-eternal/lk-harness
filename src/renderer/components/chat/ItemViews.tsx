@@ -210,19 +210,45 @@ export function QuestionCard({ item, pick, error, onAction, onType }: {
 }
 
 /**
- * 已经答完（或被关闭）的问题在聊天流里只留一行：题干 → 回答，画成靠右的气泡（回答是用户给的，和用户消息同一个样式）。
- * 外面套一层 justify-end：回合卡里不是 flex 列，气泡自己的 self-end 不生效。
+ * 回合里答完的问题（Agent 原地等着，答案直接作为工具结果交回，回合没断）留在回合卡里它问的位置，只占一行：题干 → 回答。
  * 待回答的问题不在流里，画在输入框上方的问题条里（QuestionStrip）
  */
 export function QuestionRecord({ item }: { item: AppChatQuestionItem }) {
   const { title, answer } = questionRecordParts(item)
   return (
+    <div className="flex items-center gap-2 text-xs text-fg-muted" title={`${item.text}\n→ ${answer}`}>
+      <MessageCircleQuestion size={13} className="shrink-0 text-fg-faint" />
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      <span className="shrink-0 text-fg-faint">→</span>
+      <span className="max-w-[45%] shrink-0 truncate text-fg-2">{answer}</span>
+    </div>
+  )
+}
+
+/**
+ * 晚到的答案（问这些题的那一轮结束后才答完）是作为一条新消息交给 Agent 的：同一轮的几道题画成同一个靠右的气泡，
+ * 和用户消息一个样式；每道题两行，题干在上、回答在下。
+ * 外面套 justify-end：回合卡之外的列表和手机端都不保证是 flex 列，气泡自己的 self-end 不一定生效。
+ * 每道题自己套一个定位锚点（和列表里别的记录同一种），搜索定位仍能找到组里的每一道
+ */
+export function QuestionRecordBubble({ items }: { items: AppChatQuestionItem[] }) {
+  return (
     <div className="flex justify-end">
-      <div className="flex min-w-0 max-w-[85%] items-center gap-2 rounded-2xl rounded-tr-sm bg-raised px-3.5 py-2 text-xs text-fg-2" title={`${item.text}\n→ ${answer}`}>
-        <MessageCircleQuestion size={13} className="shrink-0 text-fg-muted" />
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        <span className="shrink-0 text-fg-muted">→</span>
-        <span className="max-w-[45%] shrink-0 truncate text-fg">{answer}</span>
+      <div className="flex min-w-0 max-w-[85%] flex-col gap-2 rounded-2xl rounded-tr-sm bg-raised px-3.5 py-2 text-xs">
+        {items.map((item) => {
+          const { title, answer } = questionRecordParts(item)
+          return (
+            <div key={item.id} data-item-id={item.id} className="flex flex-col">
+              <div data-user-flash className="rounded" title={`${item.text}\n→ ${answer}`}>
+                <div className="flex items-center gap-2 text-fg-2">
+                  <MessageCircleQuestion size={13} className="shrink-0 text-fg-muted" />
+                  <span className="min-w-0 truncate">{title}</span>
+                </div>
+                <p className="whitespace-pre-wrap pl-[21px] text-fg [overflow-wrap:anywhere]">{answer}</p>
+              </div>
+            </div>
+          )
+        })}
       </div>
     </div>
   )

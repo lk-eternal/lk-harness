@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ArrowDown, Loader2, MessageCircle } from "lucide-react"
-import { inlinedItemIds, isUndeliveredQuestion, type AppChatItem } from "../../../shared/app-chat-types"
+import { inlinedItemIds, isUndeliveredQuestion, streamEntries, type AppChatItem } from "../../../shared/app-chat-types"
 import { useKeepScrollOnPrepend } from "../../hooks/useKeepScrollOnPrepend"
 import { useStickToBottom } from "../../hooks/useStickToBottom"
 import AssistantTurn from "./AssistantTurn"
 import ChatSearch from "./ChatSearch"
-import { FileCard, LocalImage, NoticePill, QuestionRecord, UserBubble } from "./ItemViews"
+import { FileCard, LocalImage, NoticePill, QuestionRecord, QuestionRecordBubble, UserBubble } from "./ItemViews"
 import { scrollToItem } from "./item-jump"
 import Markdown from "./Markdown"
 import StickyUserMessage from "./StickyUserMessage"
@@ -163,8 +163,10 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
             </button>
           )}
           {/* 每条记录套一个定位锚点（搜索定位靠它找）；flex-col 让里面的 self-end / max-w 百分比和直接放在列里时一致 */}
-          {items.filter((it) => !inlined.has(it.id) && !isUndeliveredQuestion(it)).map((it) => (
-            <div key={it.id} data-item-id={it.id} className="flex flex-col">{renderItem(it, onCommand, renderInline, revealAt(it.id))}</div>
+          {streamEntries(items.filter((it) => !inlined.has(it.id) && !isUndeliveredQuestion(it))).map((entry) => (
+            entry.kind === "questions"
+              ? <QuestionRecordBubble key={entry.items[0].id} items={entry.items} />
+              : <div key={entry.item.id} data-item-id={entry.item.id} className="flex flex-col">{renderItem(entry.item, onCommand, renderInline, revealAt(entry.item.id))}</div>
           ))}
           {waiting && <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>}
           <div ref={sentinelRef} />

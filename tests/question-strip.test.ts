@@ -358,11 +358,21 @@ describe("聊天流里的问题记录", () => {
         expect(html).not.toContain("题目a")
       })
 
-      it("独立的、已答完的问题在流里是一行记录", () => {
+      it("独立的、已答完的问题在流里是靠右气泡里的记录", () => {
         const html = render([delivered("a")])
         expect(html).toContain("题目a")
         expect(html).toContain("乙")
+        expect(html).toContain("rounded-tr-sm")
         expect(html).not.toContain("role=\"checkbox\"")
+      })
+
+      it("同一轮问的、相邻的已答完问题在同一个气泡里；不同轮、没记轮次的各是各的气泡", () => {
+        const bubbles = (items: AppChatItem[]) => render(items).match(/rounded-tr-sm/g)?.length ?? 0
+        expect(bubbles([delivered("a"), delivered("b")].map((i) => ({ ...i, round: "r1" })))).toBe(1)
+        expect(bubbles([{ ...delivered("a"), round: "r1" }, { ...delivered("b"), round: "r2" }])).toBe(2)
+        expect(bubbles([delivered("a"), delivered("b")])).toBe(2)
+        const split: AppChatItem[] = [{ ...delivered("a"), round: "r1" }, { kind: "text", id: "t", ts: 1, text: "中间一句" }, { ...delivered("b"), round: "r1" }]
+        expect(bubbles(split)).toBe(2)
       })
 
       it("回合卡里引用的待回答问题不画，前后的回复照常", () => {
@@ -381,6 +391,7 @@ describe("聊天流里的问题记录", () => {
           delivered("a"),
         ])
         expect(html).toContain("题目a")
+        expect(html).not.toContain("rounded-tr-sm")
         expect(html.indexOf("先问你几个问题")).toBeLessThan(html.indexOf("题目a"))
         expect(html.indexOf("题目a")).toBeLessThan(html.indexOf("答完我继续"))
       })

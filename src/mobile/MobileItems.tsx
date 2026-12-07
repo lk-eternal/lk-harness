@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { ArrowDown, Download, Eye, FileText, ImageOff, Loader2, Sparkles, Terminal } from "lucide-react"
-import { inlinedItemIds, isUndeliveredQuestion, type AppChatFileItem, type AppChatItem, type AppChatUserItem } from "../shared/app-chat-types"
+import { inlinedItemIds, isUndeliveredQuestion, streamEntries, type AppChatFileItem, type AppChatItem, type AppChatUserItem } from "../shared/app-chat-types"
 import { previewTypeOf } from "../shared/preview-kinds"
 import AssistantTurn from "../renderer/components/chat/AssistantTurn"
 import { ImageLightbox } from "../renderer/components/chat/ImageLightbox"
 import StickyUserMessage from "../renderer/components/chat/StickyUserMessage"
 import { useKeepScrollOnPrepend } from "../renderer/hooks/useKeepScrollOnPrepend"
-import { MessageTime, NoticePill, QuestionRecord } from "../renderer/components/chat/ItemViews"
+import { MessageTime, NoticePill, QuestionRecord, QuestionRecordBubble } from "../renderer/components/chat/ItemViews"
 import Markdown, { CopyButton } from "../renderer/components/chat/Markdown"
 import { usePreview } from "../renderer/components/preview/PreviewContext"
 import { fetchMobileImageDataUrl, peekMobileImageDataUrl, requestMobileFileDownloadUrl, watchMobileImageDataUrl } from "./api"
@@ -401,7 +401,11 @@ function MobileItemListBody({
                 {loadingEarlier ? "加载中…" : "加载更早的消息"}
               </button>
             )}
-            {items.filter((item) => !inlined.has(item.id) && !isUndeliveredQuestion(item)).map(renderItem)}
+            {streamEntries(items.filter((item) => !inlined.has(item.id) && !isUndeliveredQuestion(item))).map((entry) => (
+              entry.kind === "questions"
+                ? <QuestionRecordBubble key={entry.items[0].id} items={entry.items} />
+                : renderItem(entry.item)
+            ))}
             {busy && !hasLiveTurn && (
               <div className="flex items-center gap-2 text-xs text-fg-muted">
                 <Loader2 size={13} className="animate-spin text-accent" />Agent 正在思考…
