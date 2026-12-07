@@ -210,17 +210,20 @@ export function QuestionCard({ item, pick, error, onAction, onType }: {
 }
 
 /**
- * 已经答完（或被关闭）的问题在聊天流里只留一行：题干 → 回答。
+ * 已经答完（或被关闭）的问题在聊天流里只留一行：题干 → 回答，画成靠右的气泡（回答是用户给的，和用户消息同一个样式）。
+ * 外面套一层 justify-end：回合卡里不是 flex 列，气泡自己的 self-end 不生效。
  * 待回答的问题不在流里，画在输入框上方的问题条里（QuestionStrip）
  */
 export function QuestionRecord({ item }: { item: AppChatQuestionItem }) {
   const { title, answer } = questionRecordParts(item)
   return (
-    <div className="flex items-center gap-2 text-xs text-fg-muted" title={`${item.text}\n→ ${answer}`}>
-      <MessageCircleQuestion size={13} className="shrink-0 text-fg-faint" />
-      <span className="min-w-0 flex-1 truncate">{title}</span>
-      <span className="shrink-0 text-fg-faint">→</span>
-      <span className="max-w-[45%] shrink-0 truncate text-fg-2">{answer}</span>
+    <div className="flex justify-end">
+      <div className="flex min-w-0 max-w-[85%] items-center gap-2 rounded-2xl rounded-tr-sm bg-raised px-3.5 py-2 text-xs text-fg-2" title={`${item.text}\n→ ${answer}`}>
+        <MessageCircleQuestion size={13} className="shrink-0 text-fg-muted" />
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <span className="shrink-0 text-fg-muted">→</span>
+        <span className="max-w-[45%] shrink-0 truncate text-fg">{answer}</span>
+      </div>
     </div>
   )
 }
