@@ -1410,7 +1410,6 @@ export class LarkSender {
         text: {
           tag: "lark_md",
           content: `<font color='grey'>${oneLine(r.title, 40)}</font>　→　${oneLine(r.answer, 200)}`,
-          text_size: "notation",
         },
       })),
     };
