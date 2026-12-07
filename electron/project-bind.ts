@@ -4,6 +4,7 @@
 
 import { getChannel, getChannels } from "./config-store"
 import { httpPost } from "./daemon-client"
+import { renderProjectAvatar } from "./project-avatar"
 import { APP_CHANNEL_CHAT_ID, makeChatKey, parseChatKey } from "../src/shared/channel-types.js"
 import { isRepoInfoKey } from "../src/shared/project-repo-info.js"
 import { findProjectByGroupChat, saveProject } from "../src/shared/project-store.js"
@@ -80,11 +81,13 @@ export async function createGroupBinding(
 ): Promise<GroupBindResult> {
   if (!ownerOpenId) return { ok: false, error: "缺少操作者 open_id（建独立群要把他设为群主并拉进群）" }
   try {
+    const avatarPng = await renderProjectAvatar(project)
     const r = await httpPost(`http://127.0.0.1:${port}/create-project-group`, {
       name: projectGroupName(project),
       description: projectGroupDescription(project),
       channelId,
       ownerOpenId,
+      ...(avatarPng ? { avatarPng } : {}),
     }, 15000) as { ok?: boolean; chatKey?: string; error?: string } | null
     if (!r?.ok || !r.chatKey) return { ok: false, error: r?.error || "建群失败" }
     const binding = addProjectBinding(project, {

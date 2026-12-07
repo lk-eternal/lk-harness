@@ -2394,6 +2394,16 @@ export class LarkSender {
     } catch (e: any) { this.log("ERROR", `上传图片异常: ${e?.message ?? e}`); return undefined; }
   }
 
+  /** 上传群头像，拿到 image_key（头像类型的图只能拿来设群头像，不能发消息）；上传失败返回 undefined */
+  async uploadAvatar(png: Buffer): Promise<string | undefined> {
+    try {
+      const uploadRes: any = await this.client.im.image.create({ data: { image_type: "avatar", image: png } });
+      const imageKey = uploadRes?.data?.image_key ?? uploadRes?.image_key;
+      if (!imageKey) { this.log("ERROR", `群头像上传失败`); return undefined; }
+      return imageKey;
+    } catch (e: any) { this.log("ERROR", `上传群头像异常: ${e?.message ?? e}`); return undefined; }
+  }
+
   async sendImage(imagePath: string, replyMessageId?: string, chatId?: string): Promise<string | undefined> {
     const imageKey = await this.uploadImage(imagePath);
     if (!imageKey) return undefined;

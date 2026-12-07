@@ -40,6 +40,16 @@ vi.mock("electron", () => ({
   nativeImage: {},
   safeStorage: { isEncryptionAvailable: () => false },
 }))
+/** 画头像要借 Electron 的网页画布，测试里换成假的：记下被问到哪个项目，返回事先定好的结果 */
+const AVATAR_PNG = "QVZBVEFS"
+let avatarPng: string | undefined = AVATAR_PNG
+const avatarAsked: { id: string; name: string }[] = []
+vi.mock("../electron/project-avatar", () => ({
+  renderProjectAvatar: async (project: { id: string; name: string }) => {
+    avatarAsked.push({ id: project.id, name: project.name })
+    return avatarPng
+  },
+}))
 
 const APP = "ch_app"
 const FEISHU = "ch_fs"
@@ -67,6 +77,8 @@ beforeEach(async () => {
   repoParent = fs.mkdtempSync(path.join(os.tmpdir(), "proj-ai-repos-"))
   hits = []
   reply = () => ({ ok: true })
+  avatarPng = AVATAR_PNG
+  avatarAsked.length = 0
   server = http.createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on("data", (c) => chunks.push(c as Buffer))
@@ -540,8 +552,9 @@ describe("AI 建项：新建飞书独立群（mode=group）", () => {
 
     expect(hit("/create-project-group")).toEqual([{
       url: "/create-project-group",
-      body: { name: "📦 改版", description: "把首页改掉", channelId: FEISHU, ownerOpenId: MAIN_OPEN_ID },
+      body: { name: "📦 改版", description: "把首页改掉", channelId: FEISHU, ownerOpenId: MAIN_OPEN_ID, avatarPng: AVATAR_PNG },
     }])
+    expect(avatarAsked).toEqual([{ id: r.projectId, name: "改版" }])
     // 项目信息卡只发往新群，不回私聊；没有切会话
     const cards = hit("/cmd/result")
     expect(cards).toHaveLength(1)
@@ -569,6 +582,18 @@ describe("AI 建项：新建飞书独立群（mode=group）", () => {
       { kind: "group", channelId: FEISHU, chatKey: GROUP_KEY, sessionKey: `${GROUP_KEY}::project_${p.id}` },
     ])
     expect(p.bindings?.[0].sessionKey).not.toBe(p.bindings?.[1].sessionKey)
+  })
+
+  it("头像没画出来：群照常建，建群请求里不带头像", async () => {
+    const { store, create } = await bootFeishu()
+    daemonCreatesGroup()
+    avatarPng = undefined
+    const r = await create.createProjectForAi(FS_CHAT, { name: "改版", templateId: "general" }, [group])
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.bindings).toMatchObject([{ mode: "group", ok: true, groupChatId: NEW_GROUP_ID }])
+    expect(hit("/create-project-group")[0].body).toEqual({ name: "📦 改版", description: "", channelId: FEISHU, ownerOpenId: MAIN_OPEN_ID })
+    expect(store.getProject(r.projectId)!.bindings).toEqual([{ kind: "group", channelId: FEISHU, chatKey: GROUP_KEY, sessionKey: `${GROUP_KEY}::project_${r.projectId}` }])
   })
 
   it("没有记录主用户的 open_id：建项前就报错，不建项目、不建群，提示可以改用别的方式", async () => {

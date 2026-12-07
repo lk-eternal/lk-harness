@@ -5652,17 +5652,19 @@ function startHttpServer(): Promise<number> {
 
         if (method === "POST" && pathname === "/create-project-group") {
           const body = JSON.parse(await readBody(req)) as {
-            name?: string; description?: string; channelId?: string; ownerOpenId?: string;
+            name?: string; description?: string; channelId?: string; ownerOpenId?: string; avatarPng?: string;
           };
           const name = (body.name || "").trim();
           if (!name) { json(res, { ok: false, error: "name is required" }, 400); return; }
           const rt = pickChannel(body.channelId);
-          if (!rt || rt.cfg.type !== "feishu" || !rt.client) {
+          if (!rt || rt.cfg.type !== "feishu" || !rt.client || !rt.sender) {
             log("WARN", "[Project] 独立群创建失败: 无可用飞书通道");
             json(res, { ok: false, error: "无可用飞书通道" });
             return;
           }
           const owner = (body.ownerOpenId || "").trim();
+          const avatarKey = body.avatarPng ? await rt.sender.uploadAvatar(Buffer.from(body.avatarPng, "base64")) : undefined;
+          if (body.avatarPng && !avatarKey) log("WARN", `[Project] 群头像没传上，群用飞书默认头像: ${name}`);
           try {
             const r: any = await rt.client.im.chat.create({
               params: { user_id_type: "open_id", set_bot_manager: true } as any,
@@ -5671,6 +5673,7 @@ function startHttpServer(): Promise<number> {
                 description: (body.description || "").slice(0, 100),
                 chat_mode: "group",
                 chat_type: "private",
+                ...(avatarKey ? { avatar: avatarKey } : {}),
                 ...(owner ? { owner_id: owner, user_id_list: [owner] } : {}),
               } as any,
             });
