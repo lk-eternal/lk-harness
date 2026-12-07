@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion, SendHorizontal } from "lucide-react"
+import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion, MessageCircleReply, SendHorizontal } from "lucide-react"
 import type { AppChatFileItem, AppChatNoticeItem, AppChatQuestionItem, AppChatUserItem } from "../../../shared/app-chat-types"
 import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL } from "../../../shared/question-answer"
 import type { PageAction, QuestionPageDraft } from "../../../shared/question-page"
@@ -244,7 +244,10 @@ export function QuestionRecordBubble({ items }: { items: AppChatQuestionItem[] }
                   <MessageCircleQuestion size={13} className="mt-[1.5px] shrink-0 text-fg-muted" />
                   <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
                 </div>
-                <p className="whitespace-pre-wrap pl-[21px] text-fg [overflow-wrap:anywhere]">{answer}</p>
+                <div className="flex items-start gap-2 text-fg">
+                  <MessageCircleReply size={13} className="mt-[1.5px] shrink-0 text-fg-muted" />
+                  <p className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{answer}</p>
+                </div>
               </div>
             </div>
           )
