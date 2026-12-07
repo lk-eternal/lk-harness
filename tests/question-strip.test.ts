@@ -363,6 +363,8 @@ describe("聊天流里的问题记录", () => {
         expect(html).toContain("题目a")
         expect(html).toContain("乙")
         expect(html).toContain("rounded-tr-sm")
+        expect(html).toContain('data-user-item="a"')
+        expect(html).toContain('title="复制"')
         expect(html).not.toContain("role=\"checkbox\"")
       })
 

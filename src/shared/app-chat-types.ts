@@ -150,10 +150,15 @@ export type AppChatStreamEntry =
   | { kind: "item"; item: AppChatItem }
   | { kind: "questions"; items: AppChatQuestionItem[] };
 
-/** 把要在聊天流里画的记录排成位置：相邻、同一轮问的问题并成一组；没记轮次的旧记录各占一个位置 */
+/**
+ * 聊天流里要画的位置：回合卡里引用的记录（画在卡里）和待回答的问题（画在输入框上方）不在流里；
+ * 剩下的，相邻、同一轮问的问题并成一组，没记轮次的旧记录各占一个位置
+ */
 export function streamEntries(items: readonly AppChatItem[]): AppChatStreamEntry[] {
+  const inlined = inlinedItemIds(items);
+  const inStream = items.filter((it) => !inlined.has(it.id) && !isUndeliveredQuestion(it));
   const entries: AppChatStreamEntry[] = [];
-  for (const item of items) {
+  for (const item of inStream) {
     if (item.kind !== "question") {
       entries.push({ kind: "item", item });
       continue;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { ArrowDown, Download, Eye, FileText, ImageOff, Loader2, Sparkles, Terminal } from "lucide-react"
-import { inlinedItemIds, isUndeliveredQuestion, streamEntries, type AppChatFileItem, type AppChatItem, type AppChatUserItem } from "../shared/app-chat-types"
+import { isUndeliveredQuestion, streamEntries, type AppChatFileItem, type AppChatItem, type AppChatUserItem } from "../shared/app-chat-types"
 import { previewTypeOf } from "../shared/preview-kinds"
 import AssistantTurn from "../renderer/components/chat/AssistantTurn"
 import { ImageLightbox } from "../renderer/components/chat/ImageLightbox"
@@ -290,7 +290,6 @@ function MobileItemListBody({
 
   // 被回合卡引用的记录（Agent 在回合中发的问题、图片、文件）显示在卡里它发的那个位置，不在列表里单独出现；
   // 待回答的问题画在输入框上方的问题条里，流里（列表和回合卡里）都不画，答完才留一行记录
-  const inlined = inlinedItemIds(items)
   const itemById = new Map(items.map((it) => [it.id, it] as const))
   const renderInline = (id: string): ReactNode => {
     const it = itemById.get(id)
@@ -401,7 +400,7 @@ function MobileItemListBody({
                 {loadingEarlier ? "加载中…" : "加载更早的消息"}
               </button>
             )}
-            {streamEntries(items.filter((item) => !inlined.has(item.id) && !isUndeliveredQuestion(item))).map((entry) => (
+            {streamEntries(items).map((entry) => (
               entry.kind === "questions"
                 ? <QuestionRecordBubble key={entry.items[0].id} items={entry.items} />
                 : renderItem(entry.item)

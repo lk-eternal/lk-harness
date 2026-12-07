@@ -227,31 +227,34 @@ export function QuestionRecord({ item }: { item: AppChatQuestionItem }) {
 
 /**
  * 晚到的答案（问这些题的那一轮结束后才答完）是作为一条新消息交给 Agent 的：同一轮的几道题画成同一个靠右的气泡，
- * 和用户消息一个样式；每道题题干在上、回答在下，两者都完整换行显示，题与题之间空一行。
- * 外面套 justify-end：回合卡之外的列表和手机端都不保证是 flex 列，气泡自己的 self-end 不一定生效。
+ * 和用户消息一个样式：每道题题干在上、回答在下，都完整换行显示，题与题之间空一行；下面有时间和复制按钮，
+ * 带 data-user-item，顶部浮条会把它当作我发的一条消息（见 StickyUserMessage）。
  * 每道题自己套一个定位锚点（和列表里别的记录同一种），搜索定位仍能找到组里的每一道
  */
 export function QuestionRecordBubble({ items }: { items: AppChatQuestionItem[] }) {
+  const records = items.map((item) => ({ id: item.id, ...questionRecordParts(item) }))
+  const copyText = records.map((r) => `${r.title}\n${r.answer}`).join("\n\n")
   return (
-    <div className="flex justify-end">
-      <div className="flex min-w-0 max-w-[85%] flex-col gap-4 rounded-2xl rounded-tr-sm bg-raised px-3.5 py-2 text-xs">
-        {items.map((item) => {
-          const { title, answer } = questionRecordParts(item)
-          return (
-            <div key={item.id} data-item-id={item.id} className="flex flex-col">
-              <div data-user-flash className="rounded">
-                <div className="flex items-start gap-2 text-fg-2">
-                  <MessageCircleQuestion size={13} className="mt-[1.5px] shrink-0 text-fg-muted" />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
-                </div>
-                <div className="flex items-start gap-2 text-fg">
-                  <MessageCircleReply size={13} className="mt-[1.5px] shrink-0 text-fg-muted" />
-                  <p className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{answer}</p>
-                </div>
+    <div data-user-item={items[0].id} className="flex flex-col items-end gap-1.5">
+      <div data-user-flash className="flex min-w-0 max-w-[85%] flex-col gap-4 rounded-2xl rounded-tr-sm bg-raised px-3.5 py-2 text-xs">
+        {records.map((r) => (
+          <div key={r.id} data-item-id={r.id} className="flex flex-col">
+            <div className="rounded">
+              <div className="flex items-start gap-2 text-fg-2">
+                <MessageCircleQuestion size={13} className="mt-[1.5px] shrink-0 text-fg-muted" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{r.title}</span>
+              </div>
+              <div className="flex items-start gap-2 text-fg">
+                <MessageCircleReply size={13} className="mt-[1.5px] shrink-0 text-fg-muted" />
+                <p className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{r.answer}</p>
               </div>
             </div>
-          )
-        })}
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center gap-2 text-[11px] text-fg-faint">
+        <MessageTime ts={items[0].ts} />
+        <CopyButton text={copyText} />
       </div>
     </div>
   )

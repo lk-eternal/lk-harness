@@ -3,9 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import ChatItemList from "../src/renderer/components/chat/ChatItemList"
 import { UserBubble } from "../src/renderer/components/chat/ItemViews"
-import { alignToColumn, lastIndexAbove, userMessagePreview } from "../src/renderer/components/chat/StickyUserMessage"
+import { alignToColumn, lastIndexAbove, sentMessageOf, userMessagePreview } from "../src/renderer/components/chat/StickyUserMessage"
 import MobileItemList from "../src/mobile/MobileItems"
-import type { AppChatItem, AppChatUserItem } from "../src/shared/app-chat-types"
+import type { AppChatItem, AppChatQuestionItem, AppChatUserItem } from "../src/shared/app-chat-types"
 
 const bottomsOf = (bottoms: number[]) => (i: number) => bottoms[i]
 
@@ -72,6 +72,30 @@ describe("userMessagePreview：浮条里的一行预览", () => {
     const line = userMessagePreview({ text: "日志".repeat(500) })
     expect(line).toHaveLength(200)
     expect(line).toBe("日志".repeat(100))
+  })
+})
+
+describe("sentMessageOf：浮条里「我发的消息」", () => {
+  const user: AppChatItem = { kind: "user", id: "u1", ts: 1, text: "你好" }
+  const answered = (id: string, answer: string, round?: string): AppChatQuestionItem => ({
+    kind: "question", id, ts: 2, messageId: id, text: `题${id}`, options: ["甲", "乙"], answered: answer, ...(round ? { round } : {}),
+  })
+
+  it("用户消息：取它的文字", () => {
+    expect(sentMessageOf([user], "u1")).toEqual({ id: "u1", text: "你好" })
+  })
+
+  it("晚到的问题答案：同一轮的回答连成一条，id 是组里第一道题的", () => {
+    const items = [user, answered("a", "甲", "r1"), answered("b", "乙", "r1")]
+    expect(sentMessageOf(items, "a")).toEqual({ id: "a", text: "甲；乙" })
+  })
+
+  it("回合卡里内联的答案、组里不是第一道的 id、不存在的 id：都不是", () => {
+    const card: AppChatItem = { kind: "assistant", id: "as1", ts: 1, finished: true, segments: [{ type: "item", itemId: "c" }] }
+    const items = [user, card, answered("c", "甲", "r1"), answered("a", "甲", "r2"), answered("b", "乙", "r2")]
+    expect(sentMessageOf(items, "c")).toBeUndefined()
+    expect(sentMessageOf(items, "b")).toBeUndefined()
+    expect(sentMessageOf(items, "nope")).toBeUndefined()
   })
 })
 

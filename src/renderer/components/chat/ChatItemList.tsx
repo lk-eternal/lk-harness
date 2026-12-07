@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ArrowDown, Loader2, MessageCircle } from "lucide-react"
-import { inlinedItemIds, isUndeliveredQuestion, streamEntries, type AppChatItem } from "../../../shared/app-chat-types"
+import { isUndeliveredQuestion, streamEntries, type AppChatItem } from "../../../shared/app-chat-types"
 import { useKeepScrollOnPrepend } from "../../hooks/useKeepScrollOnPrepend"
 import { useStickToBottom } from "../../hooks/useStickToBottom"
 import AssistantTurn from "./AssistantTurn"
@@ -136,7 +136,6 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
 
   // 被回合卡引用的记录（Agent 在回合中发的问题、图片、文件）显示在卡里它发的那个位置，不在列表里单独出现；
   // 待回答的问题画在输入框上方的问题条里，流里（列表和回合卡里）都不画，答完才留一行记录
-  const inlined = useMemo(() => inlinedItemIds(items), [items])
   const itemById = useMemo(() => new Map(items.map((it) => [it.id, it] as const)), [items])
   const revealAt = (id: string) => (revealed?.id === id ? revealed.at : undefined)
   const renderInline = (id: string): ReactNode => {
@@ -163,7 +162,7 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
             </button>
           )}
           {/* 每条记录套一个定位锚点（搜索定位靠它找）；flex-col 让里面的 self-end / max-w 百分比和直接放在列里时一致 */}
-          {streamEntries(items.filter((it) => !inlined.has(it.id) && !isUndeliveredQuestion(it))).map((entry) => (
+          {streamEntries(items).map((entry) => (
             entry.kind === "questions"
               ? <QuestionRecordBubble key={entry.items[0].id} items={entry.items} />
               : <div key={entry.item.id} data-item-id={entry.item.id} className="flex flex-col">{renderItem(entry.item, onCommand, renderInline, revealAt(entry.item.id))}</div>

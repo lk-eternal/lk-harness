@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react"
 import { ArrowUp } from "lucide-react"
-import type { AppChatItem, AppChatUserItem } from "../../../shared/app-chat-types"
+import { streamEntries, type AppChatItem, type AppChatUserItem } from "../../../shared/app-chat-types"
+import { questionRecordParts } from "../../../shared/question-answer"
 import { DOCK_HEIGHT, prefersReducedMotion, scrollToItem } from "./item-jump"
 
 /** 浮条里最多放多少字：一行本来就放不下，整段粘贴的日志不必整段塞进 DOM */
@@ -33,6 +34,18 @@ export function userMessagePreview(item: Pick<AppChatUserItem, "text">): string 
   return line || "[图片]"
 }
 
+/**
+ * 浮条里的一条「我发的消息」：用户消息，或晚到的问题答案（同一轮的几道题是作为一条消息交给 Agent 的，预览它们的回答）。
+ * id 是气泡上 data-user-item 的值；找不到返回 undefined
+ */
+export function sentMessageOf(items: readonly AppChatItem[], id: string | undefined): { id: string; text: string } | undefined {
+  const user = items.find((it): it is AppChatUserItem => it.kind === "user" && it.id === id)
+  if (user) return { id: user.id, text: userMessagePreview(user) }
+  const group = streamEntries(items).find((e) => e.kind === "questions" && e.items[0].id === id)
+  if (group?.kind !== "questions") return undefined
+  return { id: group.items[0].id, text: userMessagePreview({ text: group.items.map((q) => questionRecordParts(q).answer).join("；") }) }
+}
+
 /** 浮条对齐列表里气泡所在的那一列：gutter 是竖向滚动条占的宽度，left / right 是那一列离滚动区内容区两侧的距离 */
 export interface ChipLayout {
   gutter: number
@@ -51,7 +64,7 @@ export function alignToColumn(
 }
 
 interface Props {
-  /** 对话列表的滚动容器；里面的用户消息带 data-user-item 标记 */
+  /** 对话列表的滚动容器；里面我发的消息（用户消息、晚到的问题答案）带 data-user-item 标记 */
   scrollRef: RefObject<HTMLElement | null>
   items: AppChatItem[]
   /** 点浮条、列表要离开底部之前：让「贴底跟随」先松手，否则流式输出会把平滑滚动拽回去 */
@@ -105,11 +118,11 @@ export default function StickyUserMessage({ scrollRef, items, onBeforeJump, supp
     const el = bubbles[index]
     const prev = shownElRef.current
     if (el === prev) return
-    const item = itemsRef.current.find((it): it is AppChatUserItem => it.kind === "user" && it.id === el.dataset.userItem)
-    if (!item) return
+    const sent = sentMessageOf(itemsRef.current, el.dataset.userItem)
+    if (!sent) return
     shownElRef.current = el
     swapRef.current = prev?.isConnected ? (el.compareDocumentPosition(prev) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1) : 0
-    setShown({ id: item.id, text: userMessagePreview(item), visible: true })
+    setShown({ id: sent.id, text: sent.text, visible: true })
   }, [scrollRef])
 
   useLayoutEffect(() => {
