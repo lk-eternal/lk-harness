@@ -1,4 +1,5 @@
 import type { AppChatSegment, AppChatTool } from "../../../shared/app-chat-types"
+import { findTurnFolds, type TurnSegmentKind } from "../../../shared/turn-fold"
 
 /** 参与折叠的分段：思考和工具调用 */
 export type ProcessSegment = Extract<AppChatSegment, { type: "thinking" | "tools" }>
@@ -54,38 +55,9 @@ export type TurnBlock =
   /** 一段折起来的过程；blocks 是它里面按原规则分好的块，下标仍是原数组的下标 */
   | { kind: "fold"; start: number; segs: FoldSegment[]; blocks: SegmentBlock[] }
 
-function isFoldable(seg: AppChatSegment): seg is FoldSegment {
-  return isProcess(seg) || seg.type === "reply"
-}
-
-function lastReplyIndex(segments: AppChatSegment[]): number {
-  for (let i = segments.length - 1; i >= 0; i--) {
-    if (segments[i].type === "reply") return i
-  }
-  return -1
-}
-
-/**
- * 最后一个回复之前，要折起来的区间 [start, end)：连续的思考/工具/回复里，既有中间说明又有过程的才折。
- * 引用的记录（问题、图片、文件）不折，它把前后隔成不同的区间。
- * 只有思考/工具、或只有回复的区间不折：前者已经由 groupSegments 折成一行，后者是 AI 特意给出的正文。
- */
-function findFolds(segments: AppChatSegment[]): Array<{ start: number; end: number }> {
-  const lastReply = lastReplyIndex(segments)
-  const folds: Array<{ start: number; end: number }> = []
-  let i = 0
-  while (i < lastReply) {
-    if (!isFoldable(segments[i])) {
-      i++
-      continue
-    }
-    let end = i
-    while (end < lastReply && isFoldable(segments[end])) end++
-    const run = segments.slice(i, end)
-    if (run.some((s) => s.type === "reply") && run.some(isProcess)) folds.push({ start: i, end })
-    i = end
-  }
-  return folds
+function foldKindOf(seg: AppChatSegment): TurnSegmentKind {
+  if (isProcess(seg)) return "process"
+  return seg.type === "reply" ? "reply" : "other"
 }
 
 /**
@@ -95,7 +67,7 @@ function findFolds(segments: AppChatSegment[]): Array<{ start: number; end: numb
 export function layoutTurn(segments: AppChatSegment[], settled: boolean): TurnBlock[] {
   const blocks: TurnBlock[] = []
   let at = 0
-  for (const fold of settled ? findFolds(segments) : []) {
+  for (const fold of settled ? findTurnFolds(segments.map(foldKindOf)) : []) {
     blocks.push(...groupRange(segments, at, fold.start))
     blocks.push({
       kind: "fold",

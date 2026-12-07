@@ -9,7 +9,7 @@ import {
   stopDaemonScheduledTasks,
   setDaemonSchedulerLogger,
 } from "./daemon-scheduled-tasks.js";
-import { stripProxyEnv, localTimestamp, createLarkClient, LarkSender, LarkMessageEvent, LarkCardActionEvent, CardButton, CardInput, CardTitle, QuestionPageView, StreamQuestionSegment, cleanupMediaCache } from "./shared/lark-core.js";
+import { stripProxyEnv, localTimestamp, createLarkClient, LarkSender, LarkMessageEvent, LarkCardActionEvent, CardButton, CardInput, CardTitle, QuestionPageView, StreamFold, StreamQuestionSegment, cleanupMediaCache } from "./shared/lark-core.js";
 import type { GroupInfoReply } from "./shared/group-info.js";
 import { readImageFileSize } from "./shared/image-size.js";
 import { WeChatManager } from "./wechat-manager.js";
@@ -39,6 +39,7 @@ import {
 } from "./shared/question-wait.js";
 import { CARD_OVER_SIZE_CODE, streamCardBackoffMs, tightenByteBudget } from "./shared/stream-card-failure.js";
 import { buildTurnFooter } from "./shared/turn-footer.js";
+import { findTurnFolds, type TurnSegmentKind } from "./shared/turn-fold.js";
 import { createReplyTargetTracker, sendReplyWithBackoff } from "./shared/inbound-reply-target.js";
 import { resolveInboundTexts } from "./shared/lark-mentions.js";
 import { createSenderNameResolver, type SenderNameResolver } from "./sender-names.js";
@@ -2326,12 +2327,36 @@ function ensureSegmentPanelIds(
 }
 
 type CardBodySegment =
-  | { type: "thinking"; text: string; title?: string; panelId?: string; expanded?: boolean }
-  | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number } }
-  | { type: "reply"; text: string }
-  | { type: "todos"; items: Array<{ content: string; status: string }> }
+  | { type: "thinking"; text: string; title?: string; panelId?: string; expanded?: boolean; fold?: StreamFold }
+  | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number }; fold?: StreamFold }
+  | { type: "reply"; text: string; fold?: StreamFold }
+  | { type: "todos"; items: Array<{ content: string; status: string }>; fold?: StreamFold }
   | StreamQuestionSegment
   | { type: "image"; imageKey: string; width: number; height: number };
+
+/**
+ * 回合收口后要折起来的过程（规则见 shared/turn-fold）：按时间线下标给出每一段所属的折叠，不在折叠里的是 undefined。
+ * 任务清单在飞书卡里是时间线上的一块，和思考、工具一样算过程。
+ */
+function planTurnFolds(segments: AgentStreamSegment[]): Array<StreamFold | undefined> {
+  const kinds = segments.map((seg): TurnSegmentKind =>
+    seg.type === "reply" ? "reply" : seg.type === "question" || seg.type === "image" ? "other" : "process");
+  const foldAt: Array<StreamFold | undefined> = segments.map(() => undefined);
+  for (const { start, end } of findTurnFolds(kinds)) {
+    const fold: StreamFold = { id: `f${start}`, thinkings: 0, toolCalls: 0, failed: 0, replies: 0 };
+    for (let i = start; i < end; i++) {
+      const seg = segments[i];
+      if (seg.type === "thinking") fold.thinkings++;
+      else if (seg.type === "reply") fold.replies++;
+      else if (seg.type === "tools") {
+        fold.toolCalls += seg.tools.length;
+        fold.failed += seg.tools.filter((t) => t.status === "error").length;
+      }
+      foldAt[i] = fold;
+    }
+  }
+  return foldAt;
+}
 
 function hideThinkingOnFinishEnabled(sessionKey: string, cfg: DaemonChannelConfig): boolean {
   return daemonFlagsForSession(sessionKey, cfg).hideThinkingOnFinish;
@@ -2343,16 +2368,26 @@ const FEISHU_MAX_TOOL_STEPS = 40;
 
 export function buildCardSegmentsFromPayload(
   payload: AgentStreamCardPayload,
-  opts: { finish: boolean; showThinking: boolean; hideThinkingOnFinish?: boolean; skipThinkingOnlyPlaceholder?: boolean },
+  opts: {
+    finish: boolean;
+    showThinking: boolean;
+    hideThinkingOnFinish?: boolean;
+    skipThinkingOnlyPlaceholder?: boolean;
+    /** 回合正常收口（没被打断）：最后一个回复之前夹着中间说明的过程折起来，只留结论 */
+    settled?: boolean;
+  },
   panelState?: StreamPanelState,
   sessionKey?: string,
 ) {
   const stripFoldables = opts.finish && opts.hideThinkingOnFinish !== false;
   const out: CardBodySegment[] = [];
+  const foldAt = opts.settled && opts.showThinking ? planTurnFolds(payload.segments) : [];
+  const foldOf = (i: number) => (foldAt[i] ? { fold: foldAt[i] } : {});
   // 卡上还没答的题合成一页（一次一题），画在第一道未决题的位置，其余未决题不再单独画；答完 / 关闭的题在原位留记录，紧挨着的合成一个灰框
   const openQuestions = payload.segments.filter((s): s is QuestionSegment => s.type === "question" && isOpenQuestion(s));
   let pageDrawn = false;
-  for (const seg of payload.segments) {
+  for (let i = 0; i < payload.segments.length; i++) {
+    const seg = payload.segments[i];
     if (seg.type === "question") {
       if (isOpenQuestion(seg)) {
         if (!pageDrawn) out.push(openQuestionsPageSegment(openQuestions, payload.questionCursor, sessionKey));
@@ -2373,6 +2408,7 @@ export function buildCardSegmentsFromPayload(
         title: formatThinkingDuration(seg.ms, opts.finish || seg.ms != null),
         panelId: seg.panelId,
         expanded: false,
+        ...foldOf(i),
       });
     } else if (seg.type === "tools") {
       if (stripFoldables) continue;
@@ -2389,13 +2425,16 @@ export function buildCardSegmentsFromPayload(
         steps,
         // 折叠组头要的是整段的真实调用数：上面按体积截掉的旧步骤也得算进去
         stats: { calls: seg.tools.length, failed: seg.tools.filter((t) => t.status === "error").length },
+        ...foldOf(i),
       });
     } else if (seg.type === "todos") {
       if (stripFoldables) continue;
       if (!seg.items?.length) continue;
-      out.push({ type: "todos", items: seg.items.map((t) => ({ content: t.content, status: t.status })) });
+      out.push({ type: "todos", items: seg.items.map((t) => ({ content: t.content, status: t.status })), ...foldOf(i) });
     } else if (seg.text.trim()) {
-      out.push({ type: "reply", text: seg.text });
+      // 隐藏过程时，折叠区间里的中间说明也算过程，和思考、工具一起不留
+      if (stripFoldables && foldAt[i]) continue;
+      out.push({ type: "reply", text: seg.text, ...foldOf(i) });
     }
   }
   if (stripFoldables && !out.some((s) => s.type === "reply" && s.text.trim())) {
@@ -2406,7 +2445,7 @@ export function buildCardSegmentsFromPayload(
   let n = 0;
   for (let i = out.length - 1; i >= 0 && n < 2; i--) {
     const s = out[i];
-    if (s.type === "thinking" || s.type === "tools") {
+    if ((s.type === "thinking" || s.type === "tools") && !s.fold) {
       s.expanded = true;
       n++;
     }
@@ -2533,6 +2572,7 @@ function buildAgentStreamCardJson(
     showThinking: state.showThinking,
     hideThinkingOnFinish: hideThinkingOnFinishEnabled(sessionKey, ch.rt.cfg),
     skipThinkingOnlyPlaceholder: hasInlineBlock,
+    settled: terminal && !state.interrupted,
   }, state, sessionKey);
   const status = terminal ? "completed" as const : "streaming" as const;
   // 页脚：模型 · 状态 · 耗时 · 时间（内容与顺序由共享的 buildTurnFooter 定，和应用内聊天一致），正文区不掺元信息。

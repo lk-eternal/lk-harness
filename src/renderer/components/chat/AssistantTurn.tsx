@@ -2,6 +2,7 @@ import { Fragment, useState, type ReactNode } from "react"
 import { Brain, Check, ChevronDown, ChevronRight, Circle, Layers, Loader2, Wrench, XCircle } from "lucide-react"
 import type { AppChatAssistantItem, AppChatSegment, AppChatTool } from "../../../shared/app-chat-types"
 import { buildTurnFooter, type TurnFooterPart } from "../../../shared/turn-footer"
+import { formatFoldCounts } from "../../../shared/turn-fold"
 import { MessageTime } from "./ItemViews"
 import Markdown, { CopyButton } from "./Markdown"
 import { PathText } from "./PathLink"
@@ -126,11 +127,7 @@ function ProcessGroup({ segs, live, renderSegment }: { segs: ProcessSegment[]; l
 function FoldedProcess({ segs, children }: { segs: FoldSegment[]; children: ReactNode }) {
   const [open, toggle] = useAutoOpen(false)
   const summary = summarizeFold(segs)
-  const counts = [
-    summary.thinkings > 0 ? `思考 ${summary.thinkings}` : "",
-    summary.toolCalls > 0 ? `工具 ${summary.toolCalls}` : "",
-    summary.replies > 0 ? `说明 ${summary.replies} 段` : "",
-  ].filter(Boolean).join(" · ")
+  const counts = formatFoldCounts(summary)
   return (
     <div>
       <button type="button" onClick={toggle} className="flex w-full items-center gap-1.5 text-left text-xs text-fg-muted transition hover:text-fg-2">

@@ -4,6 +4,7 @@ import type { PageNav } from "./question-page.js";
 import { RepeatLogGate } from "./stream-card-failure.js";
 import type { ImageSize } from "./image-size.js";
 import type { TurnFooterPart } from "./turn-footer.js";
+import { formatFoldCounts, type FoldCounts } from "./turn-fold.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
@@ -181,6 +182,16 @@ export interface StreamProcessRun {
   lastTool?: { title: string; status: string; detail?: string };
   /** 最后一个成员是思考（卡还在流式且这一组在末尾时，意味着「思考中…」） */
   endsWithThinking: boolean;
+}
+
+/**
+ * 回合收口后折起来的一段过程（见 shared/turn-fold）：思考、工具、中间说明、任务清单挂同一个 fold 的成员折进同一个面板。
+ * 汇总在裁剪之前按整段统计，由调用方给出，这里只负责画。
+ */
+export interface StreamFold extends FoldCounts {
+  /** 拼进 element_id；同一次回合里不重复 */
+  id: string;
+  failed: number;
 }
 
 /** buildProcessRuns 用到的最小分段形状；真正的分段类型更宽，这里只读需要的字段 */
@@ -1646,7 +1657,14 @@ export class LarkSender {
     return `${headText} · ${LarkSender.clipToWidth(tail, room)}`;
   }
 
-  /** 折叠组面板：标题一行汇总，默认折叠，展开后是组内原来的每个思考/工具面板（各自仍可再展开） */
+  /** 回合收口后折叠面板的标题（一行）：「⚙️ 过程 · 思考 3 · 工具 5 · 说明 2 段 · ⚠️ 1 失败」，数量部分与应用内一致 */
+  static formatFoldTitle(fold: StreamFold): string {
+    const head = ["⚙️ 过程", formatFoldCounts(fold)].filter(Boolean);
+    if (fold.failed > 0) head.push(`⚠️ ${fold.failed} 失败`);
+    return head.join(" · ");
+  }
+
+  /** 折叠面板：标题一行汇总，默认折叠，展开后是里面原来的每个面板（各自仍可再展开）；过程组和收口折叠共用 */
   static buildProcessGroupPanel(
     title: string,
     children: Record<string, unknown>[],
@@ -1694,11 +1712,12 @@ export class LarkSender {
     /** 整卡 JSON 的 UTF-8 字节上限，默认 STREAM_CARD_BYTE_BUDGET；daemon 在飞书报 200860 后对这张卡收紧 */
     byteBudget?: number;
     sessionTitle?: CardTitle;
+    /** fold：回合收口后折进同一个面板的成员（思考、工具、中间说明、任务清单）带同一个 fold */
     segments?: Array<
-      | { type: "thinking"; text: string; title?: string; panelId?: string; expanded?: boolean }
-      | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number } }
-      | { type: "reply"; text: string }
-      | { type: "todos"; items: Array<{ content: string; status: string }> }
+      | { type: "thinking"; text: string; title?: string; panelId?: string; expanded?: boolean; fold?: StreamFold }
+      | { type: "tools"; title?: string; panelId?: string; expanded?: boolean; steps: Array<{ title: string; status: string; detail?: string; icon?: string }>; stats?: { calls: number; failed: number }; fold?: StreamFold }
+      | { type: "reply"; text: string; fold?: StreamFold }
+      | { type: "todos"; items: Array<{ content: string; status: string }>; fold?: StreamFold }
       | StreamQuestionSegment
       | { type: "image"; imageKey: string; width: number; height: number }
     >;
@@ -1745,6 +1764,7 @@ export class LarkSender {
 
     /** run：裁剪前挂上的「所属连续过程」，渲染时同一个 run 的相邻块折成一组 */
     type BodySegment = (NonNullable<typeof segments>[number] | { type: "omitted"; text: string }) & { run?: StreamProcessRun };
+    const foldOf = (seg: BodySegment): StreamFold | undefined => ("fold" in seg ? seg.fold : undefined);
 
     const buildBodyElements = (segs: BodySegment[]): Record<string, unknown>[] => {
       const els: Record<string, unknown>[] = [];
@@ -1783,10 +1803,27 @@ export class LarkSender {
         open.endIdx = idx;
       };
 
+      // 回合收口后的折叠：同一个 fold 的成员画进同一个面板。面板里是原样的思考/工具面板和中间说明，
+      // 不再套折叠组，面板嵌套不超过两层；成员被裁剪光了就不出面板
+      const foldOpen: { fold?: StreamFold; from: number } = { from: 0 };
+      const closeFold = () => {
+        const { fold, from } = foldOpen;
+        foldOpen.fold = undefined;
+        if (!fold) return;
+        const children = els.splice(from);
+        if (!children.length) return;
+        els.push(LarkSender.buildProcessGroupPanel(LarkSender.formatFoldTitle(fold), children, `fold_${fold.id}`.slice(0, 20)));
+      };
+
       for (let segIdx = 0; segIdx < segs.length; segIdx++) {
         const seg = segs[segIdx];
-        const segRun = seg.type === "thinking" || seg.type === "tools" ? seg.run : undefined;
+        const segFold = foldOf(seg);
+        const segRun = !segFold && (seg.type === "thinking" || seg.type === "tools") ? seg.run : undefined;
         if (open.run && open.run.id !== segRun?.id) flushRun();
+        if (foldOpen.fold?.id !== segFold?.id) {
+          closeFold();
+          if (segFold) { foldOpen.fold = segFold; foldOpen.from = els.length; }
+        }
         if (seg.type === "omitted") {
           els.push({ tag: "markdown", content: seg.text, element_id: "omitted_notice" });
         } else if (seg.type === "question") {
@@ -1822,6 +1859,7 @@ export class LarkSender {
         }
       }
       flushRun();
+      closeFold();
       const buttons = opts?.buttons ?? [];
       const input = opts?.input;
       const foot = opts?.footer?.replace(/^\s+|\s+$/gu, "");
@@ -1984,16 +2022,17 @@ export class LarkSender {
           if (s.type === "reply" && (longest < 0 || s.text.length > (segs[longest] as { text: string }).text.length)) longest = i;
         });
         if (longest >= 0) {
-          const full = (segs[longest] as { text: string }).text;
+          const target = segs[longest] as Extract<BodySegment, { type: "reply" }>;
+          const full = target.text;
           // 不算这条正文卡片本身就超了：截正文救不了，不去动它
-          segs[longest] = { type: "reply", text: "" };
+          segs[longest] = { ...target, text: "" };
           const restOver = LarkSender.cardBytes(cardOf(buildBodyElements(segs))) >= byteBudget;
-          segs[longest] = { type: "reply", text: full };
+          segs[longest] = target;
           let keep = full.length;
           for (let round = 0; !restOver && round < 6 && overBytes() && keep > 200; round++) {
             const ratio = Math.min(0.9, (byteBudget / LarkSender.cardBytes(cardOf(elements))) * 0.9);
             keep = Math.max(200, Math.floor(keep * ratio));
-            segs[longest] = { type: "reply", text: LarkSender.clipReplyForCard(full, keep) };
+            segs[longest] = { ...target, text: LarkSender.clipReplyForCard(full, keep) };
             elements = buildBodyElements(segs);
           }
         }
