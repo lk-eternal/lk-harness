@@ -16,6 +16,8 @@ export interface DashboardSessionNode {
   running: boolean
   current?: boolean
   removable?: boolean
+  /** false = 不能在工作台里激活（项目专属群里的项目会话：入口是那个群，主聊天里切不过去）；缺省可以 */
+  activatable?: boolean
   kind?: string
   chatType?: string
   model?: string
@@ -62,6 +64,7 @@ export interface BuildDashboardTreeInput {
     label: string
     kind?: string
     removable?: boolean
+    activatable?: boolean
     model?: string
     modelParams?: string
     resourceId?: string
@@ -216,6 +219,7 @@ export function buildDashboardTree(input: BuildDashboardTreeInput): { channels: 
       running: false,
       current: !!(active && sameSessionKey(active, sw.sessionKey)),
       removable: sw.removable,
+      ...(sw.activatable === false ? { activatable: false } : {}),
       kind: sw.kind,
       model: sw.model,
       modelParams: sw.modelParams,

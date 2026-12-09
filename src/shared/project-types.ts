@@ -321,6 +321,40 @@ export function projectSessionKeys(project: BindingHolder & { id: string }): str
   return out
 }
 
+/** 项目在某个通道下的一条会话：kind 是它来自哪种入口（main=该通道的主聊天，group=项目专属群） */
+export interface ProjectChannelSession {
+  sessionKey: string
+  kind: ProjectBinding["kind"]
+}
+
+/**
+ * 项目在这个通道下的所有会话（每个入口一条，主聊天和专属群各算各的）：工作台会话树要把项目会话列在它接入的每个通道下面，
+ * 空闲的也列（要在界面上换模型），不能只列接入了「主聊天」的。
+ * - group 入口：群自己的会话键（记过的优先），按入口记的通道、没记通道时按群聊天键里的通道归属；
+ * - main 入口：通道当前主聊天键 + ::project_<id>（mainChatKey 是该通道现在的主聊天键；没有就是通道没开主聊天，这条列不出来）。
+ *   不用入口上记的会话键：通道换了主用户之后它是旧聊天的，列出来就是一条切不过去的残留。
+ */
+export function projectSessionsForChannel(
+  project: BindingHolder & { id: string },
+  channelId: string,
+  mainChatKey?: string,
+): ProjectChannelSession[] {
+  const out: ProjectChannelSession[] = []
+  const push = (sessionKey: string, kind: ProjectBinding["kind"]) => {
+    if (!out.some((s) => s.sessionKey === sessionKey)) out.push({ sessionKey, kind })
+  }
+  for (const b of projectBindings(project)) {
+    if (b.kind === "group") {
+      if (!b.chatKey) continue
+      if ((b.channelId || parseChatKey(b.chatKey).channelId) !== channelId) continue
+      push(b.sessionKey || projectSessionKey(b.chatKey, project.id), "group")
+    } else if (b.channelId === channelId && mainChatKey) {
+      push(projectSessionKey(mainChatKey, project.id), "main")
+    }
+  }
+  return out
+}
+
 /** 两条入口是不是同一个：主聊天按通道，专属群按聊天键 */
 export function sameProjectBinding(a: ProjectBinding, b: ProjectBinding): boolean {
   if (a.kind !== b.kind || a.channelId !== b.channelId) return false

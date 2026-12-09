@@ -245,7 +245,7 @@ export default function Dashboard({ onSettings, onSwitchPage, active }: Props) {
               channelId: c.id,
               name: c.name,
               mainUserChatId: raw ? makeChatKey(c.id, raw) : undefined,
-              mainTabs: [] as { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; model?: string; modelParams?: string; resourceId?: string }[],
+              mainTabs: [] as { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; activatable?: boolean; model?: string; modelParams?: string; resourceId?: string }[],
               activeKey: undefined as string | undefined,
             }
           })
@@ -257,6 +257,7 @@ export default function Dashboard({ onSettings, onSwitchPage, active }: Props) {
         label: string
         kind?: string
         removable?: boolean
+        activatable?: boolean
         model?: string
         modelParams?: string
         resourceId?: string
@@ -276,6 +277,7 @@ export default function Dashboard({ onSettings, onSwitchPage, active }: Props) {
               label: t.label,
               kind: t.kind,
               removable: t.removable,
+              activatable: t.activatable,
               model: t.model,
               modelParams: t.modelParams,
               resourceId: t.resourceId,

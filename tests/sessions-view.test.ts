@@ -494,6 +494,13 @@ describe("rowCapabilities", () => {
     expect(running.stop).toBe(true)
   })
 
+  it("项目专属群里的项目会话（activatable=false）：主聊天里切不过去，不给「激活」，但能换模型、能删", () => {
+    const group = mineItem({ sessionKey: "ch_a|oc_grp::project_abc", group: "project", removable: true, activatable: false })
+    expect(rowCapabilities(group)).toEqual({ stop: false, activate: false, restore: false, reset: false, remove: true, model: true })
+    // 缺省和 true 都是能激活
+    expect(rowCapabilities(mineItem({ activatable: true })).activate).toBe(true)
+  })
+
   it("别人的会话：能重置、能删除、没有「激活」；停止只在运行中；恢复默认只在只改了模型时", () => {
     expect(rowCapabilities(othersItem())).toEqual({ stop: false, activate: false, restore: false, reset: true, remove: true, model: true })
     expect(rowCapabilities(othersItem({ running: true })).stop).toBe(true)

@@ -130,6 +130,21 @@ describe("buildDashboardTree 会话的供应商", () => {
     expect(ch.groups.task.sessions[0].resourceId).toBe("r_main")
   })
 
+  it("专属群里的空闲项目会话：列在项目组里（带着 activatable=false），别的会话不带这个标记", () => {
+    const ch = build({
+      mainSwitchable: [
+        { channelId: "c1", sessionKey: "ch|oc_grp::project_abc123", label: "群项目", kind: "project", activatable: false },
+        { channelId: "c1", sessionKey: "ch|ou_main::project_def456", label: "主聊天项目", kind: "project" },
+      ],
+    })
+    const byKey = Object.fromEntries(ch.groups.project.sessions.map((s) => [s.sessionKey, s]))
+    expect(Object.keys(byKey).sort()).toEqual(["ch|oc_grp::project_abc123", "ch|ou_main::project_def456"])
+    expect(byKey["ch|oc_grp::project_abc123"].activatable).toBe(false)
+    expect(byKey["ch|ou_main::project_def456"]).not.toHaveProperty("activatable")
+    // 项目会话按主用户的供应商，空闲的也补上：行上才有模型可换
+    expect(byKey["ch|oc_grp::project_abc123"].resourceId).toBe("r_main")
+  })
+
   it("通道没配供应商：不编一个", () => {
     const ch = buildDashboardTree({
       channels: [{ id: "c1", name: "飞书", connected: true, mainUserChatId: "ch|ou_main" }],

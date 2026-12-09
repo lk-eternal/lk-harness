@@ -41,8 +41,8 @@ import { pushChannelRuntimeToDaemon } from "./workspace-switch"
 import { shouldIncludeAdminMcp } from "../src/shared/harness-mcp-store.js"
 import { buildSessionCardTitle, readGitBranch, readGitBranchCached, dirBaseName } from "../src/shared/session-label.js"
 import { disambiguatePathLabel } from "../src/shared/path-label.js"
-import { getProject, findProjectByGroupChat, initProjectStore, isProjectArchived, listProjectsForChat, getCurrentProjectId, setCurrentProjectId } from "../src/shared/project-store.js"
-import { projectIdFromSessionKey, projectSessionKeyFor, canEnterProjectFromChat, projectGroupChatMatches, type ProjectBinding } from "../src/shared/project-types.js"
+import { getProject, findProjectByGroupChat, initProjectStore, isProjectArchived, listProjects, listProjectsForChat, getCurrentProjectId, setCurrentProjectId } from "../src/shared/project-store.js"
+import { projectIdFromSessionKey, projectSessionKeyFor, projectSessionsForChannel, canEnterProjectFromChat, projectGroupChatMatches, type Project, type ProjectBinding } from "../src/shared/project-types.js"
 import { globalChatNamesPath, purgeSessionEntry, readRoutingFileView } from "../src/shared/session-entry-paths.js"
 import { resolveSessionWorkspaceDir } from "../src/shared/session-workspace.js"
 import { ensureProjectDir } from "./project-workspace"
@@ -914,6 +914,7 @@ function buildSwitchableSessions(
     push(key)
   }
   // 只列接入了这个通道主聊天的项目：别的通道的项目、只接了专属群的项目，在这里看不到也切不过去
+  // （这份清单是 /c 和「切会话」用的，必须是切得过去的；工作台会话树要看全部项目会话，另在 buildTabsSync 里按入口补全）
   for (const p of listProjectsForChat(chatId)) {
     push(projectSessionKeyFor(p, chatId) ?? "")
   }
@@ -930,16 +931,48 @@ type SessionListEntry = {
   current: boolean
 }
 
+/**
+ * 「项目还在不在」的查询函数（同一次列会话内共用，已查过的不再读盘）。
+ * 项目库没就绪（初始化抛错）时一律当还在：宁可多列一条，也不能因为读不到项目就把所有项目会话藏起来。
+ */
+function projectExistsReader(): (projectId: string) => boolean {
+  const known = new Map<string, boolean>()
+  // 第一次问到项目时才初始化项目库：绝大多数会话列表里根本没有项目会话，不用每次都碰它
+  let ready: boolean | undefined
+  return (projectId) => {
+    if (ready === undefined) {
+      try {
+        initProjectStore(app.getPath("userData"))
+        ready = true
+      } catch {
+        ready = false
+      }
+    }
+    if (!ready) return true
+    let hit = known.get(projectId)
+    if (hit === undefined) {
+      hit = !!getProject(projectId)
+      known.set(projectId, hit)
+    }
+    return hit
+  }
+}
+
 /** Daemon routing.json 中登记过、属于该 chat 的 sessionKey（/c w set、/c new、launch 等） */
 function listRoutedSessionKeysForChat(chatId: string): string[] {
   const ck = normalizeSessionKey(chatId) || chatId
   const keys = new Set<string>()
   // 无路由文件 → undefined，当作没有登记
   const routed = readRoutingFileView(app.getPath("userData"))?.sessionToChat ?? {}
+  const projectExists = projectExistsReader()
   for (const [sk, bound] of Object.entries(routed)) {
     const norm = normalizeSessionKey(sk) || sk
     const boundNorm = bound ? (normalizeSessionKey(bound) || bound) : ""
     if (boundNorm === ck || bound === chatId || sessionBelongsToChat(norm, chatId)) {
+      // 项目已经删了、路由里还留着它的登记（删项目时没清干净的存量）：会话由项目派生，项目没了就不是会话，
+      // 列出来只会是一个只剩项目 id 当名字、点哪个删除都删不掉的空会话
+      const pid = projectIdFromSessionKey(norm)
+      if (pid && !projectExists(pid)) continue
       keys.add(norm)
     }
   }
@@ -1325,6 +1358,11 @@ export type SessionTabItem = {
   model?: string
   modelParams?: string
   resourceId?: string
+  /**
+   * 能不能在工作台里「激活」（把主聊天的当前会话切过去）。缺省可以；
+   * false = 切不过去：项目专属群里的项目会话，它的入口是那个群，主聊天里进不去，列出来只为看状态、换模型、停止。
+   */
+  activatable?: boolean
 }
 
 /**
@@ -1382,29 +1420,87 @@ export function resolveSessionModels(sessionKeys: string[]): Record<string, Retu
  * 对话页和手机端每隔几秒就刷新一次会话树，这里慢了整个界面都跟着慢。
  * 调用方可以把多个聊天放进同一个 withOverridesSnapshot 里，让它们共用一份快照。
  */
-function buildTabsSync(chatId: string, activeKey: string | undefined): SessionTabItem[] {
+function buildTabsSync(chatId: string | undefined, activeKey: string | undefined, extraProjectTabs: readonly ExtraProjectTab[] = []): SessionTabItem[] {
   const tabs: SessionTabItem[] = withOverridesSnapshot(() => {
-    const list = buildSessionListForChat(chatId, activeKey)
+    const list = chatId ? buildSessionListForChat(chatId, activeKey) : []
+    const extraByKey = appendExtraProjectEntries(list, extraProjectTabs)
     const boundDirOf = boundDirReader()
     const archivedIds = archivedProjectIds(list.map((e) => e.sessionKey))
     return list.map((entry) => {
       const boundDir = boundDirOf(entry.sessionKey)
       const projectId = projectIdFromSessionKey(entry.sessionKey)
+      const extra = extraByKey.get(entry.sessionKey)
       return {
         sessionKey: entry.sessionKey,
-        label: tabLabelForSession(entry.sessionKey, entry.running, boundDir),
+        label: tabLabelForSession(entry.sessionKey, entry.running, boundDir) + (extra?.labelSuffix ?? ""),
         kind: sessionTabKind(entry.sessionKey),
         running: isSessionAgentRunning(entry.sessionKey),
         current: entry.current,
-        removable: isDeletableSession(entry.sessionKey, chatId) || sessionTabKind(entry.sessionKey) === "project",
+        removable: (!!chatId && isDeletableSession(entry.sessionKey, chatId)) || sessionTabKind(entry.sessionKey) === "project",
         ...(projectId && archivedIds.has(projectId) ? { archived: true } : {}),
         branch: tabBranchFor(entry.sessionKey, entry.running, boundDir),
         ...(boundDir ? { boundDir } : {}),
         ...tabModelFor(entry.sessionKey, entry.running),
+        ...(extra?.kind === "group" ? { activatable: false } : {}),
       }
     })
   })
   return disambiguateTabLabels(tabs)
+}
+
+/**
+ * 工作台会话树里，项目接入的每个入口各有一条项目会话，要列在入口所属的通道下面，空闲的也列（要在界面上换模型）。
+ * 主聊天的会话清单（buildSessionListForChat）只会有接入了「主聊天」的项目，而且排在前 8 条之内；
+ * 只接了专属群的项目、被 8 条截掉的，都靠这里补进 tab 清单。
+ */
+type ExtraProjectTab = {
+  sessionKey: string
+  /** 来自项目的哪种入口；group 的会话入口是那个群，主聊天里激活不了 */
+  kind: ProjectBinding["kind"]
+  /** 同一个项目在这个通道下有好几条会话时，专属群的那条带上这个后缀，不然几行一个名字分不清 */
+  labelSuffix?: string
+}
+
+/** 这个通道下，项目接入的所有会话（见 ExtraProjectTab）；projects 由调用方一次读好，整棵树共用 */
+function projectTabsForChannel(projects: readonly Project[], channelId: string, mainChatKey?: string): ExtraProjectTab[] {
+  const out: ExtraProjectTab[] = []
+  for (const p of projects) {
+    const sessions = projectSessionsForChannel(p, channelId, mainChatKey)
+    for (const s of sessions) {
+      out.push({
+        sessionKey: s.sessionKey,
+        kind: s.kind,
+        ...(sessions.length > 1 && s.kind === "group" ? { labelSuffix: "（专属群）" } : {}),
+      })
+    }
+  }
+  return out
+}
+
+/** 把清单里还没有的项目会话补到 list 末尾（就地改）；返回补进去的（按规范化后的会话键） */
+function appendExtraProjectEntries(list: SessionListEntry[], extras: readonly ExtraProjectTab[]): Map<string, ExtraProjectTab> {
+  const added = new Map<string, ExtraProjectTab>()
+  if (extras.length === 0) return added
+  const seen = new Set(list.map((e) => e.sessionKey))
+  const runningByKey = new Map(getSessionAgentList().map((s) => [normalizeSessionKey(s.sessionKey) || s.sessionKey, s]))
+  for (const x of extras) {
+    const key = normalizeSessionKey(x.sessionKey) || x.sessionKey
+    if (seen.has(key)) continue
+    seen.add(key)
+    list.push({ sessionKey: key, running: runningByKey.get(key), current: false })
+    added.set(key, x)
+  }
+  return added
+}
+
+/** 读全部项目（供会话树按通道摆项目会话）；项目库还没就绪时当没有 */
+function readAllProjects(): Project[] {
+  try {
+    initProjectStore(app.getPath("userData"))
+    return listProjects()
+  } catch {
+    return []
+  }
 }
 
 async function buildTabsForChat(chatId: string, port: number): Promise<{ activeKey?: string; tabs: SessionTabItem[] }> {
@@ -1482,11 +1578,19 @@ export async function listDashboardTree(): Promise<{
       return { ok: false }
     }
   }))
+  // 项目会话按它接入的入口摆在各自通道下：接了几个通道 / 群，就在每个通道下各有一条，空闲的也列（要在界面上换模型）。
+  // 项目只读一遍，所有通道共用
+  const projects = readAllProjects()
   const out = withOverridesSnapshot(() => plan.map(({ c, mainUserChatId }, i) => {
     const active = actives[i]
-    if (!mainUserChatId || !active.ok) return { channelId: c.id, name: c.name, mainUserChatId, mainTabs: [] as SessionTabItem[], activeKey: undefined as string | undefined }
     try {
-      return { channelId: c.id, name: c.name, mainUserChatId, mainTabs: buildTabsSync(mainUserChatId, active.activeKey), activeKey: active.activeKey }
+      const projectTabs = projectTabsForChannel(projects, c.id, mainUserChatId)
+      if (!mainUserChatId || !active.ok) {
+        // 没有主聊天 / 问不到当前会话：主聊天的会话列不出来，但项目会话来自项目库，照样列
+        const mainTabs = projectTabs.length > 0 ? buildTabsSync(undefined, undefined, projectTabs) : []
+        return { channelId: c.id, name: c.name, mainUserChatId, mainTabs, activeKey: undefined as string | undefined }
+      }
+      return { channelId: c.id, name: c.name, mainUserChatId, mainTabs: buildTabsSync(mainUserChatId, active.activeKey, projectTabs), activeKey: active.activeKey }
     } catch {
       return { channelId: c.id, name: c.name, mainUserChatId, mainTabs: [] as SessionTabItem[], activeKey: undefined as string | undefined }
     }

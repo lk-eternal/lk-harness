@@ -16,6 +16,7 @@ import {
   projectSessionKeyFor,
   projectSessionKeyOfChannel,
   projectSessionKeys,
+  projectSessionsForChannel,
   removeProjectBinding,
   sameChatKey,
   type ProjectBinding,
@@ -218,6 +219,33 @@ describe("谁看得到、谁能进：只有接入的通道 / 聊天", () => {
     expect(projectSessionKeyOfChannel(project, undefined)).toBeUndefined()
     expect(projectSessionKeys(project)).toEqual([`${fsChat()}::project_p1`, `${groupKey}::project_p1`])
     expect(projectSessionKey(groupKey, "p1")).toBe(`${groupKey}::project_p1`)
+  })
+
+  it("工作台按通道列项目会话：每个入口各一条，主聊天用通道现在的主聊天键，专属群用群自己的；别的通道的不出现", () => {
+    // project 接了 APP 主聊天、FS 主聊天、FS 的专属群
+    expect(projectSessionsForChannel(project, FS, fsChat())).toEqual([
+      { sessionKey: `${fsChat()}::project_p1`, kind: "main" },
+      { sessionKey: `${groupKey}::project_p1`, kind: "group" },
+    ])
+    expect(projectSessionsForChannel(project, APP, makeChatKey(APP, "app_main"))).toEqual([
+      { sessionKey: `${makeChatKey(APP, "app_main")}::project_p1`, kind: "main" },
+    ])
+    expect(projectSessionsForChannel(project, WX, makeChatKey(WX, "wx_main"))).toEqual([])
+    // 只接了专属群的项目：主聊天里进不去，但这个通道下要能列出它的群会话
+    expect(projectSessionsForChannel(onlyGroup, FS, fsChat())).toEqual([{ sessionKey: `${groupKey}::project_p2`, kind: "group" }])
+    expect(projectSessionsForChannel(onlyGroup, APP, makeChatKey(APP, "app_main"))).toEqual([])
+    // 通道换了主用户：主聊天会话跟着现在的主聊天走，不用入口上记的旧会话键（那是旧聊天的）
+    expect(projectSessionsForChannel(project, FS, fsChat("ou_new_main"))[0])
+      .toEqual({ sessionKey: `${fsChat("ou_new_main")}::project_p1`, kind: "main" })
+    // 通道没有主聊天：主聊天入口列不出来，群入口照列
+    expect(projectSessionsForChannel(project, FS, undefined)).toEqual([{ sessionKey: `${groupKey}::project_p1`, kind: "group" }])
+    // 群入口记过会话键就用它（老会话的历史不丢）；通道记空的旧入口按群聊天键里的通道归属
+    const recorded = { id: "p3", bindings: [{ kind: "group", channelId: FS, chatKey: groupKey, sessionKey: "legacy_key" }] as ProjectBinding[] }
+    expect(projectSessionsForChannel(recorded, FS)).toEqual([{ sessionKey: "legacy_key", kind: "group" }])
+    const noChannel = { id: "p4", bindings: [{ kind: "group", channelId: "", chatKey: groupKey }] as ProjectBinding[] }
+    expect(projectSessionsForChannel(noChannel, FS)).toEqual([{ sessionKey: `${groupKey}::project_p4`, kind: "group" }])
+    expect(projectSessionsForChannel(noChannel, FS2)).toEqual([])
+    expect(projectSessionsForChannel({ id: "x" }, FS, fsChat())).toEqual([])
   })
 
   it("加入口：同一个入口不重复加（补上会话键）；去掉入口：返回被去掉的那个，没有就 undefined", () => {

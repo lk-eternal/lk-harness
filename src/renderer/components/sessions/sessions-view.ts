@@ -254,7 +254,7 @@ export function queueCounts(queue: readonly DashboardQueueItem[]): { processing:
 
 export interface RowCapabilities {
   stop: boolean
-  /** 切到这个会话（只改路由，不拉起）：主用户自己的、空闲的、不是当前的 */
+  /** 切到这个会话（只改路由，不拉起）：主用户自己的、空闲的、不是当前的、主聊天里切得过去的（项目专属群里的项目会话切不过去） */
   activate: boolean
   restore: boolean
   reset: boolean
@@ -271,7 +271,7 @@ export function rowCapabilities(item: SessionItem): RowCapabilities {
   if (item.owner === "mine") {
     return {
       stop: item.running,
-      activate: !item.running && !item.current,
+      activate: !item.running && !item.current && item.node.activatable !== false,
       restore: false,
       reset: false,
       remove: !!item.node.removable,
