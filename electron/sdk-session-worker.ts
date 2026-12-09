@@ -3,6 +3,8 @@ import {
   executeSdkTurn,
   finishInterruptedTurn,
   onSdkWorkerFinished,
+  openStreamForSdkTurn,
+  settleSdkLoopTurn,
   unregisterSdkSessionForWorker,
 } from "./agent-sdk"
 import {
@@ -14,7 +16,7 @@ import {
   type HostPollResult,
   type PollMessage,
 } from "./poll-host"
-import { assembleSdkWorkerTurnPrompt, planHostPrompt, type HistoryTurn, type PromptAssemblyContext } from "./prompt-assembler"
+import { assembleSdkWorkerTurnPrompt, planHostPrompt, type HistoryTurn, type HostPromptDelivery, type PromptAssemblyContext } from "./prompt-assembler"
 import { appendMirrorTurns, replyTexts } from "./carryover"
 import { mirrorUserTurns } from "./mirror-turns"
 import { pushUiLog } from "./ui-logger"
@@ -22,6 +24,9 @@ import { noteAgentActivity } from "./agent-activity"
 import { classifyAgentFailure, type AgentFailureKind } from "./agent-failure"
 import type { InterruptTurnResult } from "./agent-engine/types"
 import { WORKER_IDLE_EXIT_MS } from "../src/shared/poll-protocol.js"
+import { createLoopRun, type LoopRun, type LoopTurn } from "./sdk-loop-run"
+import { registerLoopWait, type LoopWaitRegistration } from "./loop-wait-server"
+import { buildLoopProtocolBlock, buildLoopWaitCommand } from "../src/shared/loop-protocol.js"
 
 export type SdkWorkerPhase = "listening" | "processing" | "stopping"
 
@@ -29,6 +34,10 @@ interface WorkerState {
   session: SdkSessionAgent
   phase: SdkWorkerPhase
   persistentPoll: boolean
+  /** 单次请求连续对话：一个 run 里连续处理多条消息（需要 persistentPoll） */
+  singleRun: boolean
+  /** 当前 run 的回合控制器；不在连续模式的 run 为 undefined */
+  loop?: LoopRun<HostPromptDelivery>
   promptCtx: PromptAssemblyContext
   taskMessage?: string
   historyTurns?: HistoryTurn[]
@@ -130,6 +139,8 @@ export async function interruptSdkWorkerTurn(
   if (!w.persistentPoll) return "unsupported"
   if (w.abort.signal.aborted || w.session.abortController.signal.aborted) return "exited"
   if (!w.inTurn) return "no-turn"
+  // 连续模式：run 一直开着，但模型在等下一条的时候没有回合可打断——新消息会被等待命令领走
+  if (w.loop && !w.loop.inTurn) return "no-turn"
 
   const { session } = w
   // 先登记标记和等待，再 cancel：send 还没返回 run 的短窗口里 cancel 没有对象，executeSdkTurn 拿到 run 后会看标记补一刀
@@ -183,10 +194,112 @@ async function pollForWorkerTurn(
   return hostBlockingPoll(sessionKey, abort)
 }
 
+/** 镜像：用户原文 + 引用 + 助手正文（搬运统一源；失败不阻断） */
+function recordMirror(sessionKey: string, messages: PollMessage[], segments: { type?: string; text?: string }[]): void {
+  try {
+    const at = replyTexts(segments).join("\n\n").trim()
+    appendMirrorTurns(sessionKey, [
+      ...mirrorUserTurns(messages),
+      ...(at ? [{ role: "assistant" as const, text: at }] : []),
+    ])
+  } catch { /* ignore */ }
+}
+
+/** 账本超限就清 SDK store 并用 mirror 冷启动：置 ledgerRollover 并返回 true，调用方据此收尾 */
+async function rolloverLedgerIfNeeded(session: SdkSessionAgent): Promise<boolean> {
+  try {
+    const { rolloverSessionLedgerIfNeeded } = await import("./session-retention.js")
+    if (await rolloverSessionLedgerIfNeeded({
+      runtime: "sdk",
+      sessionKey: session.sessionKey,
+      workspaceDir: session.workspaceDir,
+    })) {
+      session.ledgerRollover = true
+      pushUiLog("SDK", "INFO", `[${session.sessionKey}] 账本超限，已清 SDK store 并用 mirror 冷启动`)
+      return true
+    }
+  } catch { /* ignore */ }
+  return false
+}
+
+// ── 单次请求连续对话 ───────────────────────────────────
+// 一个 Cursor run 里连续处理多条消息：模型回复完不结束回合，执行本机等待命令，命令落到 sdk-loop-run 的回合控制器，
+// 控制器收口刚结束的一轮、领下一批消息、开新一轮，把新一轮的提示词当命令输出还给模型。
+// 下面三个函数是控制器的注入点：把「一轮」的收口、开轮、过滤接到宿主已有的卡、镜像、确认机制上，每一轮的做法和一轮一个 run 时一致。
+
+/** 阻塞 poll 领到的消息里，真正要处理的：有正文、有 id、没处理过。全是旧的重投就认领掉 */
+async function freshMessagesOf(session: SdkSessionAgent, messages: PollMessage[]): Promise<PollMessage[]> {
+  const deliverable = filterDeliverable(messages)
+  const fresh = deliverable.filter((m) => m.messageId && !session.processedMessageIds.has(m.messageId))
+  if (deliverable.length > 0 && fresh.length === 0) {
+    pushUiLog("SDK", "INFO", `[${session.sessionKey}] worker 跳过已处理消息重投 (${deliverable.length}条)`)
+    try { await hostConfirmClaimed(session.sessionKey) } catch { /* best-effort */ }
+  }
+  return fresh
+}
+
+/** 模型回来等下一条了：这一轮正常收口 */
+async function endLoopTurn(state: WorkerState, turn: LoopTurn<HostPromptDelivery>): Promise<{ rollover: boolean }> {
+  const { session } = state
+  const { sessionKey } = session
+  const segments = await settleSdkLoopTurn(session)
+  // 宿主提示词已经随这一轮交给了模型
+  if (turn.delivery) session.protocolHash = turn.delivery.hash
+  recordMirror(sessionKey, turn.messages, segments)
+  // 回复已经出站：不更新的话，接下来的阻塞 poll 会把这批消息当黑洞重投
+  try { await hostTouchSessionReply(sessionKey) } catch { /* best-effort */ }
+  await markMessagesProcessed(session, sessionKey, turn.messages)
+  state.inTurn = false
+  state.phase = "listening"
+  noteAgentActivity()
+  pushUiLog("SDK", "INFO", `[${sessionKey}] [loop] 一轮收口（${turn.messages.length} 条消息），等下一条`)
+  return { rollover: await rolloverLedgerIfNeeded(session) }
+}
+
+/** 领到新消息：开卡、拼这一轮的提示词（宿主提示词变了才带，信封照常） */
+async function beginLoopTurn(state: WorkerState, fresh: PollMessage[]): Promise<{ text: string; delivery: HostPromptDelivery | undefined }> {
+  const { session } = state
+  const { sessionKey } = session
+  openStreamForSdkTurn(session)
+  state.phase = "processing"
+  state.inTurn = true
+  noteAgentActivity()
+  const delivery = planHostPrompt(state.promptCtx, session.protocolHash)
+  if (delivery) {
+    pushUiLog("SDK", "INFO", `[${sessionKey}] 本轮带上宿主提示词（${delivery.reason === "changed" ? "内容有变化" : "账本新开"}，${delivery.text.length} 字，hash=${delivery.hash}）`)
+  }
+  const text = assembleSdkWorkerTurnPrompt(fresh, state.promptCtx, { hostPrompt: delivery?.text })
+  pushUiLog("SDK", "INFO", `[${sessionKey}] [loop] 同一个 run 里开新一轮（${fresh.length} 条消息）`)
+  pushUiLog("SDK", "INFO", `[${sessionKey}] worker 回合 Prompt:\n${text}`)
+  return { text, delivery }
+}
+
+/** 为这一个 run 建回合控制器并登记等待接口；失败（比如端口都开不了）返回 undefined，调用方退回一轮一个 run */
+async function openLoopRun(state: WorkerState): Promise<{ loop: LoopRun<HostPromptDelivery>; reg: LoopWaitRegistration } | undefined> {
+  const { session } = state
+  const { sessionKey } = session
+  try {
+    const loop = createLoopRun<HostPromptDelivery>({
+      poll: (signal) => hostBlockingPoll(sessionKey, signal),
+      freshOf: (messages) => freshMessagesOf(session, messages),
+      endTurn: (turn) => endLoopTurn(state, turn),
+      beginTurn: (fresh) => beginLoopTurn(state, fresh),
+      log: (level, message) => pushUiLog("SDK", level, `[${sessionKey}] [loop] ${message}`),
+    })
+    const reg = await registerLoopWait((signal) => loop.wait(signal))
+    return { loop, reg }
+  } catch (e: unknown) {
+    pushUiLog("SDK", "WARN", `[${sessionKey}] 单次请求连续对话没起来，这个 run 退回一轮一个: ${e instanceof Error ? e.message : String(e)}`)
+    return undefined
+  }
+}
+
 export function startSdkWorkerLoop(
   session: SdkSessionAgent,
   opts: {
     persistentPoll: boolean
+    /** 单次请求连续对话（默认关；只在 persistentPoll 下有意义） */
+    singleRun?: boolean
     promptCtx: PromptAssemblyContext
     taskMessage?: string
     historyTurns?: HistoryTurn[]
@@ -199,6 +312,7 @@ export function startSdkWorkerLoop(
     session,
     phase: "listening",
     persistentPoll: opts.persistentPoll,
+    singleRun: opts.persistentPoll && opts.singleRun === true,
     promptCtx: opts.promptCtx,
     taskMessage: opts.taskMessage,
     historyTurns: opts.historyTurns,
@@ -291,35 +405,67 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
       const group = state.withMemory
         ? await import("./group-context.js").then((m) => m.groupForFirstTurn(state.promptCtx)).catch(() => undefined)
         : undefined
+      // 单次请求连续对话：这个 run 里模型回复完会执行等待命令领下一条，而不是结束回合。
+      // 每个 run 一个控制器、一个口令，协议块（含这次的命令）随这个 run 的第一轮给
+      const opened = state.singleRun ? await openLoopRun(state) : undefined
+      const loop = opened?.loop
+      const loopProtocol = opened
+        ? buildLoopProtocolBlock(buildLoopWaitCommand(opened.reg.port, opened.reg.token))
+        : undefined
       const prompt = assembleSdkWorkerTurnPrompt(fresh, state.promptCtx, {
         withMemory: state.withMemory,
         group,
         taskMessage: state.firstTurn ? state.taskMessage : undefined,
         historyTurns: state.firstTurn ? state.historyTurns : undefined,
         hostPrompt: hostDelivery?.text,
+        loopProtocol,
       })
       state.firstTurn = false
       state.withMemory = false
       state.taskMessage = undefined
       state.historyTurns = undefined
 
-      pushUiLog("SDK", "INFO", `[${sessionKey}] worker 处理 ${fresh.length} 条消息`)
+      pushUiLog("SDK", "INFO", `[${sessionKey}] worker 处理 ${fresh.length} 条消息${loop ? "（单次请求连续对话）" : ""}`)
 
+      if (loop) {
+        loop.begin({ messages: fresh, delivery: hostDelivery })
+        state.loop = loop
+        session.loop = loop
+      }
       state.inTurn = true
       let turnResult: Awaited<ReturnType<typeof executeSdkTurn>>
+      /** 连续模式：run 结束时还开着的那一轮（模型没来等就结束了，或被打断、出错）；没开着 = 每一轮都已经在等待命令里收过口 */
+      let openTurn: LoopTurn<HostPromptDelivery> | null = null
       try {
         turnResult = await executeSdkTurn(session, prompt)
       } finally {
         state.inTurn = false
+        if (loop && opened) {
+          openTurn = loop.close()
+          opened.reg.dispose()
+          state.loop = undefined
+          session.loop = undefined
+          inFlight = openTurn?.messages ?? []
+          idleSince = Math.max(idleSince, loop.lastActiveAt)
+          const exit = loop.exitReason ? `，收尾原因=${loop.exitReason}` : ""
+          pushUiLog("SDK", "INFO", `[${sessionKey}] [loop] run 结束：共 ${loop.turns} 轮${exit}${openTurn ? "，最后一轮还开着" : ""}`)
+        }
       }
+      // 这个 run 里要按「一轮」收尾的消息和宿主提示词：连续模式只剩还开着的那一轮，其余轮在等待命令里已经收过口
+      const turnMessages = loop ? (openTurn?.messages ?? []) : fresh
+      const turnDelivery = loop ? openTurn?.delivery : hostDelivery
       // 只管这一轮：读完立刻清，避免残留到下一轮
       const interrupted = session.interruptRequested === true
       session.interruptRequested = false
       if (abort.signal.aborted || session.abortController.signal.aborted) break
 
+      if (loop && openTurn && turnResult.ok && !interrupted) {
+        pushUiLog("SDK", "WARN", `[${sessionKey}] [loop] 模型回复完没有执行等待命令就结束了回合：这个 run 到此为止，下一条消息会新开一个 run（多算一次请求）`)
+      }
+
       // 宿主提示词已经随这一轮交给了模型（被软打断的回合模型也看过了）：记下指纹，之后的轮次和下次 Resume 都不用再带；
       // 回合失败没记，下一轮会再带一次
-      if (hostDelivery && (turnResult.ok || interrupted)) session.protocolHash = hostDelivery.hash
+      if (turnDelivery && (turnResult.ok || interrupted)) session.protocolHash = turnDelivery.hash
 
       // 被软打断的回合：取消引发的错误状态不算失败，worker 继续监听
       if (!turnResult.ok && !interrupted) {
@@ -333,14 +479,8 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
         break
       }
 
-      // 镜像：用户原文 + 引用 + 助手正文（搬运统一源；失败不阻断）
-      try {
-        const at = replyTexts(session.streamAgg?.segments ?? []).join("\n\n").trim()
-        appendMirrorTurns(sessionKey, [
-          ...mirrorUserTurns(fresh),
-          ...(at ? [{ role: "assistant" as const, text: at }] : []),
-        ])
-      } catch { /* ignore */ }
+      // 镜像：用户原文 + 引用 + 助手正文（连续模式下，已经在等待命令里收过口的轮不在这里重复记）
+      if (turnMessages.length > 0) recordMirror(sessionKey, turnMessages, session.streamAgg?.segments ?? [])
 
       if (interrupted) {
         pushUiLog("SDK", "INFO", `[${sessionKey}] 回合被「立即发送」打断，Agent 不退出，去领排队的消息`)
@@ -348,20 +488,10 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
         try { await finishInterruptedTurn(session) } catch { /* best-effort */ }
       }
 
-      await markMessagesProcessed(session, sessionKey, fresh)
+      if (turnMessages.length > 0) await markMessagesProcessed(session, sessionKey, turnMessages)
 
-      try {
-        const { rolloverSessionLedgerIfNeeded } = await import("./session-retention.js")
-        if (await rolloverSessionLedgerIfNeeded({
-          runtime: "sdk",
-          sessionKey,
-          workspaceDir: session.workspaceDir,
-        })) {
-          session.ledgerRollover = true
-          pushUiLog("SDK", "INFO", `[${sessionKey}] 账本超限，已清 SDK store 并用 mirror 冷启动`)
-          break
-        }
-      } catch { /* ignore */ }
+      // 连续模式下账本滚动可能已经在某一轮收口时处理过（ledgerRollover 已置位）
+      if (session.ledgerRollover || await rolloverLedgerIfNeeded(session)) break
 
       if (!state.persistentPoll) {
         pushUiLog("SDK", "INFO", `[${sessionKey}] 按需唤醒模式，回合结束退出 worker`)

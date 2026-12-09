@@ -12,6 +12,8 @@ import type { TranscriptTurn } from "./agent-engine/types"
 import { resolveSessionChatName } from "./session-chat-name"
 import { boundedCall, createTimeoutMessage, hedgedCall, resumeTimeoutMessage } from "./bounded-call"
 import { SdkAppendStore } from "./sdk-append-store"
+import type { LoopEventView } from "./sdk-loop-run"
+import { isLoopWaitInvocation } from "../src/shared/loop-protocol.js"
 import { resolveDaemonPortForPrompt } from "./prompt-assembler"
 import { buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
 import type { VisitorLimits } from "../src/shared/visitor-limits.js"
@@ -115,6 +117,8 @@ export interface SdkSessionAgent extends StreamCardHost {
   protocolHash?: string
   /** 访客档（其他人的受限会话）：拉起时的限制，提示词指纹据此计算；undefined = 不受限 */
   visitor?: VisitorLimits
+  /** 单次请求连续对话：当前 run 的回合控制器（只露事件流要看的那一块）；没开这个模式或 run 不在连续模式 = undefined */
+  loop?: LoopEventView
 }
 
 const sdkSessions = new Map<string, SdkSessionAgent>()
@@ -625,7 +629,7 @@ function shouldSuspendStreamCard(session: SdkSessionAgent, status: string): bool
 }
 
 /** 宿主 worker 回合开始：打开流式卡（新建或复用未收口的） */
-function openStreamForSdkTurn(session: SdkSessionAgent): void {
+export function openStreamForSdkTurn(session: SdkSessionAgent): void {
   if (!shouldUseFeishuStreamAgg(session.sessionKey, session.chatType)) return
   if (!session.streamAgg || session.streamAgg.finished) {
     session.streamAgg = newStreamAgg(true)
@@ -719,7 +723,10 @@ async function streamRunEvents(session: SdkSessionAgent, run: Run): Promise<void
 
 function handleSdkEvent(session: SdkSessionAgent, event: SDKMessage): void {
   if (session.abortController.signal.aborted) return
-  const stream = session.streamAgg
+  const loop = session.loop
+  // 单次请求连续对话：模型正在等下一条消息时，它的任何输出（对命令结果的复述、收尾时的告别）都不进卡；
+  // 流式卡由宿主按轮开、按轮收，等待期间没有「当前这一轮」
+  const stream = loop?.waiting ? null : session.streamAgg
   switch (event.type) {
     case "assistant":
       for (const block of event.message.content) {
@@ -745,6 +752,14 @@ function handleSdkEvent(session: SdkSessionAgent, event: SDKMessage): void {
       break
     case "tool_call": {
       flushSdkLog(session)
+      // 等待命令的调用：只记日志，不进卡（running 靠命令里的路径认，completed 靠 running 时记下的调用 id）
+      if (loop) {
+        if (event.status === "running" && isLoopWaitInvocation(event.args)) loop.hideCall(event.call_id)
+        if (loop.isCallHidden(event.call_id)) {
+          if (event.status === "running") pushUiLog("SDK", "INFO", `[${session.sessionKey}] [loop] 等待下一条消息`)
+          break
+        }
+      }
       const summary = event.status === "running" ? summarizeToolArgs(event.args) : ""
       pushUiLog("SDK", "INFO", `[${session.sessionKey}] [tool] ${event.name}: ${event.status}${summary ? ` · ${summary}` : ""}`)
       if (stream && !stream.finished) {
@@ -888,6 +903,11 @@ export interface SdkLaunchOptions {
   keepSession?: boolean
   /** 通道开关：长连接无限 poll 保活（默认 true；false = 回答完收回合按需唤醒） */
   persistentPoll?: boolean
+  /**
+   * 通道开关：单次请求连续对话（长连接的子模式，默认关）。一个 Cursor run 里连续处理多条消息，只算一次请求：
+   * 模型回复完不结束回合，执行一条本机等待命令领下一条。需要长连接；任务会话、访客档（工具受限，不一定有 Shell）不适用
+   */
+  singleRun?: boolean
   /** 主用户每次新会话：跳过 Resume，直接新建（上下文清零） */
   newSession?: boolean
   /** 调度拉起时队列里已有的 messageId：非空则 worker 首轮先 instant poll 把它们领走 */
@@ -1057,6 +1077,29 @@ export async function finishInterruptedTurn(session: SdkSessionAgent): Promise<v
   await sealStreamCardForStop(session)
 }
 
+/**
+ * 单次请求连续对话里一轮收口（模型执行等待命令回来了）：把这一轮的流式卡封成最终帧，
+ * 返回这一轮卡里的内容（镜像取助手正文用）。和 run 结束时 streamRunEvents 的收口是同一套规则：
+ * 全程没有思考/工具/正文就不建空卡，但 daemon 侧可能经 MCP 合并持有本会话的卡，补一次无 cardId 的 finish（幂等）。
+ * 封完的 agg 留在 session 上：下一轮 openStreamForSdkTurn 看它已 finished 就新开一张。
+ */
+export async function settleSdkLoopTurn(session: SdkSessionAgent): Promise<StreamAgg["segments"]> {
+  const agg = session.streamAgg
+  try {
+    if (agg && (agg.ensured || agg.dirty || agg.segments.length)) {
+      sealAllThinking(agg)
+      sealRunningTools(agg)
+      await flushStreamCard(session, true)
+    } else {
+      if (agg) agg.finished = true
+      if (needsOrphanCardFinish(session.keepSession, agg?.cardId, "FINISHED")) {
+        await postStreamCard(session.sessionKey, "finish", { segments: [] })
+      }
+    }
+  } catch { /* best-effort */ }
+  return agg?.segments ?? []
+}
+
 export async function unregisterSdkSessionForWorker(session: SdkSessionAgent, aborted: boolean): Promise<void> {
   session.workerActive = false
   void sealStreamCardForStop(session).catch(() => {})
@@ -1140,6 +1183,7 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
 
   const keepSession = opts.keepSession ?? true
   const persistentPoll = keepSession && (opts.persistentPoll ?? true)
+  const singleRun = persistentPoll && opts.singleRun === true && chatType !== "task" && !opts.visitor
 
   try {
     ensureSdkBinaryPaths()
@@ -1361,10 +1405,11 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
       return { ok: true }
     }
 
-    pushUiLog("SDK", "INFO", `[${sessionKey}] ${resumed ? "恢复" : "启动"} Session Worker (persistentPoll=${persistentPoll})`)
+    pushUiLog("SDK", "INFO", `[${sessionKey}] ${resumed ? "恢复" : "启动"} Session Worker (persistentPoll=${persistentPoll}${singleRun ? ", singleRun=true" : ""})`)
     session.workerActive = true
     void startSdkWorkerLoop(session, {
       persistentPoll,
+      singleRun,
       promptCtx,
       taskMessage: promptCtx.taskMessage,
       historyTurns: promptCtx.historyTurns,

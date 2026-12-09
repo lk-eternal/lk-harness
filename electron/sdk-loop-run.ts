@@ -30,6 +30,12 @@ export interface LoopRunDeps<D = unknown> {
   now?: () => number
   idleExitMs?: number
   waitCapMs?: number
+  /**
+   * 等命令的 running 事件落地的上限（毫秒）。命令请求到达时，模型这一轮的正文、思考可能还有几个事件在事件流里没处理完；
+   * 先等等命令的 running 事件（它排在这一轮所有输出之后），再收口，不然尾巴会被丢掉。
+   * 认不出命令的 running 事件（参数里没有 command）时只能等到点，所以别设太大。默认 2000
+   */
+  eventDrainMs?: number
   log?: (level: "INFO" | "WARN", message: string) => void
 }
 
@@ -49,12 +55,15 @@ export interface LoopRun<D = unknown> {
   readonly turns: number
   /** 最近一次有动静（一轮收口）的时刻，空闲退出从这里起算 */
   readonly lastActiveAt: number
-  /** 等待命令的调用 id：命令的 running / completed 事件都不该进卡 */
+  /** 事件流认出了等待命令的调用：记下调用 id（它的 running / completed 事件都不进卡），同时告诉控制器这一轮的输出已经到齐 */
   hideCall(callId: string): void
   isCallHidden(callId: string): boolean
   /** run 结束：掐掉挂着的等待，返回还开着的那一轮（交给调用方按原来的回合收尾逻辑处理） */
   close(): LoopTurn<D> | null
 }
+
+/** 事件流（agent-sdk 的 handleSdkEvent）需要看到的那一小块：要不要丢事件、要不要藏等待命令的调用 */
+export type LoopEventView = Pick<LoopRun, "waiting" | "inTurn" | "hideCall" | "isCallHidden">
 
 const END_TEXT: Record<LoopExitReason, string> = {
   idle: "空闲太久，本次连续对话到此结束（下一条消息会自动重新开始，上下文保留）",
@@ -68,7 +77,28 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   const now = deps.now ?? Date.now
   const idleExitMs = deps.idleExitMs ?? WORKER_IDLE_EXIT_MS
   const waitCapMs = deps.waitCapMs ?? LOOP_WAIT_CAP_MS
+  const eventDrainMs = deps.eventDrainMs ?? 2000
   const log = deps.log ?? (() => undefined)
+
+  /** 本轮的等待命令的 running 事件已经到过；新一轮开始时复位 */
+  let callSeen = false
+  const callSeenWaiters = new Set<() => void>()
+
+  /** 等命令的 running 事件到（或到点、或被中止） */
+  function waitForCallEvent(sig: AbortSignal): Promise<void> {
+    if (callSeen || eventDrainMs <= 0) return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        callSeenWaiters.delete(done)
+        sig.removeEventListener("abort", done)
+        resolve()
+      }
+      const timer = setTimeout(done, eventDrainMs)
+      callSeenWaiters.add(done)
+      sig.addEventListener("abort", done, { once: true })
+    })
+  }
 
   let open: LoopTurn<D> | null = null
   let waiting = false
@@ -88,6 +118,8 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
 
   async function waitInner(sig: AbortSignal): Promise<LoopWaitResult> {
     if (open) {
+      await waitForCallEvent(sig)
+      if (sig.aborted) return { kind: "error", reason: "等待被中止" }
       const finished = open
       open = null
       let rollover = false
@@ -138,6 +170,7 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
         return { kind: "error", reason: "等待被中止" }
       }
       open = { messages: fresh, delivery: begun.delivery }
+      callSeen = false
       waiting = false
       turns++
       return { kind: "messages", text: begun.text }
@@ -167,6 +200,7 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   return {
     begin(turn) {
       open = turn
+      callSeen = false
       waiting = false
       turns++
     },
@@ -177,7 +211,11 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     get exitReason() { return exitReason },
     get turns() { return turns },
     get lastActiveAt() { return lastActiveAt },
-    hideCall(callId) { hidden.add(callId) },
+    hideCall(callId) {
+      hidden.add(callId)
+      callSeen = true
+      for (const wake of [...callSeenWaiters]) wake()
+    },
     isCallHidden(callId) { return hidden.has(callId) },
     close() {
       closed = true

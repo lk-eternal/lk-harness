@@ -1,0 +1,338 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { stopLoopWaitServer } from "../electron/loop-wait-server"
+import { LOOP_END_MARK, LOOP_MESSAGES_MARK } from "../src/shared/loop-protocol"
+
+/**
+ * 单次请求连续对话在 worker 里的整条链路：真实的 worker 循环 + 真实的回合控制器 + 真实的本机等待接口，
+ * 替身的 agent-sdk / poll-host / prompt-assembler。「模型」是 executeSdkTurn 的替身：它从提示词里读出等待命令的地址，
+ * 像 curl 一样去 GET，拿到的响应正文就是模型会看到的东西。
+ * 要验证的是：一个 run 里按轮收口（封卡、镜像、确认消息的顺序和一轮一个 run 时一样）、新一轮的提示词怎么来、各种收尾路径。
+ */
+const mocks = vi.hoisted(() => ({
+  order: [] as string[],
+  assemble: vi.fn(),
+  plan: vi.fn(),
+  executeSdkTurn: vi.fn(),
+  openStream: vi.fn(),
+  settle: vi.fn(),
+  hostNonBlockingPoll: vi.fn(),
+  hostBlockingPoll: vi.fn(),
+  hostTouchSessionReply: vi.fn(),
+  markMessagesProcessed: vi.fn(),
+  finishInterruptedTurn: vi.fn(),
+  onSdkWorkerFinished: vi.fn(),
+  appendMirrorTurns: vi.fn(),
+  replyTexts: vi.fn(),
+  rollover: vi.fn(),
+  log: vi.fn(),
+}))
+
+vi.mock("../electron/agent-sdk", () => ({
+  executeSdkTurn: mocks.executeSdkTurn,
+  openStreamForSdkTurn: mocks.openStream,
+  settleSdkLoopTurn: mocks.settle,
+  finishInterruptedTurn: mocks.finishInterruptedTurn,
+  onSdkWorkerFinished: mocks.onSdkWorkerFinished,
+  unregisterSdkSessionForWorker: vi.fn(async () => undefined),
+}))
+vi.mock("../electron/poll-host", () => ({
+  hostBlockingPoll: mocks.hostBlockingPoll,
+  hostNonBlockingPoll: mocks.hostNonBlockingPoll,
+  hostConfirmClaimed: vi.fn(async () => undefined),
+  hostTouchSessionReply: mocks.hostTouchSessionReply,
+  markMessagesProcessed: mocks.markMessagesProcessed,
+}))
+vi.mock("../electron/prompt-assembler", () => ({
+  assembleSdkWorkerTurnPrompt: mocks.assemble,
+  planHostPrompt: mocks.plan,
+}))
+vi.mock("../electron/carryover", () => ({ appendMirrorTurns: mocks.appendMirrorTurns, replyTexts: mocks.replyTexts }))
+vi.mock("../electron/ui-logger", () => ({ pushUiLog: mocks.log }))
+vi.mock("../electron/stream-card", () => ({ rebaseUnensuredQueue: vi.fn() }))
+vi.mock("../electron/session-retention", () => ({
+  rolloverSessionLedgerIfNeeded: mocks.rollover,
+}))
+
+import { interruptSdkWorkerTurn, isSdkWorkerActive, startSdkWorkerLoop, stopSdkWorker } from "../electron/sdk-session-worker"
+
+afterAll(async () => { await stopLoopWaitServer() })
+
+interface FakeSession {
+  sessionKey: string
+  run: { cancel: ReturnType<typeof vi.fn> } | null
+  abortController: AbortController
+  processedMessageIds: Set<string>
+  streamAgg: { segments: unknown[] } | null
+  interruptRequested?: boolean
+  protocolHash?: string
+  ledgerRollover?: boolean
+  loop?: { hideCall(id: string): void; waiting: boolean; inTurn: boolean }
+}
+
+function fakeSession(sessionKey: string, cancel?: () => void): FakeSession {
+  return {
+    sessionKey,
+    run: { cancel: vi.fn(async () => { mocks.order.push("cancel"); cancel?.() }) },
+    abortController: new AbortController(),
+    processedMessageIds: new Set<string>(),
+    streamAgg: { segments: [] },
+  }
+}
+
+function start(session: FakeSession, opts: { singleRun?: boolean } = {}): void {
+  void startSdkWorkerLoop(session as never, {
+    persistentPoll: true,
+    singleRun: opts.singleRun ?? true,
+    promptCtx: {} as never,
+    firstTurn: true,
+    withMemory: false,
+  })
+}
+
+const V1 = { text: "宿主提示词-v1", hash: "hash-v1", reason: "new-ledger" as const }
+
+const waitUrlOf = (prompt: string): string => {
+  const m = prompt.match(/http:\/\/127\.0\.0\.1:\d+\/lk-loop\/wait\?token=[0-9a-f]+/)
+  if (!m) throw new Error(`提示词里没有等待命令:\n${prompt}`)
+  return m[0]
+}
+/** 像 curl 一样等：返回命令输出 */
+const curl = async (url: string, signal?: AbortSignal): Promise<string> => (await fetch(url, { signal })).text()
+
+/** hostBlockingPoll 脚本：按顺序给结果，用完就挂着直到被中止 */
+function blockingPollScript(script: Array<{ messages: Array<{ text: string; messageId: string }>; reason?: string }>): void {
+  const queue = [...script]
+  mocks.hostBlockingPoll.mockImplementation((_key: string, signal: AbortSignal) => {
+    mocks.order.push("poll")
+    const next = queue.shift()
+    if (next) return Promise.resolve(next)
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+    })
+  })
+}
+
+const firstMessage = (id = "m1", text = "第一条") =>
+  mocks.hostNonBlockingPoll.mockResolvedValue({ messages: [{ text, messageId: id }] })
+
+beforeEach(() => {
+  for (const m of Object.values(mocks)) if (typeof m === "function") (m as ReturnType<typeof vi.fn>).mockReset()
+  mocks.order.length = 0
+  mocks.assemble.mockImplementation((messages: Array<{ messageId?: string }>, _ctx: unknown, opts?: { hostPrompt?: string; loopProtocol?: string }) =>
+    [opts?.hostPrompt, opts?.loopProtocol, `turn:${messages.map((m) => m.messageId).join(",")}`].filter(Boolean).join("\n\n"))
+  mocks.plan.mockImplementation((_ctx: unknown, delivered: string | undefined) => (delivered === V1.hash ? undefined : V1))
+  mocks.openStream.mockImplementation(() => { mocks.order.push("open") })
+  mocks.settle.mockImplementation(async () => { mocks.order.push("settle"); return [{ type: "reply", text: "回复" }] })
+  mocks.hostTouchSessionReply.mockImplementation(async () => { mocks.order.push("touch") })
+  mocks.markMessagesProcessed.mockImplementation(async () => { mocks.order.push("confirm") })
+  mocks.appendMirrorTurns.mockImplementation(() => { mocks.order.push("mirror") })
+  mocks.finishInterruptedTurn.mockResolvedValue(undefined)
+  mocks.replyTexts.mockReturnValue(["回复"])
+  mocks.rollover.mockResolvedValue(false)
+})
+
+describe("一个 run 里连续处理多条消息", () => {
+  it("第一轮带协议块和等待命令；模型执行命令领到第二条，提示词是第二轮的信封，不再带宿主提示词；每轮按顺序收口", async () => {
+    firstMessage()
+    blockingPollScript([
+      { messages: [{ text: "第二条", messageId: "m2" }] },
+      { messages: [], reason: "end" },
+    ])
+    const outputs: string[] = []
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      const url = waitUrlOf(prompt)
+      session.loop!.hideCall("c1") // 事件流认出了等待命令的 running 事件
+      outputs.push(await curl(url))
+      session.loop!.hideCall("c2")
+      outputs.push(await curl(url))
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-1")
+
+    start(session)
+    await vi.waitFor(() => expect(outputs).toHaveLength(2))
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(3)) // 两次是等待命令领的，第三次是 run 结束后 worker 自己的
+
+    // 只有一个 run
+    expect(mocks.executeSdkTurn).toHaveBeenCalledTimes(1)
+
+    // 第一轮提示词：宿主提示词 → 协议块 → 信封
+    const first = mocks.assemble.mock.calls[0][2] as { hostPrompt?: string; loopProtocol?: string }
+    expect(first.hostPrompt).toBe(V1.text)
+    expect(first.loopProtocol).toContain("lk-loop/wait")
+    expect(first.loopProtocol).toContain(LOOP_MESSAGES_MARK)
+
+    // 命令输出：第一行是标记，后面是第二轮的信封；宿主提示词指纹已在第一轮收口时记下，所以第二轮不再带
+    expect(outputs[0].split("\n")[0]).toBe(LOOP_MESSAGES_MARK)
+    expect(outputs[0]).toContain("turn:m2")
+    expect(outputs[0]).not.toContain(V1.text)
+    expect(mocks.assemble.mock.calls[1][2]).toEqual({ hostPrompt: undefined })
+    expect(outputs[1].split("\n")[0]).toBe(LOOP_END_MARK)
+
+    // 每一轮的收口顺序和一轮一个 run 时一致：封卡 → 镜像 → 回复已出站 → 确认消息 → 才去领下一批
+    expect(mocks.order.slice(0, 12)).toEqual([
+      "settle", "mirror", "touch", "confirm", "poll", "open",
+      "settle", "mirror", "touch", "confirm", "poll", "poll",
+    ])
+    expect(mocks.markMessagesProcessed.mock.calls.map((c) => (c[2] as Array<{ messageId: string }>).map((m) => m.messageId))).toEqual([["m1"], ["m2"]])
+    expect(mocks.appendMirrorTurns.mock.calls.map((c) => c[1])).toEqual([
+      [{ role: "user", text: "第一条" }, { role: "assistant", text: "回复" }],
+      [{ role: "user", text: "第二条" }, { role: "assistant", text: "回复" }],
+    ])
+    expect(session.protocolHash).toBe(V1.hash)
+
+    // run 结束后：连续模式的痕迹清干净，worker 还活着，回去自己监听
+    expect(session.loop).toBeUndefined()
+    expect(isSdkWorkerActive("s-loop-1")).toBe(true)
+
+    await stopSdkWorker("s-loop-1")
+  })
+
+  it("模型回复完没有执行等待命令就结束了：按一轮一个 run 的老办法收尾，记一条 WARN，worker 继续监听", async () => {
+    firstMessage()
+    blockingPollScript([])
+    mocks.executeSdkTurn.mockImplementationOnce(async () => ({ ok: true }))
+    const session = fakeSession("s-loop-early")
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1)) // worker 自己的监听
+
+    expect(mocks.settle).not.toHaveBeenCalled() // 没走过等待命令，没有按轮收口
+    expect(mocks.markMessagesProcessed).toHaveBeenCalledTimes(1)
+    expect(mocks.markMessagesProcessed.mock.calls[0][2]).toEqual([expect.objectContaining({ messageId: "m1" })])
+    expect(mocks.appendMirrorTurns).toHaveBeenCalledTimes(1)
+    expect(session.protocolHash).toBe(V1.hash)
+    expect(mocks.log).toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("没有执行等待命令"))
+    expect(isSdkWorkerActive("s-loop-early")).toBe(true)
+    await stopSdkWorker("s-loop-early")
+  })
+
+  it("账本该滚动：这一轮收口后告诉模型结束，run 结束后 worker 退出，不再监听", async () => {
+    firstMessage()
+    blockingPollScript([{ messages: [{ text: "第二条", messageId: "m2" }] }])
+    mocks.rollover.mockResolvedValue(true)
+    let output = ""
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      session.loop!.hideCall("c1")
+      output = await curl(waitUrlOf(prompt))
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-rollover")
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.onSdkWorkerFinished).toHaveBeenCalledTimes(1))
+
+    expect(output.split("\n")[0]).toBe(LOOP_END_MARK)
+    expect(session.ledgerRollover).toBe(true)
+    expect(mocks.hostBlockingPoll).not.toHaveBeenCalled() // 没有再去领消息
+    expect(mocks.onSdkWorkerFinished.mock.calls[0][1]).toBe(false) // 不算异常
+    expect(isSdkWorkerActive("s-loop-rollover")).toBe(false)
+  })
+
+  it("没开单次请求：提示词没有协议块，不建控制器，和原来完全一样", async () => {
+    firstMessage()
+    blockingPollScript([])
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession) => {
+      expect(session.loop).toBeUndefined()
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-off")
+
+    start(session, { singleRun: false })
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1))
+
+    expect((mocks.assemble.mock.calls[0][2] as { loopProtocol?: string }).loopProtocol).toBeUndefined()
+    expect(mocks.settle).not.toHaveBeenCalled()
+    expect(mocks.log).not.toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("没有执行等待命令"))
+    await stopSdkWorker("s-loop-off")
+  })
+})
+
+describe("连续模式下的软打断", () => {
+  it("模型正在等下一条：没有回合可打断（no-turn），不 cancel；新消息本来就会被等待命令领走", async () => {
+    firstMessage()
+    blockingPollScript([]) // 等待命令的 poll 一直挂着
+    const ac = new AbortController()
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      session.loop!.hideCall("c1")
+      try { await curl(waitUrlOf(prompt), ac.signal) } catch { /* run 被取消，curl 被杀 */ }
+      return { ok: false, errorDetail: "aborted" }
+    })
+    const session = fakeSession("s-loop-int-wait", () => ac.abort())
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1))
+    expect(session.loop?.waiting).toBe(true)
+
+    expect(await interruptSdkWorkerTurn("s-loop-int-wait")).toBe("no-turn")
+    expect(session.run!.cancel).not.toHaveBeenCalled()
+    expect(session.interruptRequested).toBeFalsy()
+
+    await stopSdkWorker("s-loop-int-wait")
+    expect(isSdkWorkerActive("s-loop-int-wait")).toBe(false)
+  })
+
+  it("这一轮还在回复（没到等待命令）：照常软打断，取消 run，被打断的这一轮封卡、记镜像、确认消息，worker 回去监听", async () => {
+    firstMessage()
+    blockingPollScript([])
+    let finishRun!: (r: { ok: boolean }) => void
+    mocks.executeSdkTurn.mockImplementationOnce(() => new Promise((resolve) => { finishRun = resolve }))
+    const session = fakeSession("s-loop-int-turn", () => finishRun({ ok: true }))
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.executeSdkTurn).toHaveBeenCalledTimes(1))
+
+    expect(await interruptSdkWorkerTurn("s-loop-int-turn")).toBe("interrupted")
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1))
+
+    expect(mocks.finishInterruptedTurn).toHaveBeenCalledTimes(1)
+    expect(mocks.markMessagesProcessed.mock.calls[0][2]).toEqual([expect.objectContaining({ messageId: "m1" })])
+    expect(mocks.appendMirrorTurns).toHaveBeenCalledTimes(1)
+    expect(mocks.log).not.toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("没有执行等待命令"))
+    expect(isSdkWorkerActive("s-loop-int-turn")).toBe(true)
+    await stopSdkWorker("s-loop-int-turn")
+  })
+})
+
+describe("收尾", () => {
+  it("run 在等待中被停止：挂着的等待被掐掉，口令注销，旧命令再来只得到 error", async () => {
+    firstMessage()
+    blockingPollScript([])
+    const ac = new AbortController()
+    let url = ""
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      url = waitUrlOf(prompt)
+      session.loop!.hideCall("c1")
+      try { await curl(url, ac.signal) } catch { /* 被杀 */ }
+      return { ok: false, errorDetail: "aborted" }
+    })
+    const session = fakeSession("s-loop-stop", () => ac.abort())
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1))
+    await stopSdkWorker("s-loop-stop")
+
+    const stale = await curl(url)
+    expect(stale.split("\n")[0]).toBe("[lk-wait:error]")
+    expect(session.loop).toBeUndefined()
+  })
+
+  it("run 出错：按失败处理，失败提示回复的是出错时还开着的那一轮的最后一条消息", async () => {
+    firstMessage()
+    blockingPollScript([{ messages: [{ text: "第二条", messageId: "m2" }] }])
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      session.loop!.hideCall("c1")
+      await curl(waitUrlOf(prompt)) // 第二轮开始
+      return { ok: false, errorDetail: "boom" } // 第二轮里出错
+    })
+    const session = fakeSession("s-loop-err")
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.onSdkWorkerFinished).toHaveBeenCalledTimes(1))
+
+    expect(mocks.onSdkWorkerFinished.mock.calls[0][1]).toBe(true)
+    expect(mocks.onSdkWorkerFinished.mock.calls[0][2]).toMatchObject({ replyToMessageId: "m2" })
+    // 第一轮已经收过口，第二轮没有：m2 不确认，留给重投
+    expect(mocks.markMessagesProcessed.mock.calls.map((c) => (c[2] as Array<{ messageId: string }>).map((m) => m.messageId))).toEqual([["m1"]])
+  })
+})

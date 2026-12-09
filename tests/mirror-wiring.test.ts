@@ -11,10 +11,10 @@ const read = (...p: string[]) => fs.readFileSync(path.resolve(__dirname, "..", .
 const count = (src: string, part: string) => src.split(part).length - 1
 
 describe("worker 记镜像的用户轮", () => {
-  it("SDK worker：一处记镜像，用户轮走 mirrorUserTurns", () => {
+  it("SDK worker：一处记镜像（recordMirror，一轮一个 run 和单次请求连续对话的每一轮都走它），用户轮走 mirrorUserTurns", () => {
     const src = read("electron", "sdk-session-worker.ts")
     expect(count(src, "appendMirrorTurns(")).toBe(1)
-    expect(count(src, "mirrorUserTurns(fresh)")).toBe(1)
+    expect(count(src, "mirrorUserTurns(messages)")).toBe(1)
     expect(src).not.toContain('role: "user" as const')
   })
 

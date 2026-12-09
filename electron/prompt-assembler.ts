@@ -232,14 +232,18 @@ export function planHostPrompt(ctx: PromptAssemblyContext, deliveredHash: string
     : { text: host.text, hash: host.hash, reason: "new-ledger" }
 }
 
-/** SDK Session Worker 的一轮：hostPrompt 是 planHostPrompt 定下要给的整份宿主提示词，放在信封之前；不给就只有信封 */
+/**
+ * SDK Session Worker 的一轮：hostPrompt 是 planHostPrompt 定下要给的整份宿主提示词，放在信封之前；不给就只有信封。
+ * loopProtocol 是单次请求连续对话的协议块（含本次 run 的等待命令），每个 run 的第一轮都给，紧跟在宿主提示词之后
+ */
 export function assembleSdkWorkerTurnPrompt(
   messages: TurnMessage[],
   ctx: PromptAssemblyContext,
-  opts?: { withMemory?: boolean; group?: EnvelopeGroup; taskMessage?: string; historyTurns?: HistoryTurn[]; hostPrompt?: string },
+  opts?: { withMemory?: boolean; group?: EnvelopeGroup; taskMessage?: string; historyTurns?: HistoryTurn[]; hostPrompt?: string; loopProtocol?: string },
 ): string {
   return joinPromptBlocks([
     opts?.hostPrompt ?? "",
+    opts?.loopProtocol ?? "",
     assembleTurnPrompt(messages, ctx, {
       withMemory: opts?.withMemory,
       group: opts?.group,

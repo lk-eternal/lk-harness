@@ -170,6 +170,34 @@ describe("SDK：assembleSdkWorkerTurnPrompt 的 hostPrompt", () => {
     const withHost = assembleSdkWorkerTurnPrompt(MSGS, CTX, { hostPrompt: HOST })
     expect(withHost.replace(`${HOST}\n\n`, "")).toBe(without)
   })
+
+  describe("单次请求连续对话的协议块 loopProtocol", () => {
+    const LOOP = "# 连续对话协议\n\n等待命令 CMD-XYZ"
+
+    it("放在宿主提示词之后、信封之前，各隔一个空行", () => {
+      const p = assembleSdkWorkerTurnPrompt(MSGS, CTX, { hostPrompt: HOST, loopProtocol: LOOP })
+      expect(p.startsWith(`${HOST}\n\n${LOOP}\n\n<turn `)).toBe(true)
+      expect(p.split(LOOP).length - 1).toBe(1)
+    })
+
+    it("宿主提示词没给（指纹没变）时也照给：命令每个 run 都不一样", () => {
+      const p = assembleSdkWorkerTurnPrompt(MSGS, CTX, { loopProtocol: LOOP })
+      expect(p.startsWith(`${LOOP}\n\n<turn `)).toBe(true)
+      expect(p).not.toContain("# 身份")
+    })
+
+    it("没给 / 给空串：和原来一字不差", () => {
+      const base = assembleSdkWorkerTurnPrompt(MSGS, CTX, { hostPrompt: HOST })
+      expect(assembleSdkWorkerTurnPrompt(MSGS, CTX, { hostPrompt: HOST, loopProtocol: "" })).toBe(base)
+      expect(assembleSdkWorkerTurnPrompt(MSGS, CTX, { hostPrompt: HOST, loopProtocol: undefined })).toBe(base)
+    })
+
+    it("纯插入：去掉协议块，信封部分一字不差", () => {
+      const without = assembleSdkWorkerTurnPrompt(MSGS, CTX)
+      const withLoop = assembleSdkWorkerTurnPrompt(MSGS, CTX, { loopProtocol: LOOP })
+      expect(withLoop.replace(`${LOOP}\n\n`, "")).toBe(without)
+    })
+  })
 })
 
 describe("Pi：buildPiHostPrompt 放同一份宿主提示词", () => {

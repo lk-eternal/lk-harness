@@ -27,6 +27,7 @@ function makeDeps(overrides: Partial<LoopRunDeps<string>> & { poll: LoopRunDeps<
     freshOf: vi.fn(async (m: PollMessage[]) => m),
     endTurn: vi.fn(async () => ({ rollover: false })),
     beginTurn: vi.fn(async (fresh: PollMessage[]) => ({ text: `提示词:${fresh.map((m) => m.messageId).join(",")}`, delivery: undefined })),
+    eventDrainMs: 0,
     ...overrides,
   } as never
 }
@@ -252,6 +253,65 @@ describe("回合控制器", () => {
     await Promise.resolve()
     expect(loop2.close()).toBeNull()
     expect((await pending).kind).toBe("error")
+  })
+
+  it("收口前先等命令的 running 事件落地：这一轮的尾巴不会被收口丢掉", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), eventDrainMs: 5_000 })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const pending = loop.wait(new AbortController().signal)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(deps.endTurn).not.toHaveBeenCalled()
+    loop.hideCall("c1")
+    expect((await pending).kind).toBe("messages")
+    expect(deps.endTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it("命令的 running 事件先于请求到：不用等，直接收口", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), eventDrainMs: 60_000 })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    loop.hideCall("c1")
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+  })
+
+  it("认不出命令的 running 事件：等到点就收口，不会一直卡着", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), eventDrainMs: 40 })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const started = Date.now()
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+    expect(Date.now() - started).toBeGreaterThanOrEqual(30)
+  })
+
+  it("上一轮留下的「已到」不算数：新一轮开始就复位", async () => {
+    const deps = makeDeps({
+      poll: scriptedPoll([{ messages: [msg("m2")] }, { messages: [msg("m3")] }]),
+      eventDrainMs: 5_000,
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    loop.hideCall("c1")
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("messages") // 第二轮开始，复位
+    const second = loop.wait(new AbortController().signal)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(deps.endTurn).toHaveBeenCalledTimes(1) // 第二轮的命令事件还没到，不能收口
+    loop.hideCall("c2")
+    expect((await second).kind).toBe("messages")
+    expect(deps.endTurn).toHaveBeenCalledTimes(2)
+  })
+
+  it("等命令事件的时候连接断了：不收口，返回 error", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([]), eventDrainMs: 5_000 })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const ac = new AbortController()
+    const pending = loop.wait(ac.signal)
+    await new Promise((r) => setTimeout(r, 20))
+    ac.abort()
+    expect((await pending).kind).toBe("error")
+    expect(deps.endTurn).not.toHaveBeenCalled()
+    expect(loop.inTurn).toBe(true) // 这一轮还开着，由 run 结束时的常规收尾处理
   })
 
   it("等待命令的调用 id 记下来，事件流据此把它的 completed 事件也藏掉", () => {
