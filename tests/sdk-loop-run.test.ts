@@ -1,0 +1,264 @@
+import { describe, expect, it, vi } from "vitest"
+import { createLoopRun, type LoopRunDeps, type LoopTurn } from "../electron/sdk-loop-run"
+import type { HostPollResult, PollMessage } from "../electron/poll-host"
+
+const msg = (id: string, text = id): PollMessage => ({ messageId: id, text })
+
+/** 可编排的 poll：每次调用按队列给结果；队列空了就一直挂着，直到 signal 中止（抛错，和 hostBlockingPoll 一致） */
+function scriptedPoll(script: Array<HostPollResult | Error>) {
+  const queue = [...script]
+  const poll = vi.fn((signal: AbortSignal): Promise<HostPollResult> => {
+    const next = queue.shift()
+    if (next instanceof Error) return Promise.reject(next)
+    if (next) return Promise.resolve(next)
+    return new Promise<HostPollResult>((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+    })
+  })
+  return poll
+}
+
+function makeDeps(overrides: Partial<LoopRunDeps<string>> & { poll: LoopRunDeps<string>["poll"] }): LoopRunDeps<string> & {
+  endTurn: ReturnType<typeof vi.fn>
+  beginTurn: ReturnType<typeof vi.fn>
+  freshOf: ReturnType<typeof vi.fn>
+} {
+  return {
+    freshOf: vi.fn(async (m: PollMessage[]) => m),
+    endTurn: vi.fn(async () => ({ rollover: false })),
+    beginTurn: vi.fn(async (fresh: PollMessage[]) => ({ text: `提示词:${fresh.map((m) => m.messageId).join(",")}`, delivery: undefined })),
+    ...overrides,
+  } as never
+}
+
+const firstTurn: LoopTurn<string> = { messages: [msg("m1")], delivery: "hash-1" }
+
+describe("回合控制器", () => {
+  it("模型回来等：收口当前这一轮，领到新消息就开新一轮，把提示词当命令输出还给它", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]) })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    expect(loop.inTurn).toBe(true)
+
+    const result = await loop.wait(new AbortController().signal)
+
+    expect(deps.endTurn).toHaveBeenCalledWith(firstTurn)
+    expect(deps.beginTurn).toHaveBeenCalledWith([msg("m2")])
+    expect(result).toEqual({ kind: "messages", text: "提示词:m2" })
+    expect(loop.inTurn).toBe(true)
+    expect(loop.currentMessages()).toEqual([msg("m2")])
+    expect(loop.waiting).toBe(false)
+    expect(loop.turns).toBe(2)
+  })
+
+  it("等待期间 waiting 为真，新一轮开始后复位", async () => {
+    let release!: (r: HostPollResult) => void
+    const poll = vi.fn(() => new Promise<HostPollResult>((resolve) => { release = resolve }))
+    const loop = createLoopRun(makeDeps({ poll }))
+    loop.begin(firstTurn)
+    const pending = loop.wait(new AbortController().signal)
+    await vi.waitFor(() => expect(poll).toHaveBeenCalled())
+    expect(loop.waiting).toBe(true)
+    expect(loop.inTurn).toBe(false)
+    release({ messages: [msg("m2")] })
+    await pending
+    expect(loop.waiting).toBe(false)
+    expect(loop.inTurn).toBe(true)
+  })
+
+  it("poll 空返回就静默续挂，到单次等待上限才让模型再来一次（timeout）", async () => {
+    let t = 0
+    const poll = scriptedPoll([
+      { messages: [], reason: "timeout" },
+      { messages: [], reason: "timeout" },
+      { messages: [], reason: "timeout" },
+    ])
+    const deps = makeDeps({
+      poll: vi.fn(async (s: AbortSignal) => { t += 4 * 60_000; return poll(s) }),
+      now: () => t,
+      waitCapMs: 10 * 60_000,
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const result = await loop.wait(new AbortController().signal)
+    expect(result).toEqual({ kind: "timeout" })
+    expect(deps.poll).toHaveBeenCalledTimes(3) // 4 + 8 分钟没到 10 分钟之前一直续挂，第三次（12 分钟）到点
+    expect(deps.beginTurn).not.toHaveBeenCalled()
+    expect(loop.waiting).toBe(true)
+  })
+
+  it("timeout 之后模型再来等：这一轮已经收过口，不会重复收口", async () => {
+    let t = 0
+    const deps = makeDeps({
+      poll: scriptedPoll([{ messages: [], reason: "timeout" }, { messages: [msg("m2")] }]),
+      now: () => (t += 6 * 60_000),
+      waitCapMs: 5 * 60_000,
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    expect(await loop.wait(new AbortController().signal)).toEqual({ kind: "timeout" })
+    expect(await loop.wait(new AbortController().signal)).toMatchObject({ kind: "messages" })
+    expect(deps.endTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it("全是已处理过的重投：不开新一轮，继续等", async () => {
+    const freshOf = vi.fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([msg("m3")])
+    const deps = makeDeps({
+      poll: scriptedPoll([{ messages: [msg("m1")] }, { messages: [msg("m3")] }]),
+      freshOf,
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const result = await loop.wait(new AbortController().signal)
+    expect(result).toEqual({ kind: "messages", text: "提示词:m3" })
+    expect(deps.beginTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it("空闲超过上限：让模型收尾，之后再来等也只得到 end，不再 poll", async () => {
+    let t = 0
+    const deps = makeDeps({
+      poll: vi.fn(async () => { t += 4 * 60_000; return { messages: [], reason: "timeout" as const } }),
+      now: () => t,
+      idleExitMs: 30 * 60_000,
+      waitCapMs: 60 * 60_000,
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const r = await loop.wait(new AbortController().signal)
+    expect(r.kind).toBe("end")
+    expect(loop.exitReason).toBe("idle")
+    const callsBefore = (deps.poll as ReturnType<typeof vi.fn>).mock.calls.length
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("end")
+    expect((deps.poll as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore)
+  })
+
+  it("空闲从最近一轮收口起算，不是从 run 开始起算", async () => {
+    let t = 0
+    const deps = makeDeps({
+      poll: vi.fn(async () => { t += 4 * 60_000; return { messages: [], reason: "timeout" as const } }),
+      now: () => t,
+      idleExitMs: 30 * 60_000,
+      waitCapMs: 10 * 60_000,
+    })
+    const loop = createLoopRun(deps)
+    t = 100 * 60_000 // run 开了很久，但第一轮刚刚才收口
+    loop.begin(firstTurn)
+    const r = await loop.wait(new AbortController().signal)
+    expect(r).toEqual({ kind: "timeout" })
+    expect(loop.exitReason).toBeUndefined()
+  })
+
+  it("账本该滚动：收口后告诉模型结束，并记下原因，不再去领消息", async () => {
+    const deps = makeDeps({
+      poll: scriptedPoll([{ messages: [msg("m2")] }]),
+      endTurn: vi.fn(async () => ({ rollover: true })),
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const r = await loop.wait(new AbortController().signal)
+    expect(r.kind).toBe("end")
+    expect(loop.exitReason).toBe("rollover")
+    expect(deps.poll).not.toHaveBeenCalled()
+  })
+
+  it("收口出错不拦着：照样去等下一条", async () => {
+    const log = vi.fn()
+    const deps = makeDeps({
+      poll: scriptedPoll([{ messages: [msg("m2")] }]),
+      endTurn: vi.fn(async () => { throw new Error("card boom") }),
+      log,
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+    expect(log).toHaveBeenCalledWith("WARN", expect.stringContaining("card boom"))
+  })
+
+  it("daemon 说本会话到此为止（end）：让模型收尾", async () => {
+    const loop = createLoopRun(makeDeps({ poll: scriptedPoll([{ messages: [], reason: "end" }]) }))
+    loop.begin(firstTurn)
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("end")
+    expect(loop.exitReason).toBe("daemon-end")
+  })
+
+  it("读消息失败：返回 error（带原因）而不是抛，run 之后由 worker 的常规流程接手", async () => {
+    const loop = createLoopRun(makeDeps({ poll: scriptedPoll([new Error("Daemon 未运行")]) }))
+    loop.begin(firstTurn)
+    const r = await loop.wait(new AbortController().signal)
+    expect(r).toEqual({ kind: "error", reason: expect.stringContaining("Daemon 未运行") })
+    expect(loop.exitReason).toBe("poll-failed")
+  })
+
+  it("开新一轮失败：返回 error，消息不确认（留给重投）", async () => {
+    const deps = makeDeps({
+      poll: scriptedPoll([{ messages: [msg("m2")] }]),
+      beginTurn: vi.fn(async () => { throw new Error("assemble boom") }),
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const r = await loop.wait(new AbortController().signal)
+    expect(r.kind).toBe("error")
+    expect(loop.exitReason).toBe("begin-failed")
+    expect(loop.inTurn).toBe(false)
+  })
+
+  it("curl 被杀（signal 中止）：返回 error，不领消息、不开新一轮", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([]) })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const ac = new AbortController()
+    const pending = loop.wait(ac.signal)
+    await vi.waitFor(() => expect(deps.poll).toHaveBeenCalled())
+    ac.abort()
+    expect((await pending).kind).toBe("error")
+    expect(deps.beginTurn).not.toHaveBeenCalled()
+  })
+
+  it("新的等待顶掉旧的：旧的读到 error，新的才领消息", async () => {
+    let call = 0
+    const deps = makeDeps({
+      poll: vi.fn((signal: AbortSignal) => {
+        call++
+        if (call === 1) {
+          return new Promise<HostPollResult>((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }))
+        }
+        return Promise.resolve({ messages: [msg("m2")] })
+      }),
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const first = loop.wait(new AbortController().signal)
+    await vi.waitFor(() => expect(call).toBe(1))
+    const second = loop.wait(new AbortController().signal)
+    expect((await first).kind).toBe("error")
+    expect((await second).kind).toBe("messages")
+    expect(deps.endTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it("run 结束 close：掐掉挂着的等待，交回还开着的那一轮；之后的等待一律 error", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([]) })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    // 模型还在第一轮就结束了（没来等）：close 把这一轮交回去
+    expect(loop.close()).toEqual(firstTurn)
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("error")
+
+    // 另一个 run：正挂在等待里时被 close
+    const loop2 = createLoopRun(makeDeps({ poll: scriptedPoll([]) }))
+    loop2.begin(firstTurn)
+    const pending = loop2.wait(new AbortController().signal)
+    await Promise.resolve()
+    expect(loop2.close()).toBeNull()
+    expect((await pending).kind).toBe("error")
+  })
+
+  it("等待命令的调用 id 记下来，事件流据此把它的 completed 事件也藏掉", () => {
+    const loop = createLoopRun(makeDeps({ poll: scriptedPoll([]) }))
+    expect(loop.isCallHidden("c1")).toBe(false)
+    loop.hideCall("c1")
+    expect(loop.isCallHidden("c1")).toBe(true)
+    expect(loop.isCallHidden("c2")).toBe(false)
+  })
+})

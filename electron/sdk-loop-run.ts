@@ -1,0 +1,191 @@
+import type { HostPollResult, PollMessage } from "./poll-host"
+import { LOOP_WAIT_CAP_MS, type LoopWaitResult } from "../src/shared/loop-protocol.js"
+import { WORKER_IDLE_EXIT_MS } from "../src/shared/poll-protocol.js"
+
+/**
+ * 单次请求连续对话的回合控制器：一个 Cursor run 里，模型每回复完一条消息就执行一次等待命令，
+ * 命令走到本控制器的 wait()——收口刚结束的这一轮、替模型去 daemon 领下一批消息、开新一轮，
+ * 把「新消息的提示词」当命令输出还给模型。宿主始终掌握回合边界，所以流式卡、镜像、消息确认都和原来一样按轮做。
+ *
+ * 这里不碰任何 Electron / SDK 细节：领消息、收口、开轮都由调用方注入，方便单测。
+ */
+
+export type LoopExitReason = "idle" | "rollover" | "daemon-end" | "poll-failed" | "begin-failed"
+
+/** 一轮：这一批消息，以及随这一轮交给模型的宿主提示词（收口时用来记指纹） */
+export interface LoopTurn<D = unknown> {
+  messages: PollMessage[]
+  delivery: D | undefined
+}
+
+export interface LoopRunDeps<D = unknown> {
+  /** 阻塞 poll；signal 中止时应抛错（宿主的 hostBlockingPoll 本来就是这样） */
+  poll(signal: AbortSignal): Promise<HostPollResult>
+  /** 过滤掉不可投递的和已处理过的（重投）；全是旧消息时负责认领掉，返回空数组 */
+  freshOf(messages: PollMessage[]): Promise<PollMessage[]>
+  /** 模型回来等下一条了：收口还开着的这一轮（封卡、镜像、确认消息、账本滚动检查）。rollover=true 表示这个 run 该收尾了 */
+  endTurn(turn: LoopTurn<D>): Promise<{ rollover: boolean }>
+  /** 领到新消息：开卡、拼这一轮的提示词（命令输出正文） */
+  beginTurn(fresh: PollMessage[]): Promise<{ text: string; delivery: D | undefined }>
+  now?: () => number
+  idleExitMs?: number
+  waitCapMs?: number
+  log?: (level: "INFO" | "WARN", message: string) => void
+}
+
+export interface LoopRun<D = unknown> {
+  /** 登记第一轮：它的消息已经放在 run 的第一条提示词里，不经过 wait */
+  begin(turn: LoopTurn<D>): void
+  /** 等待接口的处理函数：模型每执行一次等待命令进来一次 */
+  wait(signal: AbortSignal): Promise<LoopWaitResult>
+  /** 模型正在等下一条消息：这段时间它的输出（对命令结果的复述之类）不进卡 */
+  readonly waiting: boolean
+  /** 有一轮在进行中（软打断据此判断有没有回合可打断） */
+  readonly inTurn: boolean
+  /** 当前这一轮的消息：失败提示要回复其中最后一条 */
+  currentMessages(): PollMessage[]
+  readonly exitReason: LoopExitReason | undefined
+  /** 已经收口的轮数（含还开着的），日志用 */
+  readonly turns: number
+  /** 最近一次有动静（一轮收口）的时刻，空闲退出从这里起算 */
+  readonly lastActiveAt: number
+  /** 等待命令的调用 id：命令的 running / completed 事件都不该进卡 */
+  hideCall(callId: string): void
+  isCallHidden(callId: string): boolean
+  /** run 结束：掐掉挂着的等待，返回还开着的那一轮（交给调用方按原来的回合收尾逻辑处理） */
+  close(): LoopTurn<D> | null
+}
+
+const END_TEXT: Record<LoopExitReason, string> = {
+  idle: "空闲太久，本次连续对话到此结束（下一条消息会自动重新开始，上下文保留）",
+  rollover: "对话记录已滚动到新账本，本次连续对话到此结束",
+  "daemon-end": "后台通知本会话无需继续等待",
+  "poll-failed": "",
+  "begin-failed": "",
+}
+
+export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
+  const now = deps.now ?? Date.now
+  const idleExitMs = deps.idleExitMs ?? WORKER_IDLE_EXIT_MS
+  const waitCapMs = deps.waitCapMs ?? LOOP_WAIT_CAP_MS
+  const log = deps.log ?? (() => undefined)
+
+  let open: LoopTurn<D> | null = null
+  let waiting = false
+  let closed = false
+  let exitReason: LoopExitReason | undefined
+  let lastActiveAt = now()
+  let turns = 0
+  let activeWait: AbortController | null = null
+  const life = new AbortController()
+  const hidden = new Set<string>()
+
+  function leave(reason: LoopExitReason, errorDetail?: string): LoopWaitResult {
+    exitReason = reason
+    if (errorDetail !== undefined) return { kind: "error", reason: errorDetail }
+    return { kind: "end", reason: END_TEXT[reason] }
+  }
+
+  async function waitInner(sig: AbortSignal): Promise<LoopWaitResult> {
+    if (open) {
+      const finished = open
+      open = null
+      let rollover = false
+      try {
+        rollover = (await deps.endTurn(finished)).rollover
+      } catch (e: unknown) {
+        // 收口是尽力而为：出错不能让模型等不到下一条
+        log("WARN", `一轮收口出错（继续等下一条）: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      lastActiveAt = now()
+      if (rollover) return leave("rollover")
+    }
+
+    waiting = true
+    const deadline = now() + waitCapMs
+    for (;;) {
+      if (sig.aborted) return { kind: "error", reason: "等待被中止" }
+      let polled: HostPollResult
+      try {
+        polled = await deps.poll(sig)
+      } catch (e: unknown) {
+        if (sig.aborted) return { kind: "error", reason: "等待被中止" }
+        const msg = e instanceof Error ? e.message : String(e)
+        log("WARN", `等待下一条消息时读取失败: ${msg}`)
+        return leave("poll-failed", `读取消息失败：${msg}`)
+      }
+      if (sig.aborted) return { kind: "error", reason: "等待被中止" }
+      if (polled.reason === "end") return leave("daemon-end")
+
+      const fresh = polled.messages.length > 0 ? await deps.freshOf(polled.messages) : []
+      if (fresh.length === 0) {
+        if (polled.messages.length === 0 && now() - lastActiveAt >= idleExitMs) return leave("idle")
+        if (now() >= deadline) return { kind: "timeout" }
+        continue
+      }
+
+      let begun: { text: string; delivery: D | undefined }
+      try {
+        begun = await deps.beginTurn(fresh)
+      } catch (e: unknown) {
+        const msg = e instanceof Error ? e.message : String(e)
+        log("WARN", `开新一轮失败: ${msg}`)
+        // 消息没交到模型手里也没确认，run 收尾后由 worker 的常规 poll 重投
+        return leave("begin-failed", `处理新消息失败：${msg}`)
+      }
+      if (sig.aborted || closed) {
+        // 命令的读者已经没了：这批消息模型没看到，保持未确认，之后会被重投。这里没有可开的轮
+        return { kind: "error", reason: "等待被中止" }
+      }
+      open = { messages: fresh, delivery: begun.delivery }
+      waiting = false
+      turns++
+      return { kind: "messages", text: begun.text }
+    }
+  }
+
+  async function wait(signal: AbortSignal): Promise<LoopWaitResult> {
+    if (closed) return { kind: "error", reason: "本次连续对话已结束" }
+    if (exitReason) return { kind: "end", reason: END_TEXT[exitReason] }
+    // 同一时刻只留一个有效等待：新来的顶掉旧的（旧连接多半已经断了，没断也只是让它读到 error）
+    activeWait?.abort()
+    const mine = new AbortController()
+    activeWait = mine
+    const abortMine = () => mine.abort()
+    signal.addEventListener("abort", abortMine, { once: true })
+    life.signal.addEventListener("abort", abortMine, { once: true })
+    if (signal.aborted || life.signal.aborted) mine.abort()
+    try {
+      return await waitInner(mine.signal)
+    } finally {
+      signal.removeEventListener("abort", abortMine)
+      life.signal.removeEventListener("abort", abortMine)
+      if (activeWait === mine) activeWait = null
+    }
+  }
+
+  return {
+    begin(turn) {
+      open = turn
+      waiting = false
+      turns++
+    },
+    wait,
+    get waiting() { return waiting },
+    get inTurn() { return open !== null },
+    currentMessages() { return open?.messages ?? [] },
+    get exitReason() { return exitReason },
+    get turns() { return turns },
+    get lastActiveAt() { return lastActiveAt },
+    hideCall(callId) { hidden.add(callId) },
+    isCallHidden(callId) { return hidden.has(callId) },
+    close() {
+      closed = true
+      life.abort()
+      const leftover = open
+      open = null
+      if (leftover) lastActiveAt = now()
+      return leftover
+    },
+  }
+}
