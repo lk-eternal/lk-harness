@@ -28,6 +28,8 @@ export const POLL_BLOCK_TIMEOUT_MS = 4 * 60 * 1000
  * 下一条消息走 Resume 冷启动（上下文保留，实测中位约 4 秒）。
  * 从「上一轮回合结束」起算（没跑过回合就从 worker 启动起算），只在 poll 到点空返回（见上）时检查，
  * 所以实际退出在 30 分钟到约 34 分钟之间；有消息在途时不会退出。刻意不做成设置项。
+ * 单次请求连续对话（见 loop-protocol）里 run 还活着的时候不受这个限制：模型一直挂在等待命令上，没人说话也不收尾；
+ * run 结束（Cursor 断了、账本滚动等）之后 worker 才按这个值起算空闲退出。
  */
 export const WORKER_IDLE_EXIT_MS = 30 * 60 * 1000
 

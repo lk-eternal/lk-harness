@@ -1,7 +1,5 @@
 import type { HostPollResult, PollMessage } from "./poll-host"
 import { LOOP_WAIT_CAP_MS, type LoopWaitResult } from "../src/shared/loop-protocol.js"
-import { WORKER_IDLE_EXIT_MS } from "../src/shared/poll-protocol.js"
-
 /**
  * 单次请求连续对话的回合控制器：一个 Cursor run 里，模型每回复完一条消息就执行一次等待命令，
  * 命令走到本控制器的 wait()——收口刚结束的这一轮、替模型去 daemon 领下一批消息、开新一轮，
@@ -10,7 +8,7 @@ import { WORKER_IDLE_EXIT_MS } from "../src/shared/poll-protocol.js"
  * 这里不碰任何 Electron / SDK 细节：领消息、收口、开轮都由调用方注入，方便单测。
  */
 
-export type LoopExitReason = "idle" | "rollover" | "daemon-end" | "poll-failed" | "begin-failed"
+export type LoopExitReason = "rollover" | "daemon-end" | "poll-failed" | "begin-failed"
 
 /** 一轮：这一批消息，以及随这一轮交给模型的宿主提示词（收口时用来记指纹） */
 export interface LoopTurn<D = unknown> {
@@ -30,7 +28,6 @@ export interface LoopRunDeps<D = unknown> {
   /** 领到新消息：开卡、拼这一轮的提示词（命令输出正文） */
   beginTurn(fresh: PollMessage[]): Promise<{ text: string; delivery: D | undefined }>
   now?: () => number
-  idleExitMs?: number
   waitCapMs?: number
   /**
    * 等命令的 running 事件落地的上限（毫秒）。命令请求到达时，模型这一轮的正文、思考可能还有几个事件在事件流里没处理完；
@@ -55,7 +52,7 @@ export interface LoopRun<D = unknown> {
   readonly exitReason: LoopExitReason | undefined
   /** 已经收口的轮数（含还开着的），日志用 */
   readonly turns: number
-  /** 最近一次有动静（一轮收口）的时刻，空闲退出从这里起算 */
+  /** 最近一次有动静（一轮收口）的时刻；worker 在 run 结束后据此起算自己的空闲退出 */
   readonly lastActiveAt: number
   /** 事件流认出了等待命令的调用：记下调用 id（它的 running / completed 事件都不进卡），同时告诉控制器这一轮的输出已经到齐 */
   hideCall(callId: string): void
@@ -75,7 +72,6 @@ export interface LoopRun<D = unknown> {
 export type LoopEventView = Pick<LoopRun, "waiting" | "inTurn" | "hideCall" | "isCallHidden" | "noteOutput" | "undelivered">
 
 const END_TEXT: Record<LoopExitReason, string> = {
-  idle: "空闲太久，本次连续对话到此结束（下一条消息会自动重新开始，上下文保留）",
   rollover: "对话记录已滚动到新账本，本次连续对话到此结束",
   "daemon-end": "后台通知本会话无需继续等待",
   "poll-failed": "",
@@ -84,7 +80,6 @@ const END_TEXT: Record<LoopExitReason, string> = {
 
 export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   const now = deps.now ?? Date.now
-  const idleExitMs = deps.idleExitMs ?? WORKER_IDLE_EXIT_MS
   const waitCapMs = deps.waitCapMs ?? LOOP_WAIT_CAP_MS
   const eventDrainMs = deps.eventDrainMs ?? 2000
   const log = deps.log ?? (() => undefined)
@@ -162,7 +157,8 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
 
       const fresh = polled.messages.length > 0 ? await deps.freshOf(polled.messages) : []
       if (fresh.length === 0) {
-        if (polled.messages.length === 0 && now() - lastActiveAt >= idleExitMs) return leave("idle")
+        // 连续模式没有空闲上限：没人说话就一直等（Cursor 那边断了也无所谓，下一条消息用 resume 重开一个 run）。
+        // 只在单次等待到点时让模型再来一次，等于它这边的心跳
         if (now() >= deadline) return { kind: "timeout" }
         continue
       }

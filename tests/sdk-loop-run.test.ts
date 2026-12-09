@@ -117,38 +117,42 @@ describe("回合控制器", () => {
     expect(deps.beginTurn).toHaveBeenCalledTimes(1)
   })
 
-  it("空闲超过上限：让模型收尾，之后再来等也只得到 end，不再 poll", async () => {
+  it("没有空闲上限：一整天没人说话也只是每到单次等待上限让模型再来一次，从不收尾", async () => {
     let t = 0
     const deps = makeDeps({
       poll: vi.fn(async () => { t += 4 * 60_000; return { messages: [], reason: "timeout" as const } }),
       now: () => t,
-      idleExitMs: 30 * 60_000,
-      waitCapMs: 60 * 60_000,
-    })
-    const loop = createLoopRun(deps)
-    loop.begin(firstTurn)
-    const r = await loop.wait(new AbortController().signal)
-    expect(r.kind).toBe("end")
-    expect(loop.exitReason).toBe("idle")
-    const callsBefore = (deps.poll as ReturnType<typeof vi.fn>).mock.calls.length
-    expect((await loop.wait(new AbortController().signal)).kind).toBe("end")
-    expect((deps.poll as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsBefore)
-  })
-
-  it("空闲从最近一轮收口起算，不是从 run 开始起算", async () => {
-    let t = 0
-    const deps = makeDeps({
-      poll: vi.fn(async () => { t += 4 * 60_000; return { messages: [], reason: "timeout" as const } }),
-      now: () => t,
-      idleExitMs: 30 * 60_000,
       waitCapMs: 10 * 60_000,
     })
     const loop = createLoopRun(deps)
-    t = 100 * 60_000 // run 开了很久，但第一轮刚刚才收口
+    loop.begin(firstTurn)
+    // 一天 = 144 次十分钟（每次等待最多 3 次 4 分钟的空返回）；这里连来 150 次，每次都只是 timeout
+    for (let i = 0; i < 150; i++) {
+      expect(await loop.wait(new AbortController().signal)).toEqual({ kind: "timeout" })
+    }
+    expect(t).toBeGreaterThan(24 * 60 * 60_000)
+    expect(loop.exitReason).toBeUndefined()
+    expect(deps.endTurn).toHaveBeenCalledTimes(1) // 只在第一次收了口，之后的 timeout 不重复收口
+  })
+
+  it("睡了很久之后来了消息：照常开新一轮", async () => {
+    let t = 0
+    let polls = 0
+    const deps = makeDeps({
+      poll: vi.fn(async () => {
+        t += 4 * 60_000
+        polls++
+        return polls < 40 ? { messages: [], reason: "timeout" as const } : { messages: [msg("m9")] }
+      }),
+      now: () => t,
+      waitCapMs: 24 * 60 * 60_000,
+    })
+    const loop = createLoopRun(deps)
     loop.begin(firstTurn)
     const r = await loop.wait(new AbortController().signal)
-    expect(r).toEqual({ kind: "timeout" })
+    expect(r).toEqual({ kind: "messages", text: "提示词:m9" })
     expect(loop.exitReason).toBeUndefined()
+    expect(deps.beginTurn).toHaveBeenCalledTimes(1)
   })
 
   it("账本该滚动：收口后告诉模型结束，并记下原因，不再去领消息", async () => {
