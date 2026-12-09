@@ -298,6 +298,40 @@ describe("删项目", () => {
     expect(hit("/api/purge-session-routing").map((h) => h.body.sessionKey)).toEqual([`${APP_CHAT}::project_${p.id}`])
   })
 
+  it("改绑过的项目：路由表和会话目录里留着的旧入口会话（不在项目现在的入口里）也一并清掉，别的项目的不碰", async () => {
+    const { store, create } = await boot()
+    const entries = await import("../src/shared/session-entry-paths")
+    const mk = (name: string) => store.createProject({
+      name, goal: "", worktreePath: path.join(userData, name, "workspace"), groupIds: ["general"], groupId: "general",
+      bindings: [{ kind: "main", channelId: FEISHU }],
+    })
+    const p = mk("改绑过的")
+    const other = mk("别的项目")
+    const oldChat = makeChatKey(FEISHU, "ou_old_main")
+    const nowChat = makeChatKey(FEISHU, "ou_main")
+    // 项目现在的入口是 ou_main；ou_old_main 是换主用户之前的入口，当年的登记还留在路由表和会话目录里
+    const staleKey = `${oldChat}::project_${p.id}`
+    const nowKey = `${nowChat}::project_${p.id}`
+    const otherKey = `${oldChat}::project_${other.id}`
+    const routing = entries.globalRoutingPath(userData)
+    fs.mkdirSync(path.dirname(routing), { recursive: true })
+    fs.writeFileSync(routing, JSON.stringify({ sessionToChat: { [staleKey]: oldChat, [otherKey]: oldChat } }))
+    for (const key of [staleKey, nowKey, otherKey]) entries.ensureSessionEntry(userData, key)
+    hits.length = 0
+
+    expect((await create.deleteProjectByUser(p.id)).ok).toBe(true)
+
+    const purged = hit("/api/purge-session-routing").map((h) => h.body.sessionKey)
+    expect(purged).toContain(staleKey)
+    expect(purged).not.toContain(otherKey)
+    // 路由登记之外，会话目录（上下文、模型设置、排队消息）也删了：旧入口的、现在入口的都是
+    expect(fs.existsSync(entries.sessionEntryDir(userData, staleKey))).toBe(false)
+    expect(fs.existsSync(entries.sessionEntryDir(userData, nowKey))).toBe(false)
+    // 别的项目的会话原样在
+    expect(fs.existsSync(entries.sessionEntryDir(userData, otherKey))).toBe(true)
+    expect(store.getProject(other.id)).toBeDefined()
+  })
+
   it("用户自己选的文件夹：只解绑，文件夹和里面的东西原样保留，不进回收站", async () => {
     const { store, create } = await boot()
     fs.writeFileSync(path.join(folder, "资料.md"), "我的资料")

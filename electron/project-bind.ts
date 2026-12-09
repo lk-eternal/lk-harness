@@ -5,12 +5,14 @@
 import { getChannel, getChannels } from "./config-store"
 import { httpPost } from "./daemon-client"
 import { renderProjectAvatar } from "./project-avatar"
-import { APP_CHANNEL_CHAT_ID, makeChatKey, parseChatKey } from "../src/shared/channel-types.js"
+import { APP_CHANNEL_CHAT_ID, makeChatKey, normalizeSessionKey, parseChatKey } from "../src/shared/channel-types.js"
+import { listSessionEntries, readRoutingFileView } from "../src/shared/session-entry-paths.js"
 import { isRepoInfoKey } from "../src/shared/project-repo-info.js"
 import { findProjectByGroupChat, saveProject } from "../src/shared/project-store.js"
 import {
   addProjectBinding,
   parseExistingGroupChatBinding,
+  projectIdFromSessionKey,
   projectSessionKey,
   projectSessionKeys,
   type Project,
@@ -141,6 +143,29 @@ export function projectCleanupSessionKeys(project: Project): string[] {
     if (ch.type === "app") keys.add(projectSessionKey(makeChatKey(ch.id, APP_CHANNEL_CHAT_ID), project.id))
   }
   return [...keys]
+}
+
+/**
+ * 路由表和磁盘上所有属于这个项目的会话键（会话键以 ::project_<id> 结尾的都是它的）。
+ * projectCleanupSessionKeys 只认项目「现在」的入口：改绑过、取消过接入、换过主用户的入口，
+ * 当年留在路由表和会话目录里的登记不在那份里，删项目时按它清会留下找不到项目的幽灵会话，所以删项目时再按这个扫一遍。
+ * userDataDir 读不出路由表 / 会话目录时当没有（只会少清，不会多清别的项目的）。
+ */
+export function projectLeftoverSessionKeys(projectId: string, userDataDir: string): string[] {
+  if (!projectId) return []
+  const out = new Set<string>()
+  const take = (key: string | undefined) => {
+    if (!key) return
+    const norm = normalizeSessionKey(key) || key
+    if (projectIdFromSessionKey(norm) === projectId) out.add(norm)
+  }
+  try {
+    for (const key of Object.keys(readRoutingFileView(userDataDir)?.sessionToChat ?? {})) take(key)
+  } catch { /* 路由表读不出来：只清能确定的那部分 */ }
+  try {
+    for (const entry of listSessionEntries(userDataDir)) take(entry.sessionKey)
+  } catch { /* 会话目录读不出来同上 */ }
+  return [...out]
 }
 
 /** 删项目时按整个项目找挂靠的任务：每个入口的会话都算，并带上项目 id（设置页任务按项目 id 绑定，不按会话键） */

@@ -54,6 +54,7 @@ import { syncArtifactToFeishu } from "./project-feishu-sync"
 import { httpPost, syncActiveSession, enqueueToSession, getCurrentActiveSession, purgeSessionRouting, readLockFile } from "./daemon-client"
 import { clearAppChatRecords } from "./app-chat"
 import { removeNoFollow } from "../src/shared/safe-remove.js"
+import { purgeSessionEntry } from "../src/shared/session-entry-paths.js"
 import { buildEmptyProjectMenu } from "../src/shared/quick-start.js"
 import { pushUiLog } from "./ui-logger"
 import { leaveProjectSession, formatCurrentSessionBlock, listTasksBoundToDelete, stopSessionAgent } from "./session-dispatcher"
@@ -66,6 +67,7 @@ import {
   mainChatKeyOfChannel,
   projectCleanupSessionKeys,
   projectGroupName,
+  projectLeftoverSessionKeys,
   projectScheduleContexts,
   type GroupBindResult,
 } from "./project-bind"
@@ -1187,11 +1189,18 @@ export async function executeProjectDelete(projectId: string): Promise<{ ok: boo
     }
     for (const chatKey of onProject) await leaveProjectSession(lock.port, chatKey)
   }
-  for (const sk of projectCleanupSessionKeys(target)) {
+  // 项目现在的入口 + 路由表 / 会话目录里留着的这个项目的所有会话（改绑、取消接入、换主用户之前的入口），
+  // 后者不扫的话，当年的登记删项目时清不到，会一直留成找不到项目的幽灵会话
+  const userDataDir = app.getPath("userData")
+  const sessionKeys = new Set(projectCleanupSessionKeys(target))
+  for (const sk of projectLeftoverSessionKeys(target.id, userDataDir)) sessionKeys.add(sk)
+  for (const sk of sessionKeys) {
     await stopSessionAgent(sk)
     if (lock?.port) await purgeSessionRouting(lock.port, sk)
     const ch = channelIdFromSessionKey(sk)
     if (ch && getChannel(ch)?.type === "app") await clearAppChatRecords({ sessionKey: sk })
+    // 会话目录（上下文、模型设置、排队消息）也删：项目没了，它们不会再被用到，留着只会在会话清单里冒出来
+    purgeSessionEntry(userDataDir, sk)
   }
   deleteProject(target.id)
   // 挂在项目每个入口会话上的定时任务（AI 排程、设置页任务）也一起走，确认框里已经列过
