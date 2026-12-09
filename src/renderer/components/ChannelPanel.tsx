@@ -749,6 +749,15 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
                 </button>
               </div>
             )}
+            {(draft.keepSessionMain ?? true) && (draft.persistentPollMain ?? true) && (
+              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-2">
+                <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等你的下一条。仅 Cursor SDK 引擎生效（大模型资源不消耗 Cursor 请求）">单次请求连续对话</p>
+                <button onClick={() => set({ singleRunMain: !(draft.singleRunMain ?? false) })}
+                  className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.singleRunMain ?? false) ? "bg-primary" : "bg-stronger"}`}>
+                  <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunMain ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
+                </button>
+              </div>
+            )}
             {hasStreamCard && (
               <div className="flex items-center justify-between border-t border-line-subtle pt-3">
                 <p className="text-xs text-fg-3">展示思考过程</p>
@@ -934,6 +943,15 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
                 <button onClick={() => set({ persistentPollOthers: !(draft.persistentPollOthers ?? false) })}
                   className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.persistentPollOthers ?? false) ? "bg-primary" : "bg-stronger"}`}>
                   <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.persistentPollOthers ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
+                </button>
+              </div>
+            )}
+            {(draft.keepSessionOthers ?? true) && (draft.persistentPollOthers ?? false) && (
+              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-2">
+                <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等对方的下一条。仅 Cursor SDK 引擎生效；访客档的会话不适用（工具受限，不一定有命令行）">单次请求连续对话</p>
+                <button onClick={() => set({ singleRunOthers: !(draft.singleRunOthers ?? false) })}
+                  className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.singleRunOthers ?? false) ? "bg-primary" : "bg-stronger"}`}>
+                  <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunOthers ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
                 </button>
               </div>
             )}

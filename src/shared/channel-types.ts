@@ -127,12 +127,19 @@ export interface MessageChannel {
   showThinkingMain?: boolean;
   streamKeepPerKindMain?: number;
   hideThinkingOnFinishMain?: boolean;
+  /**
+   * 单次请求连续对话（长连接的子模式，默认关；仅 Cursor SDK 引擎、且开了长连接才生效）：
+   * 一个 Cursor 请求里连续处理多条消息，只算一次请求。见 electron/sdk-loop-run.ts
+   */
+  singleRunMain?: boolean;
   /** 其他人三开关（默认值：保留开/长连接关/思考关；不回退旧通道级字段） */
   keepSessionOthers?: boolean;
   persistentPollOthers?: boolean;
   showThinkingOthers?: boolean;
   streamKeepPerKindOthers?: number;
   hideThinkingOnFinishOthers?: boolean;
+  /** 其他人的单次请求连续对话（默认关；访客档的会话不适用，见 launchSdkAgent） */
+  singleRunOthers?: boolean;
 }
 
 /** 下发给 Daemon 的通道配置（含运行所需的全部字段） */
@@ -317,6 +324,8 @@ export function resolveChannelResourceId(
 export interface ChannelSessionFlags {
   keepSession: boolean;
   persistentPoll: boolean;
+  /** 单次请求连续对话（长连接的子模式）；调用方还要叠加 persistentPoll、引擎类型、会话类型的限制 */
+  singleRun: boolean;
   showThinking: boolean;
   streamKeepPerKind: number;
   hideThinkingOnFinish: boolean;
@@ -325,8 +334,8 @@ export interface ChannelSessionFlags {
 export function resolveChannelSessionFlags(
   channel: Pick<MessageChannel,
     "keepSession" | "persistentPoll" | "showThinking" | "streamKeepPerKind" | "hideThinkingOnFinish" |
-    "keepSessionMain" | "persistentPollMain" | "showThinkingMain" | "streamKeepPerKindMain" | "hideThinkingOnFinishMain" |
-    "keepSessionOthers" | "persistentPollOthers" | "showThinkingOthers" | "streamKeepPerKindOthers" | "hideThinkingOnFinishOthers"
+    "keepSessionMain" | "persistentPollMain" | "showThinkingMain" | "streamKeepPerKindMain" | "hideThinkingOnFinishMain" | "singleRunMain" |
+    "keepSessionOthers" | "persistentPollOthers" | "showThinkingOthers" | "streamKeepPerKindOthers" | "hideThinkingOnFinishOthers" | "singleRunOthers"
   > | undefined,
   audience: ChannelAudience,
 ): ChannelSessionFlags {
@@ -334,6 +343,7 @@ export function resolveChannelSessionFlags(
     return {
       keepSession: channel?.keepSessionMain ?? channel?.keepSession ?? true,
       persistentPoll: channel?.persistentPollMain ?? channel?.persistentPoll ?? true,
+      singleRun: channel?.singleRunMain ?? false,
       showThinking: channel?.showThinkingMain ?? channel?.showThinking ?? true,
       streamKeepPerKind: channel?.streamKeepPerKindMain ?? channel?.streamKeepPerKind ?? 5,
       hideThinkingOnFinish: channel?.hideThinkingOnFinishMain ?? channel?.hideThinkingOnFinish ?? true,
@@ -342,6 +352,7 @@ export function resolveChannelSessionFlags(
   return {
     keepSession: channel?.keepSessionOthers ?? true,
     persistentPoll: channel?.persistentPollOthers ?? false,
+    singleRun: channel?.singleRunOthers ?? false,
     showThinking: channel?.showThinkingOthers ?? false,
     streamKeepPerKind: channel?.streamKeepPerKindOthers ?? 5,
     hideThinkingOnFinish: channel?.hideThinkingOnFinishOthers ?? true,

@@ -47,6 +47,8 @@ export interface AgentLaunchParams {
   modelParams: string
   keepSession: boolean
   persistentPoll: boolean
+  /** 单次请求连续对话（长连接的子模式，只有 Cursor SDK 引擎认；大模型资源不消耗 Cursor 请求，忽略） */
+  singleRun?: boolean
   /** 切供应商搬运：全新起（不清旧家，下家清了重铺） */
   newSession?: boolean
   pendingMessageIds?: string[]

@@ -829,6 +829,8 @@ async function launchAgent(p: LaunchAgentParams): Promise<{ ok: boolean; error?:
     modelParams,
     keepSession,
     persistentPoll,
+    // 单次请求连续对话是长连接的子模式；任务会话（persistentPoll 已强制关）和访客档由 launchSdkAgent 再兜一道
+    singleRun: persistentPoll && sessionFlags.singleRun,
     newSession,
     pendingMessageIds: p.pendingMessageIds,
     resource,
