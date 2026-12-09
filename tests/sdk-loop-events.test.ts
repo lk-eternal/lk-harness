@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   resume: vi.fn(),
   startWorker: vi.fn(),
   posts: [] as Array<Record<string, unknown>>,
+  urls: [] as string[],
   cardSeq: 0,
 }))
 
@@ -43,6 +44,7 @@ vi.mock("../electron/config-store", () => ({
 vi.mock("../electron/daemon-client", () => ({
   readLockFile: vi.fn(() => ({ port: 4321 })),
   httpPost: vi.fn(async (url: string, body: Record<string, unknown>) => {
+    h.urls.push(String(url))
     if (!String(url).endsWith("/api/agent-stream-card")) return {}
     h.posts.push(body)
     if (body.action === "ensure") return { ok: true, cardId: `card-${++h.cardSeq}` }
@@ -112,6 +114,7 @@ beforeEach(async () => {
   process.env.CURSOR_RIPGREP_PATH = "stub"
   initSessionModelStore(h.dir)
   h.posts.length = 0
+  h.urls.length = 0
   h.cardSeq = 0
   h.create.mockReset()
   h.resume.mockReset()
@@ -196,6 +199,78 @@ describe("等待命令的调用不进卡", () => {
     fr.end("finished")
     await turn
     expect(toolsInCard()).toEqual(["c-wait"])
+  })
+})
+
+describe("模型有没有输出，和回合收尾时「最近回复」的更新", () => {
+  /** 事件流只认这几个成员的替身，可以控制 undelivered */
+  function fakeLoopView(opts: { undelivered?: boolean } = {}) {
+    const hidden = new Set<string>()
+    const view = {
+      waiting: false,
+      inTurn: true,
+      hideCall: vi.fn((id: string) => { hidden.add(id) }),
+      isCallHidden: (id: string) => hidden.has(id),
+      noteOutput: vi.fn(),
+      undelivered: vi.fn(() => opts.undelivered ?? false),
+    }
+    session.loop = view
+    return view
+  }
+  const touched = () => h.urls.some((u) => u.endsWith("/api/touch-session-reply"))
+
+  async function runWith(events: unknown[]) {
+    const fr = fakeRun()
+    agent.send.mockResolvedValueOnce(fr.run)
+    const turn = executeSdkTurn(session, "第一条")
+    await vi.waitFor(() => expect(agent.send).toHaveBeenCalled())
+    for (const e of events) fr.push(e)
+    fr.push(status("FINISHED"))
+    fr.end("finished")
+    return turn
+  }
+
+  it("正文、思考、普通工具调用都算模型有输出", async () => {
+    for (const events of [
+      [text("你好")],
+      [{ type: "thinking", text: "想一想" }],
+      [tool("c1", "shell", "running", { command: "npm test" })],
+    ]) {
+      const view = fakeLoopView()
+      await runWith(events)
+      expect(view.noteOutput).toHaveBeenCalled()
+    }
+  })
+
+  it("只有等待命令的调用（和状态事件）：不算输出", async () => {
+    const view = fakeLoopView()
+    await runWith([tool("c-wait", "shell", "running", { command: WAIT_COMMAND }), tool("c-wait", "shell", "completed")])
+    expect(view.noteOutput).not.toHaveBeenCalled()
+  })
+
+  it("模型在等下一条期间的输出不算：那是对命令结果的复述，不是对新一轮的回应", async () => {
+    const view = fakeLoopView()
+    view.waiting = true
+    await runWith([text("收到，继续等")])
+    expect(view.noteOutput).not.toHaveBeenCalled()
+  })
+
+  it("run 正常结束：照常更新「最近回复」（daemon 据此不再重投）", async () => {
+    fakeLoopView({ undelivered: false })
+    await runWith([text("好的")])
+    await vi.waitFor(() => expect(touched()).toBe(true))
+  })
+
+  it("run 结束时新一轮的消息没交到模型手里：不更新「最近回复」，daemon 才会重投这批消息", async () => {
+    fakeLoopView({ undelivered: true })
+    await runWith([])
+    await new Promise((r) => setTimeout(r, 50))
+    expect(touched()).toBe(false)
+  })
+
+  it("没有连续模式：照常更新「最近回复」，行为不变", async () => {
+    await runWith([text("好的")])
+    await vi.waitFor(() => expect(touched()).toBe(true))
   })
 })
 

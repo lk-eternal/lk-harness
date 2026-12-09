@@ -436,11 +436,14 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
       let turnResult: Awaited<ReturnType<typeof executeSdkTurn>>
       /** 连续模式：run 结束时还开着的那一轮（模型没来等就结束了，或被打断、出错）；没开着 = 每一轮都已经在等待命令里收过口 */
       let openTurn: LoopTurn<HostPromptDelivery> | null = null
+      /** 连续模式：还开着的这一轮是等待命令领来的，模型却一个字都没输出——命令输出多半没交到它手里 */
+      let unseenTurn = false
       try {
         turnResult = await executeSdkTurn(session, prompt)
       } finally {
         state.inTurn = false
         if (loop && opened) {
+          unseenTurn = loop.undelivered()
           openTurn = loop.close()
           opened.reg.dispose()
           state.loop = undefined
@@ -452,8 +455,12 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
         }
       }
       // 这个 run 里要按「一轮」收尾的消息和宿主提示词：连续模式只剩还开着的那一轮，其余轮在等待命令里已经收过口
-      const turnMessages = loop ? (openTurn?.messages ?? []) : fresh
-      const turnDelivery = loop ? openTurn?.delivery : hostDelivery
+      // 没交到模型手里的那一轮（unseenTurn）：不确认、不记镜像、提示词指纹也不记，这批消息留给 daemon 重投，由下一个 run 处理
+      const turnMessages = loop ? (unseenTurn ? [] : (openTurn?.messages ?? [])) : fresh
+      const turnDelivery = loop ? (unseenTurn ? undefined : openTurn?.delivery) : hostDelivery
+      if (unseenTurn && openTurn) {
+        pushUiLog("SDK", "WARN", `[${sessionKey}] [loop] 等待命令领来的 ${openTurn.messages.length} 条消息没有交到模型手里（它没输出任何内容就结束了），不确认，留给重投`)
+      }
       // 只管这一轮：读完立刻清，避免残留到下一轮
       const interrupted = session.interruptRequested === true
       session.interruptRequested = false

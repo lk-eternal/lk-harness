@@ -727,10 +727,13 @@ function handleSdkEvent(session: SdkSessionAgent, event: SDKMessage): void {
   // 单次请求连续对话：模型正在等下一条消息时，它的任何输出（对命令结果的复述、收尾时的告别）都不进卡；
   // 流式卡由宿主按轮开、按轮收，等待期间没有「当前这一轮」
   const stream = loop?.waiting ? null : session.streamAgg
+  // 模型对这一轮有输出：说明新一轮的命令输出确实交到了它手里（run 结束时据此判断消息有没有被吞）
+  const noteOutput = () => { if (loop && !loop.waiting) loop.noteOutput() }
   switch (event.type) {
     case "assistant":
       for (const block of event.message.content) {
         if (block.type === "text" && block.text) {
+          noteOutput()
           appendSdkLog(session, "text", block.text)
           // 宿主模式：assistant 正文进用户可见 reply 区（与 Pi LLM text_delta 一致）
           if (stream && !stream.finished) {
@@ -743,6 +746,7 @@ function handleSdkEvent(session: SdkSessionAgent, event: SDKMessage): void {
       break
     case "thinking":
       if (event.text) {
+        noteOutput()
         appendSdkLog(session, "thinking", event.text)
         if (stream && !stream.finished && isShowThinkingEnabled(session.sessionKey)) {
           enqueueThinking(stream, event.text)
@@ -760,6 +764,7 @@ function handleSdkEvent(session: SdkSessionAgent, event: SDKMessage): void {
           break
         }
       }
+      noteOutput()
       const summary = event.status === "running" ? summarizeToolArgs(event.args) : ""
       pushUiLog("SDK", "INFO", `[${session.sessionKey}] [tool] ${event.name}: ${event.status}${summary ? ` · ${summary}` : ""}`)
       if (stream && !stream.finished) {
@@ -996,8 +1001,11 @@ function startRunLifecycle(session: SdkSessionAgent, run: Run): Promise<SdkTurnR
         run.durationMs != null && `duration=${run.durationMs}ms`,
       ].filter(Boolean).join(", ")
       pushUiLog("SDK", "INFO", `[${sessionKey}] worker 回合结束 (status=${run.status}${summary ? `, ${summary}` : ""})`)
-      const { hostTouchSessionReply } = await import("./poll-host.js")
-      void hostTouchSessionReply(sessionKey).catch(() => {})
+      // 连续对话里，新一轮的消息没交到模型手里就结束了：没有回复出站，不能更新「最近回复」，否则 daemon 不会重投这批消息
+      if (!session.loop?.undelivered()) {
+        const { hostTouchSessionReply } = await import("./poll-host.js")
+        void hostTouchSessionReply(sessionKey).catch(() => {})
+      }
     }
     return { ok: !errored, errorDetail, failureKind }
   })

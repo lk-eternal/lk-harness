@@ -16,6 +16,8 @@ export type LoopExitReason = "idle" | "rollover" | "daemon-end" | "poll-failed" 
 export interface LoopTurn<D = unknown> {
   messages: PollMessage[]
   delivery: D | undefined
+  /** 这一轮是等待命令领来的（不是 run 的第一轮）：它的提示词是靠命令输出交给模型的 */
+  fromWait?: boolean
 }
 
 export interface LoopRunDeps<D = unknown> {
@@ -58,12 +60,19 @@ export interface LoopRun<D = unknown> {
   /** 事件流认出了等待命令的调用：记下调用 id（它的 running / completed 事件都不进卡），同时告诉控制器这一轮的输出已经到齐 */
   hideCall(callId: string): void
   isCallHidden(callId: string): boolean
+  /** 事件流看到模型对这一轮有任何输出（正文、思考、工具调用）：说明命令输出确实交到了模型手里 */
+  noteOutput(): void
+  /**
+   * 还开着的这一轮是等待命令领来的，模型却一个字都没输出就让 run 结束了：命令输出多半没有交到模型手里
+   * （比如命令被 Shell 工具转到后台、没人读它的输出）。这批消息不能当成已处理——否则用户的消息就被悄悄吞了
+   */
+  undelivered(): boolean
   /** run 结束：掐掉挂着的等待，返回还开着的那一轮（交给调用方按原来的回合收尾逻辑处理） */
   close(): LoopTurn<D> | null
 }
 
 /** 事件流（agent-sdk 的 handleSdkEvent）需要看到的那一小块：要不要丢事件、要不要藏等待命令的调用 */
-export type LoopEventView = Pick<LoopRun, "waiting" | "inTurn" | "hideCall" | "isCallHidden">
+export type LoopEventView = Pick<LoopRun, "waiting" | "inTurn" | "hideCall" | "isCallHidden" | "noteOutput" | "undelivered">
 
 const END_TEXT: Record<LoopExitReason, string> = {
   idle: "空闲太久，本次连续对话到此结束（下一条消息会自动重新开始，上下文保留）",
@@ -80,6 +89,8 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   const eventDrainMs = deps.eventDrainMs ?? 2000
   const log = deps.log ?? (() => undefined)
 
+  /** 这一轮模型已经有过输出；新一轮开始时复位 */
+  let produced = false
   /** 本轮的等待命令的 running 事件已经到过；新一轮开始时复位 */
   let callSeen = false
   const callSeenWaiters = new Set<() => void>()
@@ -169,8 +180,9 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
         // 命令的读者已经没了：这批消息模型没看到，保持未确认，之后会被重投。这里没有可开的轮
         return { kind: "error", reason: "等待被中止" }
       }
-      open = { messages: fresh, delivery: begun.delivery }
+      open = { messages: fresh, delivery: begun.delivery, fromWait: true }
       callSeen = false
+      produced = false
       waiting = false
       turns++
       return { kind: "messages", text: begun.text }
@@ -201,6 +213,7 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     begin(turn) {
       open = turn
       callSeen = false
+      produced = false
       waiting = false
       turns++
     },
@@ -217,6 +230,8 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
       for (const wake of [...callSeenWaiters]) wake()
     },
     isCallHidden(callId) { return hidden.has(callId) },
+    noteOutput() { produced = true },
+    undelivered() { return open !== null && open.fromWait === true && !produced },
     close() {
       closed = true
       life.abort()

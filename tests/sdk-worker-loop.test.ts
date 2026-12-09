@@ -66,7 +66,7 @@ interface FakeSession {
   interruptRequested?: boolean
   protocolHash?: string
   ledgerRollover?: boolean
-  loop?: { hideCall(id: string): void; waiting: boolean; inTurn: boolean }
+  loop?: { hideCall(id: string): void; noteOutput(): void; waiting: boolean; inTurn: boolean }
 }
 
 function fakeSession(sessionKey: string, cancel?: () => void): FakeSession {
@@ -205,6 +205,48 @@ describe("一个 run 里连续处理多条消息", () => {
     expect(mocks.log).toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("没有执行等待命令"))
     expect(isSdkWorkerActive("s-loop-early")).toBe(true)
     await stopSdkWorker("s-loop-early")
+  })
+
+  it("命令领来的新一轮，模型一个字没输出就结束了（命令输出没交到它手里）：不确认、不记镜像，留给重投，记 WARN", async () => {
+    firstMessage()
+    blockingPollScript([{ messages: [{ text: "第二条", messageId: "m2" }] }])
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      session.loop!.hideCall("c1")
+      await curl(waitUrlOf(prompt)) // 领到 m2，开了第二轮，然后 run 就结束了：模型没有任何输出
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-unseen")
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(2)) // 等待命令一次 + run 结束后 worker 自己一次
+
+    // 只有第一轮在等待命令里收过口；m2 没确认、没进镜像
+    expect(mocks.markMessagesProcessed.mock.calls.map((c) => (c[2] as Array<{ messageId: string }>).map((m) => m.messageId))).toEqual([["m1"]])
+    expect(mocks.appendMirrorTurns).toHaveBeenCalledTimes(1)
+    expect(mocks.log).toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("没有交到模型手里"))
+    expect(isSdkWorkerActive("s-loop-unseen")).toBe(true)
+    await stopSdkWorker("s-loop-unseen")
+  })
+
+  it("对照：新一轮模型有输出再结束（没来得及执行等待命令）：消息照常确认，记「没有执行等待命令」", async () => {
+    firstMessage()
+    blockingPollScript([{ messages: [{ text: "第二条", messageId: "m2" }] }])
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      session.loop!.hideCall("c1")
+      await curl(waitUrlOf(prompt))
+      session.loop!.noteOutput() // 模型读到了第二条，回复了
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-seen")
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(2))
+
+    expect(mocks.markMessagesProcessed.mock.calls.map((c) => (c[2] as Array<{ messageId: string }>).map((m) => m.messageId))).toEqual([["m1"], ["m2"]])
+    expect(mocks.appendMirrorTurns).toHaveBeenCalledTimes(2)
+    expect(mocks.log).toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("没有执行等待命令"))
+    expect(mocks.log).not.toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("没有交到模型手里"))
+    await stopSdkWorker("s-loop-seen")
   })
 
   it("账本该滚动：这一轮收口后告诉模型结束，run 结束后 worker 退出，不再监听", async () => {

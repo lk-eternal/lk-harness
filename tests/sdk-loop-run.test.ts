@@ -314,6 +314,55 @@ describe("回合控制器", () => {
     expect(loop.inTurn).toBe(true) // 这一轮还开着，由 run 结束时的常规收尾处理
   })
 
+  describe("命令输出有没有交到模型手里（undelivered）", () => {
+    it("run 的第一轮不算：它的消息在第一条提示词里，模型一定看到了", () => {
+      const loop = createLoopRun(makeDeps({ poll: scriptedPoll([]) }))
+      loop.begin(firstTurn)
+      expect(loop.undelivered()).toBe(false)
+    })
+
+    it("等待命令领来的新一轮：模型有任何输出之前都算没交到，输出之后就交到了", async () => {
+      const loop = createLoopRun(makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]) }))
+      loop.begin(firstTurn)
+      await loop.wait(new AbortController().signal)
+      expect(loop.inTurn).toBe(true)
+      expect(loop.undelivered()).toBe(true)
+      loop.noteOutput()
+      expect(loop.undelivered()).toBe(false)
+    })
+
+    it("上一轮的输出不算数：每开一轮都复位", async () => {
+      const loop = createLoopRun(makeDeps({
+        poll: scriptedPoll([{ messages: [msg("m2")] }, { messages: [msg("m3")] }]),
+      }))
+      loop.begin(firstTurn)
+      loop.noteOutput() // 第一轮有输出
+      await loop.wait(new AbortController().signal) // 第二轮开始
+      expect(loop.undelivered()).toBe(true)
+      loop.noteOutput()
+      await loop.wait(new AbortController().signal) // 第三轮开始
+      expect(loop.undelivered()).toBe(true)
+    })
+
+    it("没有开着的轮（在等、或已 close）：不算没交到", async () => {
+      const loop = createLoopRun(makeDeps({ poll: scriptedPoll([]) }))
+      loop.begin(firstTurn)
+      const pending = loop.wait(new AbortController().signal)
+      await vi.waitFor(() => expect(loop.waiting).toBe(true))
+      expect(loop.undelivered()).toBe(false)
+      loop.close()
+      await pending
+      expect(loop.undelivered()).toBe(false)
+    })
+
+    it("close 交回的这一轮标着是命令领来的", async () => {
+      const loop = createLoopRun(makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]) }))
+      loop.begin(firstTurn)
+      await loop.wait(new AbortController().signal)
+      expect(loop.close()).toMatchObject({ messages: [msg("m2")], fromWait: true })
+    })
+  })
+
   it("等待命令的调用 id 记下来，事件流据此把它的 completed 事件也藏掉", () => {
     const loop = createLoopRun(makeDeps({ poll: scriptedPoll([]) }))
     expect(loop.isCallHidden("c1")).toBe(false)
