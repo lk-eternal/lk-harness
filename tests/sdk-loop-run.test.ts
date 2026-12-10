@@ -27,6 +27,7 @@ function makeDeps(overrides: Partial<LoopRunDeps<string>> & { poll: LoopRunDeps<
     freshOf: vi.fn(async (m: PollMessage[]) => m),
     endTurn: vi.fn(async () => ({ rollover: false })),
     beginTurn: vi.fn(async (fresh: PollMessage[]) => ({ text: `提示词:${fresh.map((m) => m.messageId).join(",")}`, delivery: undefined })),
+    turnEndsWithReply: vi.fn(() => true),
     eventDrainMs: 0,
     ...overrides,
   } as never
@@ -316,6 +317,89 @@ describe("回合控制器", () => {
     expect((await pending).kind).toBe("error")
     expect(deps.endTurn).not.toHaveBeenCalled()
     expect(loop.inTurn).toBe(true) // 这一轮还开着，由 run 结束时的常规收尾处理
+  })
+
+  describe("这一轮以正文回复收尾才收口", () => {
+    it("最后一段不是正文回复：先不收口、不去领消息，返回 no-reply；这一轮仍开着", async () => {
+      const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), turnEndsWithReply: vi.fn(() => false) })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+
+      expect(await loop.wait(new AbortController().signal)).toEqual({ kind: "no-reply" })
+
+      expect(deps.endTurn).not.toHaveBeenCalled()
+      expect(deps.poll).not.toHaveBeenCalled()
+      expect(loop.inTurn).toBe(true)
+      expect(loop.waiting).toBe(false) // 模型补的正文还要进这一轮的卡
+    })
+
+    it("模型补了正文再来等：照常收口，领新消息", async () => {
+      const turnEndsWithReply = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+      const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), turnEndsWithReply })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("no-reply")
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+      expect(deps.endTurn).toHaveBeenCalledTimes(1)
+    })
+
+    it("每轮只提醒一次：提醒后还是没有正文，照常收口，并记一条 WARN", async () => {
+      const log = vi.fn()
+      const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), turnEndsWithReply: vi.fn(() => false), log })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("no-reply")
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+      expect(deps.endTurn).toHaveBeenCalledTimes(1)
+      expect(log).toHaveBeenCalledWith("WARN", expect.stringContaining("仍然没有正文回复"))
+    })
+
+    it("新的一轮重新有一次提醒的机会", async () => {
+      const deps = makeDeps({
+        poll: scriptedPoll([{ messages: [msg("m2")] }, { messages: [msg("m3")] }]),
+        turnEndsWithReply: vi.fn(() => false),
+      })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("no-reply")
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("messages") // 第二轮开始
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("no-reply") // 第二轮也提醒一次
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+    })
+
+    it("提醒之后再收口，仍然要等新一次命令的 running 事件落地", async () => {
+      const turnEndsWithReply = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
+      const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), turnEndsWithReply, eventDrainMs: 5_000 })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+      loop.hideCall("c1")
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("no-reply")
+
+      const second = loop.wait(new AbortController().signal)
+      await new Promise((r) => setTimeout(r, 50))
+      expect(deps.endTurn).not.toHaveBeenCalled() // 模型补正文的尾巴还没到齐
+      loop.hideCall("c2")
+      expect((await second).kind).toBe("messages")
+    })
+
+    it("没有开着的轮（timeout 之后再来等）不检查", async () => {
+      let t = 0
+      const turnEndsWithReply = vi.fn(() => true)
+      const deps = makeDeps({
+        poll: scriptedPoll([{ messages: [], reason: "timeout" }, { messages: [msg("m2")] }]),
+        now: () => (t += 6 * 60_000),
+        waitCapMs: 5 * 60_000,
+        turnEndsWithReply,
+      })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("timeout")
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+      expect(turnEndsWithReply).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe("命令输出有没有交到模型手里（undelivered）", () => {

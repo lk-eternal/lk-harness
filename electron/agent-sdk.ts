@@ -29,6 +29,7 @@ import {
   buildStreamPayload,
   enqueueReply,
   enqueueThinking,
+  endsWithReply,
   enqueueTool,
   flushStreamCard,
   isFeishuChannel,
@@ -1083,6 +1084,11 @@ export async function executeSdkTurn(session: SdkSessionAgent, prompt: string): 
  */
 export async function finishInterruptedTurn(session: SdkSessionAgent): Promise<void> {
   await sealStreamCardForStop(session)
+}
+
+/** 这一轮的卡最后一段是不是正文回复；没有流式卡（微信、定时任务）的会话判断不了，按是 */
+export function sdkLoopTurnEndsWithReply(session: SdkSessionAgent): boolean {
+  return !session.streamAgg || endsWithReply(session.streamAgg)
 }
 
 /**

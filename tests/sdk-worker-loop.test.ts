@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { stopLoopWaitServer } from "../electron/loop-wait-server"
-import { LOOP_END_MARK, LOOP_MESSAGES_MARK } from "../src/shared/loop-protocol"
+import { LOOP_END_MARK, LOOP_MESSAGES_MARK, LOOP_NO_REPLY_MARK } from "../src/shared/loop-protocol"
 
 /**
  * 单次请求连续对话在 worker 里的整条链路：真实的 worker 循环 + 真实的回合控制器 + 真实的本机等待接口，
@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   plan: vi.fn(),
   executeSdkTurn: vi.fn(),
   openStream: vi.fn(),
+  endsWithReply: vi.fn(),
   settle: vi.fn(),
   hostNonBlockingPoll: vi.fn(),
   hostBlockingPoll: vi.fn(),
@@ -30,6 +31,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../electron/agent-sdk", () => ({
   executeSdkTurn: mocks.executeSdkTurn,
   openStreamForSdkTurn: mocks.openStream,
+  sdkLoopTurnEndsWithReply: mocks.endsWithReply,
   settleSdkLoopTurn: mocks.settle,
   finishInterruptedTurn: mocks.finishInterruptedTurn,
   onSdkWorkerFinished: mocks.onSdkWorkerFinished,
@@ -122,6 +124,7 @@ beforeEach(() => {
     [opts?.hostPrompt, opts?.loopProtocol, `turn:${messages.map((m) => m.messageId).join(",")}`].filter(Boolean).join("\n\n"))
   mocks.plan.mockImplementation((_ctx: unknown, delivered: string | undefined) => (delivered === V1.hash ? undefined : V1))
   mocks.openStream.mockImplementation(() => { mocks.order.push("open") })
+  mocks.endsWithReply.mockReturnValue(true)
   mocks.settle.mockImplementation(async () => { mocks.order.push("settle"); return [{ type: "reply", text: "回复" }] })
   mocks.hostTouchSessionReply.mockImplementation(async () => { mocks.order.push("touch") })
   mocks.markMessagesProcessed.mockImplementation(async () => { mocks.order.push("confirm") })
@@ -269,6 +272,34 @@ describe("一个 run 里连续处理多条消息", () => {
     expect(mocks.hostBlockingPoll).not.toHaveBeenCalled() // 没有再去领消息
     expect(mocks.onSdkWorkerFinished.mock.calls[0][1]).toBe(false) // 不算异常
     expect(isSdkWorkerActive("s-loop-rollover")).toBe(false)
+  })
+
+  it("回复写进了思考：第一次执行等待命令拿到 no-reply，这一轮没收口（不封卡、不确认）；补了正文再等才收口", async () => {
+    firstMessage()
+    blockingPollScript([{ messages: [], reason: "end" }])
+    mocks.endsWithReply.mockReturnValueOnce(false).mockReturnValue(true)
+    const outputs: string[] = []
+    let closedAfterFirst = -1
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      const url = waitUrlOf(prompt)
+      session.loop!.hideCall("c1")
+      outputs.push(await curl(url))
+      closedAfterFirst = mocks.settle.mock.calls.length + mocks.markMessagesProcessed.mock.calls.length
+      session.loop!.hideCall("c2") // 模型补了正文，又来等
+      outputs.push(await curl(url))
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-no-reply")
+
+    start(session)
+    await vi.waitFor(() => expect(outputs).toHaveLength(2))
+
+    expect(closedAfterFirst).toBe(0)
+    expect(outputs[0].split("\n")[0]).toBe(LOOP_NO_REPLY_MARK)
+    expect(outputs[1].split("\n")[0]).toBe(LOOP_END_MARK)
+    expect(mocks.settle).toHaveBeenCalledTimes(1)
+    expect(mocks.log).toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("先不收口"))
+    await stopSdkWorker("s-loop-no-reply")
   })
 
   it("没开单次请求：提示词没有协议块，不建控制器，和原来完全一样", async () => {

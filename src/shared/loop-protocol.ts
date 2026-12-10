@@ -17,6 +17,8 @@ export const LOOP_MESSAGES_MARK = "[lk-wait:messages]"
 export const LOOP_TIMEOUT_MARK = "[lk-wait:timeout]"
 /** 命令输出的第一行：本会话到此为止，模型不再调用任何工具、直接收尾 */
 export const LOOP_END_MARK = "[lk-wait:end]"
+/** 命令输出的第一行：这一轮最后一段不是写给用户的正文，宿主没有收口，模型补一段正文后再来等 */
+export const LOOP_NO_REPLY_MARK = "[lk-wait:no-reply]"
 /** 命令输出的第一行：等待通道失效（口令过期、run 已结束），模型不要重试 */
 export const LOOP_ERROR_MARK = "[lk-wait:error]"
 
@@ -61,6 +63,7 @@ export function buildLoopProtocolBlock(command: string): string {
       "命令输出按第一行的标记处理：",
       `- \`${LOOP_MESSAGES_MARK}\`：后面是用户新发来的消息，格式和前面的消息一样。像平常一样处理、回复，回复完再运行同一条命令。`,
       `- \`${LOOP_TIMEOUT_MARK}\`：暂时没有新消息。不要输出任何文字，立即再运行同一条命令。`,
+      `- \`${LOOP_NO_REPLY_MARK}\`：你这一轮最后没有写给用户的正文（写在思考里的用户看不到）。把要说的话写成正文，写完再运行同一条命令。`,
       `- \`${LOOP_END_MARK}\` 或 \`${LOOP_ERROR_MARK}\`：不要再运行任何命令，也不要输出任何文字，直接结束本回合。`,
     ].join("\n"),
     "这条命令是应用和用户之间的通道，不是你的工作内容：不要向用户解释它，不要复述它的输出，等待期间不要做别的事。命令里的地址和口令只对本次有效，以这一条为准，之前出现过的同类命令已经失效。",
@@ -70,6 +73,7 @@ export function buildLoopProtocolBlock(command: string): string {
 export type LoopWaitResult =
   | { kind: "messages"; text: string }
   | { kind: "timeout" }
+  | { kind: "no-reply" }
   | { kind: "end"; reason?: string }
   | { kind: "error"; reason: string }
 
@@ -80,6 +84,8 @@ export function formatLoopWaitResponse(r: LoopWaitResult): string {
       return `${LOOP_MESSAGES_MARK}\n${r.text}\n\n${LOOP_REPLY_REMINDER}`
     case "timeout":
       return `${LOOP_TIMEOUT_MARK}\n暂时没有新消息。不要输出任何文字，立即再运行同一条命令。`
+    case "no-reply":
+      return `${LOOP_NO_REPLY_MARK}\n这一轮最后一段不是写给用户的正文回复，用户看不到你写在思考里的内容。请把要对用户说的话写成正文；确实没有要说的，也写一句已处理。写完后立即再运行同一条命令。`
     case "end":
       return `${LOOP_END_MARK}\n${r.reason ? `${r.reason}。` : ""}本会话到此结束，不要再运行任何命令，也不要输出任何文字，直接结束本回合。`
     case "error":

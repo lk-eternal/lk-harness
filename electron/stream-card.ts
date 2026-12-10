@@ -170,6 +170,18 @@ function dropEmptyTail(stream: StreamAgg): void {
   }
 }
 
+function isBlankSegment(seg: StreamSegment): boolean {
+  if (seg.type === "tools") return !seg.tools.length
+  if (seg.type === "todos") return false
+  return !seg.text.trim()
+}
+
+/** 忽略末尾的空段，卡上最后一段是不是有字的正文回复：一轮以回复收尾，用户才看得到结论 */
+export function endsWithReply(stream: StreamAgg): boolean {
+  const tail = [...stream.segments].reverse().find((seg) => !isBlankSegment(seg))
+  return tail?.type === "reply"
+}
+
 export function sealLastThinking(stream: StreamAgg): void {
   const last = stream.segments[stream.segments.length - 1]
   if (last?.type !== "thinking" || last.ms != null) return

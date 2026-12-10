@@ -4,6 +4,7 @@ import {
   finishInterruptedTurn,
   onSdkWorkerFinished,
   openStreamForSdkTurn,
+  sdkLoopTurnEndsWithReply,
   settleSdkLoopTurn,
   unregisterSdkSessionForWorker,
 } from "./agent-sdk"
@@ -284,6 +285,7 @@ async function openLoopRun(state: WorkerState): Promise<{ loop: LoopRun<HostProm
       freshOf: (messages) => freshMessagesOf(session, messages),
       endTurn: (turn) => endLoopTurn(state, turn),
       beginTurn: (fresh) => beginLoopTurn(state, fresh),
+      turnEndsWithReply: () => sdkLoopTurnEndsWithReply(session),
       log: (level, message) => pushUiLog("SDK", level, `[${sessionKey}] [loop] ${message}`),
     })
     const reg = await registerLoopWait((signal) => loop.wait(signal))

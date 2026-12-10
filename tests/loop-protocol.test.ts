@@ -3,6 +3,7 @@ import {
   LOOP_END_MARK,
   LOOP_ERROR_MARK,
   LOOP_MESSAGES_MARK,
+  LOOP_NO_REPLY_MARK,
   LOOP_REPLY_REMINDER,
   LOOP_TIMEOUT_MARK,
   LOOP_WAIT_CAP_MS,
@@ -55,8 +56,8 @@ describe("提示词", () => {
     expect(block).toContain("前台")
   })
 
-  it("四种标记都交代了怎么办", () => {
-    for (const mark of [LOOP_MESSAGES_MARK, LOOP_TIMEOUT_MARK, LOOP_END_MARK, LOOP_ERROR_MARK]) {
+  it("五种标记都交代了怎么办", () => {
+    for (const mark of [LOOP_MESSAGES_MARK, LOOP_TIMEOUT_MARK, LOOP_NO_REPLY_MARK, LOOP_END_MARK, LOOP_ERROR_MARK]) {
       expect(block).toContain(mark)
     }
   })
@@ -88,6 +89,14 @@ describe("响应正文", () => {
     expect(out).toContain("不要输出任何文字")
   })
 
+  it("没有正文回复：说清楚思考里的内容用户看不到，要写成正文，写完再等", () => {
+    const out = formatLoopWaitResponse({ kind: "no-reply" })
+    expect(out.split("\n")[0]).toBe(LOOP_NO_REPLY_MARK)
+    expect(out).toContain("用户看不到")
+    expect(out).toContain("写成正文")
+    expect(out).toContain("再运行同一条命令")
+  })
+
   it("结束：带原因时原因在前，并让模型直接收尾", () => {
     const out = formatLoopWaitResponse({ kind: "end", reason: "空闲太久" })
     expect(out.split("\n")[0]).toBe(LOOP_END_MARK)
@@ -107,10 +116,11 @@ describe("响应正文", () => {
     const firstLines = [
       formatLoopWaitResponse({ kind: "messages", text: "x" }),
       formatLoopWaitResponse({ kind: "timeout" }),
+      formatLoopWaitResponse({ kind: "no-reply" }),
       formatLoopWaitResponse({ kind: "end" }),
       formatLoopWaitResponse({ kind: "error", reason: "y" }),
     ].map((s) => s.split("\n")[0])
-    expect(new Set(firstLines).size).toBe(4)
+    expect(new Set(firstLines).size).toBe(5)
   })
 })
 

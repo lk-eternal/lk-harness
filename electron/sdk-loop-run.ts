@@ -27,6 +27,8 @@ export interface LoopRunDeps<D = unknown> {
   endTurn(turn: LoopTurn<D>): Promise<{ rollover: boolean }>
   /** 领到新消息：开卡、拼这一轮的提示词（命令输出正文） */
   beginTurn(fresh: PollMessage[]): Promise<{ text: string; delivery: D | undefined }>
+  /** 这一轮最后一段是不是写给用户的正文回复：不是（回复写进了思考、或根本没写），用户就看不到结论。判断不了的（没有流式卡）按是 */
+  turnEndsWithReply(): boolean
   now?: () => number
   waitCapMs?: number
   /**
@@ -88,6 +90,8 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   let produced = false
   /** 本轮的等待命令的 running 事件已经到过；新一轮开始时复位 */
   let callSeen = false
+  /** 这一轮已经提醒过模型补正文：每轮只提醒一次，提醒后它再来等就照常收口 */
+  let nudged = false
   const callSeenWaiters = new Set<() => void>()
 
   /** 等命令的 running 事件到（或到点、或被中止） */
@@ -126,6 +130,15 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     if (open) {
       await waitForCallEvent(sig)
       if (sig.aborted) return { kind: "error", reason: "等待被中止" }
+      const concluded = deps.turnEndsWithReply()
+      if (!concluded && !nudged) {
+        // 这一轮还没收口：模型补的正文要进同一张卡
+        nudged = true
+        callSeen = false
+        log("WARN", "这一轮最后一段不是正文回复，先不收口，提醒模型补一段正文")
+        return { kind: "no-reply" }
+      }
+      if (!concluded) log("WARN", "提醒后这一轮仍然没有正文回复，照常收口")
       const finished = open
       open = null
       let rollover = false
@@ -177,6 +190,7 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
         return { kind: "error", reason: "等待被中止" }
       }
       open = { messages: fresh, delivery: begun.delivery, fromWait: true }
+      nudged = false
       callSeen = false
       produced = false
       waiting = false
@@ -208,6 +222,7 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   return {
     begin(turn) {
       open = turn
+      nudged = false
       callSeen = false
       produced = false
       waiting = false

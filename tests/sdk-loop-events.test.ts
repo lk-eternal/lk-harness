@@ -65,6 +65,7 @@ import {
   executeSdkTurn,
   launchSdkAgent,
   openStreamForSdkTurn,
+  sdkLoopTurnEndsWithReply,
   settleSdkLoopTurn,
   type SdkSessionAgent,
 } from "../electron/agent-sdk"
@@ -143,6 +144,7 @@ function attachLoop() {
     freshOf: async (m) => m,
     endTurn: async () => ({ rollover: false }),
     beginTurn: async () => ({ text: "", delivery: undefined }),
+    turnEndsWithReply: () => sdkLoopTurnEndsWithReply(session),
     eventDrainMs: 0,
   })
   loop.begin({ messages: [{ messageId: "m1", text: "第一条" }], delivery: undefined })
@@ -271,6 +273,60 @@ describe("模型有没有输出，和回合收尾时「最近回复」的更新"
   it("没有连续模式：照常更新「最近回复」，行为不变", async () => {
     await runWith([text("好的")])
     await vi.waitFor(() => expect(touched()).toBe(true))
+  })
+})
+
+describe("这一轮是不是以正文回复收尾（sdkLoopTurnEndsWithReply）", () => {
+  /** 把事件喂给事件流，停在等待命令的调用上（run 还在继续），然后看这一轮的卡 */
+  async function untilWaitCall(events: unknown[]) {
+    const loop = attachLoop()
+    const fr = fakeRun()
+    agent.send.mockResolvedValueOnce(fr.run)
+    const turn = executeSdkTurn(session, "第一条")
+    await vi.waitFor(() => expect(agent.send).toHaveBeenCalled())
+    for (const e of events) fr.push(e)
+    fr.push(tool("c-wait", "shell", "running", { command: WAIT_COMMAND }))
+    await vi.waitFor(() => expect(loop.isCallHidden("c-wait")).toBe(true))
+    return { fr, turn }
+  }
+
+  async function finish(fr: ReturnType<typeof fakeRun>, turn: Promise<unknown>) {
+    fr.end("finished")
+    await turn
+  }
+
+  it("干完活，最后一段是正文：有结论", async () => {
+    const { fr, turn } = await untilWaitCall([tool("c1", "shell", "running", { command: "npm test" }), tool("c1", "shell", "completed"), text("测试通过")])
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(true)
+    await finish(fr, turn)
+  })
+
+  it("回复写进了思考（正文之后又是工具和思考）：没有结论，前面那句过渡话不算", async () => {
+    const { fr, turn } = await untilWaitCall([
+      text("接下来写提测说明"),
+      tool("c1", "edit", "running", { path: "notes.md" }),
+      tool("c1", "edit", "completed"),
+      { type: "thinking", text: "MR 已建好并通知测试，dev 还没生效" },
+    ])
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
+    await finish(fr, turn)
+  })
+
+  it("最后一段是工具：没有结论", async () => {
+    const withTool = await untilWaitCall([text("先查一下"), tool("c1", "shell", "running", { command: "git log" })])
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
+    await finish(withTool.fr, withTool.turn)
+  })
+
+  it("这一轮什么都没写：没有结论", async () => {
+    const { fr, turn } = await untilWaitCall([])
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
+    await finish(fr, turn)
+  })
+
+  it("没有流式卡的会话（微信、定时任务）判断不了：按有结论，不拦收口", async () => {
+    session.streamAgg = null
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(true)
   })
 })
 
