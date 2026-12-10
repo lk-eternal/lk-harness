@@ -13,6 +13,7 @@ import { readSessionMemory, type SessionMemoryEntry } from "../src/shared/sessio
 import { MESSAGE_FORMAT_BLOCK, buildTurnEnvelope, type EnvelopeGroup, type EnvelopeMessage, type EnvelopeNodeRouting, type EnvelopeQuote } from "../src/shared/turn-envelope.js"
 import { buildVisitorPromptSection, type VisitorLimits } from "../src/shared/visitor-limits.js"
 import { joinPromptBlocks, promptAttr } from "../src/shared/prompt-markup.js"
+import { LOOP_REPLY_REMINDER } from "../src/shared/loop-protocol.js"
 import { readTasksFromFile } from "./cron-scheduler"
 import { getSkillCatalog } from "./skill-catalog"
 import { readLockFile } from "./daemon-client"
@@ -234,7 +235,8 @@ export function planHostPrompt(ctx: PromptAssemblyContext, deliveredHash: string
 
 /**
  * SDK Session Worker 的一轮：hostPrompt 是 planHostPrompt 定下要给的整份宿主提示词，放在信封之前；不给就只有信封。
- * loopProtocol 是单次请求连续对话的协议块（含本次 run 的等待命令），每个 run 的第一轮都给，紧跟在宿主提示词之后
+ * loopProtocol 是单次请求连续对话的协议块（含本次 run 的等待命令），每个 run 的第一轮都给，紧跟在宿主提示词之后；
+ * 给了协议块，整份提示词的最末尾再带一句回复完要再等的提醒（协议块在最前面，离模型写回复的地方最远）
  */
 export function assembleSdkWorkerTurnPrompt(
   messages: TurnMessage[],
@@ -250,6 +252,7 @@ export function assembleSdkWorkerTurnPrompt(
       taskMessage: opts?.taskMessage,
       historyTurns: opts?.historyTurns,
     }),
+    opts?.loopProtocol ? LOOP_REPLY_REMINDER : "",
   ])
 }
 

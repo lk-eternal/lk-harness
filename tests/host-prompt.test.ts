@@ -46,6 +46,7 @@ import {
   type PromptAssemblyContext,
 } from "../electron/prompt-assembler.js"
 import { buildPiHostPrompt, PI_SKILL_LOADING } from "../electron/pi-embedded.js"
+import { LOOP_REPLY_REMINDER } from "../src/shared/loop-protocol.js"
 import { joinPromptBlocks } from "../src/shared/prompt-markup.js"
 import { resolveVisitorLimits } from "../src/shared/visitor-limits.js"
 
@@ -192,10 +193,21 @@ describe("SDK：assembleSdkWorkerTurnPrompt 的 hostPrompt", () => {
       expect(assembleSdkWorkerTurnPrompt(MSGS, CTX, { hostPrompt: HOST, loopProtocol: undefined })).toBe(base)
     })
 
-    it("纯插入：去掉协议块，信封部分一字不差", () => {
+    it("纯插入：去掉协议块和末尾的提醒，信封部分一字不差", () => {
       const without = assembleSdkWorkerTurnPrompt(MSGS, CTX)
       const withLoop = assembleSdkWorkerTurnPrompt(MSGS, CTX, { loopProtocol: LOOP })
-      expect(withLoop.replace(`${LOOP}\n\n`, "")).toBe(without)
+      expect(withLoop.replace(`${LOOP}\n\n`, "").replace(`\n\n${LOOP_REPLY_REMINDER}`, "")).toBe(without)
+    })
+
+    it("整份提示词最末尾带一句回复完要再等的提醒，只出现一次", () => {
+      const p = assembleSdkWorkerTurnPrompt(MSGS, CTX, { hostPrompt: HOST, loopProtocol: LOOP })
+      expect(p.endsWith(`\n\n${LOOP_REPLY_REMINDER}`)).toBe(true)
+      expect(p.split(LOOP_REPLY_REMINDER).length - 1).toBe(1)
+    })
+
+    it("没给协议块就没有提醒", () => {
+      expect(assembleSdkWorkerTurnPrompt(MSGS, CTX, { hostPrompt: HOST })).not.toContain(LOOP_REPLY_REMINDER)
+      expect(assembleSdkWorkerTurnPrompt(MSGS, CTX, { loopProtocol: "" })).not.toContain(LOOP_REPLY_REMINDER)
     })
   })
 })

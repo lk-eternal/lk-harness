@@ -39,6 +39,12 @@ export function isLoopWaitInvocation(args: unknown): boolean {
   return typeof command === "string" && command.includes(LOOP_WAIT_PATH)
 }
 
+/**
+ * 每次投递末尾带的一句提醒：协议块只在 run 第一轮的开头给一次，轮数多了、上下文长了，模型回复完会忘了再等，
+ * 白白多算一次请求。放在每次投递（第一轮的提示词、之后每条新消息的等待命令输出）的最末尾，离它写回复的地方最近。
+ */
+export const LOOP_REPLY_REMINDER = "（提醒：回复完后立即再运行同一条等待命令，不要结束本回合。）"
+
 /** 每个 run 的第一轮提示词里给一次：怎么等、等到什么怎么办、什么时候收尾 */
 export function buildLoopProtocolBlock(command: string): string {
   return joinPromptBlocks([
@@ -71,7 +77,7 @@ export type LoopWaitResult =
 export function formatLoopWaitResponse(r: LoopWaitResult): string {
   switch (r.kind) {
     case "messages":
-      return `${LOOP_MESSAGES_MARK}\n${r.text}`
+      return `${LOOP_MESSAGES_MARK}\n${r.text}\n\n${LOOP_REPLY_REMINDER}`
     case "timeout":
       return `${LOOP_TIMEOUT_MARK}\n暂时没有新消息。不要输出任何文字，立即再运行同一条命令。`
     case "end":

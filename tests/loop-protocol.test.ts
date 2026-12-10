@@ -3,6 +3,7 @@ import {
   LOOP_END_MARK,
   LOOP_ERROR_MARK,
   LOOP_MESSAGES_MARK,
+  LOOP_REPLY_REMINDER,
   LOOP_TIMEOUT_MARK,
   LOOP_WAIT_CAP_MS,
   LOOP_WAIT_PATH,
@@ -67,11 +68,17 @@ describe("提示词", () => {
 })
 
 describe("响应正文", () => {
-  it("新消息：第一行标记，后面原样是信封", () => {
+  it("新消息：第一行标记，后面原样是信封，最末尾是回复完要再等的提醒", () => {
     const text = '<turn chat="p2p">\n<message id="om_1">你好</message>\n</turn>'
     const out = formatLoopWaitResponse({ kind: "messages", text })
     expect(out.split("\n")[0]).toBe(LOOP_MESSAGES_MARK)
-    expect(out.slice(LOOP_MESSAGES_MARK.length + 1)).toBe(text)
+    expect(out.slice(LOOP_MESSAGES_MARK.length + 1)).toBe(`${text}\n\n${LOOP_REPLY_REMINDER}`)
+    expect(out.endsWith(LOOP_REPLY_REMINDER)).toBe(true)
+  })
+
+  it("提醒说清楚：回复完立即再运行同一条等待命令，不要结束本回合", () => {
+    expect(LOOP_REPLY_REMINDER).toContain("立即再运行同一条等待命令")
+    expect(LOOP_REPLY_REMINDER).toContain("不要结束本回合")
   })
 
   it("超时：让模型立即再等，且不要输出", () => {
