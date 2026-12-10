@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const h = vi.hoisted(() => ({
   showThinking: false,
+  channelType: "app",
   posts: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock("../electron/config-store", () => ({
   resolveChannelForSession: () => ({
     id: "ch1",
-    type: "app",
+    type: h.channelType,
     mainUserEnabled: false,
     showThinkingOthers: h.showThinking,
   }),
@@ -26,6 +27,7 @@ import {
   buildStreamPayload,
   endStreamRound,
   flushStreamCard,
+  isPayloadEmpty,
   newStreamAgg,
   type StreamAgg,
   type StreamCardHost,
@@ -53,6 +55,7 @@ const replies = (payload: { segments: Array<{ type: string; text?: string }> }) 
 
 beforeEach(() => {
   h.showThinking = false
+  h.channelType = "app"
   h.posts = []
 })
 
@@ -92,6 +95,43 @@ describe("思考开启：不裁剪", () => {
     const payload = buildStreamPayload(turn(), SESSION, { settled: true })
     expect(replies(payload)).toEqual(["先看一下现状", "再确认一处", "结论：改这一处"])
     expect(payload.segments.filter((s) => s.type === "tools")).toHaveLength(2)
+  })
+})
+
+describe("飞书卡：时间线原样送给 daemon，隐藏过程和只留结论在那边做", () => {
+  beforeEach(() => {
+    h.channelType = "feishu"
+  })
+
+  it("思考关闭：工具照样在，几段回复各自成段，收口帧和进行中的帧一样", () => {
+    const settled = buildStreamPayload(turn(), SESSION, { settled: true })
+    expect(settled).toEqual(buildStreamPayload(turn(), SESSION))
+    expect(settled.segments.map((s) => s.type)).toEqual(["reply", "tools", "reply", "tools", "reply"])
+    expect(replies(settled)).toEqual(["先看一下现状", "再确认一处", "结论：改这一处"])
+  })
+
+  it("收口（flush finish）送出的最终帧一段不少", async () => {
+    const agg = turn()
+    await flushStreamCard({ sessionKey: SESSION, streamAgg: agg }, true)
+    const post = h.posts.find((p) => p.action === "finish")!
+    expect(replies({ segments: post.segments as never })).toEqual(["先看一下现状", "再确认一处", "结论：改这一处"])
+  })
+
+  it("只有工具、没有正文的载荷：思考关闭时算空，不为它建卡", () => {
+    const agg = newStreamAgg(true)
+    agg.segments = [{ type: "tools", tools: [{ callId: "1", name: "Read", status: "completed", summary: "" }] }]
+    const payload = buildStreamPayload(agg, SESSION)
+    expect(payload.segments).toHaveLength(1)
+    expect(isPayloadEmpty(payload, SESSION)).toBe(true)
+    agg.segments.push({ type: "reply", text: "开始" })
+    expect(isPayloadEmpty(buildStreamPayload(agg, SESSION), SESSION)).toBe(false)
+  })
+
+  it("思考开启：只有工具的载荷不算空", () => {
+    h.showThinking = true
+    const agg = newStreamAgg(true)
+    agg.segments = [{ type: "tools", tools: [{ callId: "1", name: "Read", status: "completed", summary: "" }] }]
+    expect(isPayloadEmpty(buildStreamPayload(agg, SESSION), SESSION)).toBe(false)
   })
 })
 

@@ -474,15 +474,34 @@ function lastReplyIndex(segments: StreamSegment[]): number {
 }
 
 /**
+ * 飞书卡由 daemon 渲染：思考关闭时的隐藏过程、回合收口后只留结论都在 daemon 做。
+ * 卡上内联的问题、图片按「挂进来时已有几段」定位，这里送出的时间线必须从头到尾只追加不改动，位置才不会漂；
+ * 应用内对话没有那一层渲染，仍在这里裁。
+ */
+function rendersAtDaemon(sessionKey: string): boolean {
+  return resolveChannelForSession(sessionKey)?.type === "feishu"
+}
+
+/**
+ * 载荷里有没有东西值得发给 daemon：思考关闭时过程不上卡，只有工具、任务清单的载荷等于空，
+ * 没建卡时不能为它建卡（也不能当成已有输出）。
+ */
+function isPayloadEmpty(payload: StreamCardPayload, sessionKey: string): boolean {
+  if (isShowThinkingEnabled(sessionKey)) return payload.segments.length === 0
+  return !payload.segments.some((s) => s.type === "reply")
+}
+
+/**
  * settled：回合正常收口后的最终帧。思考关闭时，最终帧只留最后一段回复（结论），中间的说明不再保留；
- * 进行中的帧和被中断的回合不传，正文照常全部展示。
+ * 进行中的帧和被中断的回合不传，正文照常全部展示。飞书卡不在这里裁，见 rendersAtDaemon。
  */
 function buildStreamPayload(agg: StreamAgg, sessionKey: string, opts?: { settled?: boolean }): StreamCardPayload {
-  const showThinking = isShowThinkingEnabled(sessionKey)
+  const atDaemon = rendersAtDaemon(sessionKey)
+  const showThinking = atDaemon || isShowThinkingEnabled(sessionKey)
   sealClosedThinking(agg)
   const segments: StreamCardPayload["segments"] = []
   const lastIdx = agg.segments.length - 1
-  const conclusionOnly = opts?.settled === true && !showThinking
+  const conclusionOnly = !atDaemon && opts?.settled === true && !showThinking
   const conclusionAt = conclusionOnly ? lastReplyIndex(agg.segments) : -1
   for (let i = 0; i < agg.segments.length; i++) {
     const seg = agg.segments[i]
@@ -492,7 +511,7 @@ function buildStreamPayload(agg: StreamAgg, sessionKey: string, opts?: { settled
       const ms = seg.ms ?? (i === lastIdx && seg.startedAt != null ? Date.now() - seg.startedAt : undefined)
       segments.push({ type: "thinking", text, ms })
     } else if (seg.type === "tools") {
-      // 思考关闭时工具面板不展示：此处直接丢弃（而非仅渲染时 strip），
+      // 应用内对话、思考关闭时工具面板不展示：此处直接丢弃（而非仅渲染时 strip），
       // 否则两侧正文段被隔开无法合并，strip 后卡片里出现双胞胎正文
       if (!showThinking) continue
       if (!seg.tools.length) continue
@@ -534,7 +553,7 @@ function buildStreamPayload(agg: StreamAgg, sessionKey: string, opts?: { settled
   return { segments }
 }
 
-export { buildStreamPayload }
+export { buildStreamPayload, isPayloadEmpty }
 
 export async function postStreamCard(
   sessionKey: string,
@@ -619,7 +638,7 @@ export async function flushStreamCard(host: StreamCardHost, finish: boolean, opt
     if (agg.finished) return false
     if (!opts?.ignoreGate && (!agg.gateOpen || host.pollPhase?.blocking)) return false
     const payload = buildStreamPayload(agg, host.sessionKey)
-    if (!agg.ensured && payload.segments.length === 0) return false
+    if (!agg.ensured && isPayloadEmpty(payload, host.sessionKey)) return false
 
     agg.dirty = false
     agg.lastFlushAt = Date.now()

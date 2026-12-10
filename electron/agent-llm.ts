@@ -44,6 +44,7 @@ import {
   type PollPhaseHost,
   type StreamAgg,
   buildStreamPayload,
+  isPayloadEmpty,
   enqueueTool,
   enqueueThinking,
   enqueueReply,
@@ -583,7 +584,7 @@ async function runPiAgentTurn(session: LlmSession, prompt: string): Promise<{ ok
   }
   // 流式通道：未建卡 = 零出站（ensure 要求非空 payload），Daemon 会判黑洞，必须显式标空
   const agg = session.streamAgg
-  if (!agg || (!agg.ensured && !agg.cardId && buildStreamPayload(agg, session.sessionKey).segments.length === 0)) {
+  if (!agg || (!agg.ensured && !agg.cardId && isPayloadEmpty(buildStreamPayload(agg, session.sessionKey), session.sessionKey))) {
     return { ok: true, empty: true }
   }
   return { ok: true }

@@ -2006,7 +2006,8 @@ interface AgentStreamToolItem {
 type AgentStreamSegment =
   | { type: "thinking"; text: string; ms?: number; panelId?: string }
   | { type: "tools"; tools: AgentStreamToolItem[]; panelId?: string }
-  | { type: "reply"; text: string }
+  /** fromMcp：send_text 等发出来的正文（不是 Agent 流式输出的那段话）；思考关闭、回合收口时不参与「只留结论」 */
+  | { type: "reply"; text: string; fromMcp?: boolean }
   | { type: "todos"; items: AgentStreamTodoItem[] }
   | { type: "question"; blockId: string; text: string; options: string[]; answered?: string; closedNote?: string; multi?: boolean; draft?: QuestionPageDraft }
   | { type: "image"; imageKey: string; width: number; height: number };
@@ -2362,6 +2363,25 @@ function hideThinkingOnFinishEnabled(sessionKey: string, cfg: DaemonChannelConfi
   return daemonFlagsForSession(sessionKey, cfg).hideThinkingOnFinish;
 }
 
+/**
+ * 思考关闭、回合正常收口时每段要留的回复的下标：问题把回合隔成几段，每段只留最后一段 Agent 的回复（结论）。
+ * send_text 等发出来的正文（fromMcp）是明确发给用户的，不参与挑选，也不会被丢。
+ */
+function sectionConclusionIndexes(segments: AgentStreamSegment[]): Set<number> {
+  const keep = new Set<number>();
+  let last = -1;
+  segments.forEach((seg, i) => {
+    if (seg.type === "question") {
+      if (last >= 0) keep.add(last);
+      last = -1;
+    } else if (seg.type === "reply" && !seg.fromMcp && seg.text.trim()) {
+      last = i;
+    }
+  });
+  if (last >= 0) keep.add(last);
+  return keep;
+}
+
 /** 飞书卡片体积上限：单块思考只留尾部，单块工具只留最近若干步。应用内通道不经过这里，不受限 */
 const FEISHU_THINKING_TAIL_CHARS = 1500;
 const FEISHU_MAX_TOOL_STEPS = 40;
@@ -2383,6 +2403,7 @@ export function buildCardSegmentsFromPayload(
   const out: CardBodySegment[] = [];
   const foldAt = opts.settled && opts.showThinking ? planTurnFolds(payload.segments) : [];
   const foldOf = (i: number) => (foldAt[i] ? { fold: foldAt[i] } : {});
+  const conclusionAt = opts.settled && !opts.showThinking ? sectionConclusionIndexes(payload.segments) : undefined;
   // 卡上还没答的题合成一页（一次一题），画在第一道未决题的位置，其余未决题不再单独画；答完 / 关闭的题在原位留记录，紧挨着的合成一个灰框
   const openQuestions = payload.segments.filter((s): s is QuestionSegment => s.type === "question" && isOpenQuestion(s));
   let pageDrawn = false;
@@ -2411,7 +2432,7 @@ export function buildCardSegmentsFromPayload(
         ...foldOf(i),
       });
     } else if (seg.type === "tools") {
-      if (stripFoldables) continue;
+      if (!opts.showThinking || stripFoldables) continue;
       if (!seg.tools?.length) continue;
       const tools = seg.tools.length > FEISHU_MAX_TOOL_STEPS
         ? seg.tools.slice(-FEISHU_MAX_TOOL_STEPS)
@@ -2428,13 +2449,18 @@ export function buildCardSegmentsFromPayload(
         ...foldOf(i),
       });
     } else if (seg.type === "todos") {
-      if (stripFoldables) continue;
+      if (!opts.showThinking || stripFoldables) continue;
       if (!seg.items?.length) continue;
       out.push({ type: "todos", items: seg.items.map((t) => ({ content: t.content, status: t.status })), ...foldOf(i) });
     } else if (seg.text.trim()) {
       // 隐藏过程时，折叠区间里的中间说明也算过程，和思考、工具一起不留
       if (stripFoldables && foldAt[i]) continue;
-      out.push({ type: "reply", text: seg.text, ...foldOf(i) });
+      // 思考关闭、回合收口：每一段只留结论，段里更早的说明不留
+      if (conclusionAt && !seg.fromMcp && !conclusionAt.has(i)) continue;
+      const prev = out.at(-1);
+      // 思考关闭时过程不画，原本被工具隔开的几段正文紧挨着，并成一段
+      if (!opts.showThinking && prev?.type === "reply") prev.text = `${prev.text}\n\n${seg.text}`;
+      else out.push({ type: "reply", text: seg.text, ...foldOf(i) });
     }
   }
   if (stripFoldables && !out.some((s) => s.type === "reply" && s.text.trim())) {
@@ -2453,8 +2479,10 @@ export function buildCardSegmentsFromPayload(
   return out;
 }
 
-function payloadFingerprint(payload: AgentStreamCardPayload, finish: boolean): string {
-  return hashStreamPart(JSON.stringify({ segments: payload.segments, cursor: payload.questionCursor, finish }));
+/** 思考关闭时过程不上卡，指纹只看画得出来的部分：只有工具、任务清单变化的帧不重画整卡 */
+function payloadFingerprint(payload: AgentStreamCardPayload, finish: boolean, showThinking = true): string {
+  const segments = showThinking ? payload.segments : payload.segments.filter((s) => s.type !== "thinking" && s.type !== "tools" && s.type !== "todos");
+  return hashStreamPart(JSON.stringify({ segments, cursor: payload.questionCursor, finish }));
 }
 
 function getSessionRuntime(sessionKey: string): SessionAgentRuntime | undefined {
@@ -2483,7 +2511,8 @@ function coalesceTimeline(segments: AgentStreamSegment[]): AgentStreamSegment[] 
       const last = out[out.length - 1];
       if (last?.type === "reply") {
         last.text = last.text.trim() ? `${last.text}\n\n${text}` : text;
-      } else out.push({ type: "reply", text });
+        if (seg.fromMcp) last.fromMcp = true;
+      } else out.push({ type: "reply", text, ...(seg.fromMcp ? { fromMcp: true } : {}) });
       continue;
     }
     if (seg.type === "question" || seg.type === "image") {
@@ -2525,7 +2554,7 @@ function overlayMcpOnPayload(sessionKey: string, state: AgentStreamCardState, sd
     if (!item.text.trim()) continue;
     // 下限为记录点，上限为当前末尾——SDK 后续追加的思考/工具仍排在 MCP 正文之后
     const idx = Math.min(Math.max(item.insertAt, 0) + offset, segs.length);
-    segs.splice(idx, 0, { type: "reply", text: item.text });
+    segs.splice(idx, 0, { type: "reply", text: item.text, fromMcp: true });
     offset++;
   }
   return coalesceTimeline(segs);
@@ -2669,7 +2698,7 @@ async function refreshAgentStreamCard(
         state.finished = true;
         rememberFinalizedStreamCard(state.cardId);
       }
-      state.lastHash = payloadFingerprint(merged, opts.finish);
+      state.lastHash = payloadFingerprint(merged, opts.finish, state.showThinking);
       const sk = normalizeSessionKey(sessionKey) || sessionKey;
       const hasReply = merged.segments.some((s) => s.type === "reply" && s.text.trim());
       if (hasReply) touchSessionLastReply(sk);
@@ -2817,7 +2846,7 @@ async function ensureAgentStreamCard(
     ? [{ text: mcpBody.trim(), insertAt: 0 }]
     : [];
   const folded: AgentStreamCardPayload = { segments: prepareStreamSegments(sessionKey, payload.segments) };
-  if (mcpReplies.length) folded.segments = [...folded.segments, { type: "reply", text: mcpReplies[0].text }];
+  if (mcpReplies.length) folded.segments = [...folded.segments, { type: "reply", text: mcpReplies[0].text, fromMcp: true }];
   const panelBoot: StreamPanelState = { panelSeq: 0, knownPanelIds: new Set(), expandedPanelIds: new Set() };
   ensureSegmentPanelIds(panelBoot, folded.segments);
   let segments = buildCardSegmentsFromPayload(folded, { finish: false, showThinking }, panelBoot);
@@ -2852,7 +2881,7 @@ async function ensureAgentStreamCard(
     channelId: ch.rt.cfg.id,
     showThinking,
     sessionTitle,
-    lastHash: payloadFingerprint(payload, false),
+    lastHash: payloadFingerprint(payload, false, showThinking),
     lastSegments: [...folded.segments],
     mcpReplies,
     questionBlocks: [],
@@ -2896,7 +2925,7 @@ async function updateAgentStreamCard(
   }
   if (modelLabel?.trim()) state.modelLabel = modelLabel.trim();
   if (!state.mcpReplies.length) {
-    const fp = payloadFingerprint(buildCardMergedPayload(sessionKey, state), false);
+    const fp = payloadFingerprint(buildCardMergedPayload(sessionKey, state), false, state.showThinking);
     if (fp === state.lastHash) {
       return { ok: true, cardId: state.cardId, messageId: state.messageId };
     }

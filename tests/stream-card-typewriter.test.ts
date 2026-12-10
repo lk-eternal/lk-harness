@@ -46,7 +46,8 @@ const sender = {
   replaceCardElement: vi.fn(async () => true),
 }
 const rt: any = {
-  cfg: { id: CHANNEL, name: "typewriter-test", type: "feishu", mainUserEnabled: false, mainUserChatId: "", workspaceDir: "" },
+  // 展示思考过程开着：卡上才有工具、才有「末尾是工具」这一档；关着时过程不上卡
+  cfg: { id: CHANNEL, name: "typewriter-test", type: "feishu", mainUserEnabled: false, mainUserChatId: "", workspaceDir: "", showThinkingOthers: true },
   sender,
   lastP2pChatId: null,
   bindArmed: false,
