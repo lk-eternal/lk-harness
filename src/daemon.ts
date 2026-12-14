@@ -2007,8 +2007,11 @@ interface AgentStreamToolItem {
 type AgentStreamSegment =
   | { type: "thinking"; text: string; ms?: number; panelId?: string }
   | { type: "tools"; tools: AgentStreamToolItem[]; panelId?: string }
-  /** fromMcp：send_text 等发出来的正文（不是 Agent 流式输出的那段话）；思考关闭、回合收口时不参与「只留结论」 */
-  | { type: "reply"; text: string; fromMcp?: boolean }
+  /**
+   * fromMcp：send_text 等发出来的正文（不是 Agent 流式输出的那段话）；思考关闭、回合收口时不参与「只留结论」。
+   * byReplyTool：它是连续对话里「发回复」工具发的：回合正常收口时，有它就只留它，Agent 自己流出来的正文不再留（见 buildCardSegmentsFromPayload）
+   */
+  | { type: "reply"; text: string; fromMcp?: boolean; byReplyTool?: boolean }
   | { type: "todos"; items: AgentStreamTodoItem[] }
   | { type: "question"; blockId: string; text: string; options: string[]; answered?: string; closedNote?: string; multi?: boolean; draft?: QuestionPageDraft }
   | { type: "image"; imageKey: string; width: number; height: number };
@@ -2084,7 +2087,8 @@ interface AgentStreamCardState {
   sessionTitle?: CardTitle;
   lastHash: string;
   lastSegments: AgentStreamSegment[];
-  mcpReplies: Array<{ text: string; insertAt: number }>;
+  /** byTool：这段是「发回复」工具发的（和别的 send 正文各自成段，不并到一起） */
+  mcpReplies: Array<{ text: string; insertAt: number; byTool?: boolean }>;
   /** 流式卡内联问题块（按 insertAt 插入时间线；SDK 刷新不覆盖） */
   questionBlocks: StreamQuestionBlock[];
   /** 问题卡当前翻到哪一页：那道未决题的 blockId；没设或那道题已答完 / 关了，就是第一道未决题 */
@@ -2387,6 +2391,16 @@ function sectionConclusionIndexes(segments: AgentStreamSegment[]): Set<number> {
 const FEISHU_THINKING_TAIL_CHARS = 1500;
 const FEISHU_MAX_TOOL_STEPS = 40;
 
+/**
+ * 回合正常收口、且这一轮用「发回复」工具发过回复：用户只看工具发出来的内容，
+ * Agent 自己流出来的正文（不是任何 send 发的那种）不再留；没发过、或回合被打断，原样返回。
+ * 思考、工具、图片、问题记录不受影响。
+ */
+function withoutAgentRepliesIfToolReplied(segments: AgentStreamSegment[], settled: boolean | undefined): AgentStreamSegment[] {
+  if (!settled || !segments.some((s) => s.type === "reply" && s.byReplyTool === true && s.text.trim())) return segments;
+  return segments.filter((s) => !(s.type === "reply" && !s.fromMcp));
+}
+
 export function buildCardSegmentsFromPayload(
   payload: AgentStreamCardPayload,
   opts: {
@@ -2402,14 +2416,15 @@ export function buildCardSegmentsFromPayload(
 ) {
   const stripFoldables = opts.finish && opts.hideThinkingOnFinish !== false;
   const out: CardBodySegment[] = [];
-  const foldAt = opts.settled && opts.showThinking ? planTurnFolds(payload.segments) : [];
+  const segments = withoutAgentRepliesIfToolReplied(payload.segments, opts.settled);
+  const foldAt = opts.settled && opts.showThinking ? planTurnFolds(segments) : [];
   const foldOf = (i: number) => (foldAt[i] ? { fold: foldAt[i] } : {});
-  const conclusionAt = opts.settled && !opts.showThinking ? sectionConclusionIndexes(payload.segments) : undefined;
+  const conclusionAt = opts.settled && !opts.showThinking ? sectionConclusionIndexes(segments) : undefined;
   // 卡上还没答的题合成一页（一次一题），画在第一道未决题的位置，其余未决题不再单独画；答完 / 关闭的题在原位留记录，紧挨着的合成一个灰框
-  const openQuestions = payload.segments.filter((s): s is QuestionSegment => s.type === "question" && isOpenQuestion(s));
+  const openQuestions = segments.filter((s): s is QuestionSegment => s.type === "question" && isOpenQuestion(s));
   let pageDrawn = false;
-  for (let i = 0; i < payload.segments.length; i++) {
-    const seg = payload.segments[i];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
     if (seg.type === "question") {
       if (isOpenQuestion(seg)) {
         if (!pageDrawn) out.push(openQuestionsPageSegment(openQuestions, payload.questionCursor, sessionKey));
@@ -2510,10 +2525,11 @@ function coalesceTimeline(segments: AgentStreamSegment[]): AgentStreamSegment[] 
       const text = seg.text?.trim();
       if (!text) continue;
       const last = out[out.length - 1];
-      if (last?.type === "reply") {
+      // 「发回复」工具发的和别的正文各自成段：并到一起就分不清哪句是工具发的，收口时 Agent 自己的那句就删不掉了
+      if (last?.type === "reply" && !!last.byReplyTool === !!seg.byReplyTool) {
         last.text = last.text.trim() ? `${last.text}\n\n${text}` : text;
         if (seg.fromMcp) last.fromMcp = true;
-      } else out.push({ type: "reply", text, ...(seg.fromMcp ? { fromMcp: true } : {}) });
+      } else out.push({ type: "reply", text, ...(seg.fromMcp ? { fromMcp: true } : {}), ...(seg.byReplyTool ? { byReplyTool: true } : {}) });
       continue;
     }
     if (seg.type === "question" || seg.type === "image") {
@@ -2533,18 +2549,18 @@ function coalesceTimeline(segments: AgentStreamSegment[]): AgentStreamSegment[] 
 }
 
 /** send_* 入队正文：插到当前时间线末尾（避免 SDK 未 flush 时 insertAt=0 导致正文跑到思考前） */
-function enqueueMcpBody(sessionKey: string, state: AgentStreamCardState, text: string): void {
+function enqueueMcpBody(sessionKey: string, state: AgentStreamCardState, text: string, byTool = false): void {
   const t = text.trim();
   if (!t) return;
   const insertAt = prepareStreamSegments(sessionKey, state.lastSegments).length;
   const last = state.mcpReplies[state.mcpReplies.length - 1];
-  // 连续 send：合并到同一插入点
-  if (last && last.insertAt >= insertAt) {
+  // 连续 send：合并到同一插入点（「发回复」工具发的和别的 send 各自成段，不合并）
+  if (last && last.insertAt >= insertAt && !!last.byTool === byTool) {
     last.text = last.text.trim() ? `${last.text}\n\n${t}` : t;
     last.insertAt = Math.max(last.insertAt, insertAt);
     return;
   }
-  state.mcpReplies.push({ text: t, insertAt });
+  state.mcpReplies.push({ text: t, insertAt, ...(byTool ? { byTool: true } : {}) });
 }
 
 function overlayMcpOnPayload(sessionKey: string, state: AgentStreamCardState, sdkSegments: AgentStreamSegment[]): AgentStreamSegment[] {
@@ -2555,7 +2571,7 @@ function overlayMcpOnPayload(sessionKey: string, state: AgentStreamCardState, sd
     if (!item.text.trim()) continue;
     // 下限为记录点，上限为当前末尾——SDK 后续追加的思考/工具仍排在 MCP 正文之后
     const idx = Math.min(Math.max(item.insertAt, 0) + offset, segs.length);
-    segs.splice(idx, 0, { type: "reply", text: item.text, fromMcp: true });
+    segs.splice(idx, 0, { type: "reply", text: item.text, fromMcp: true, ...(item.byTool ? { byReplyTool: true } : {}) });
     offset++;
   }
   return coalesceTimeline(segs);
@@ -2791,13 +2807,14 @@ async function ensureStreamCardForMcpMerge(
   sessionKey: string,
   ch: Extract<ResolvedChannel, { type: "feishu" }>,
   firstBody?: string,
+  byReplyTool = false,
 ): Promise<{ state?: AgentStreamCardState; bodyMerged: boolean }> {
   if (!isStreamCardEnabled(sessionKey, ch) && !firstBody?.trim()) return { bodyMerged: false };
   // 应用无 cardkit 权限：直接走普通消息，不白撞建卡 API
   if (ch.rt.sender?.isCardkitDenied()) return { bodyMerged: false };
   return enqueueCardOp(sessionKey, async () => {
     // firstBody 语义 = 「确保正文落卡」：链内执行，无论新建还是并入已有卡都不丢正文
-    const ensured = await ensureAgentStreamCard(sessionKey, { segments: [] }, ch, firstBody);
+    const ensured = await ensureAgentStreamCard(sessionKey, { segments: [] }, ch, firstBody, byReplyTool);
     if (!ensured.ok) {
       log("WARN", `[StreamCard] MCP 合并建卡失败: ${ensured.error ?? "unknown"}`);
       return { bodyMerged: false };
@@ -2812,6 +2829,8 @@ async function ensureAgentStreamCard(
   payload: AgentStreamCardPayload,
   ch: Extract<ResolvedChannel, { type: "feishu" }>,
   mcpBody?: string,
+  /** mcpBody 是「发回复」工具发的 */
+  byReplyTool = false,
 ): Promise<{ ok: boolean; cardId?: string; messageId?: string; error?: string; bodyMerged?: boolean; skipped?: boolean }> {
   if (ch.rt.sender?.isCardkitDenied()) {
     return { ok: false, error: "应用未开通 cardkit:card:write，流式卡已降级普通消息", skipped: true };
@@ -2830,7 +2849,7 @@ async function ensureAgentStreamCard(
     // mcpBody 语义 = 「确保这段正文落卡」：SDK 竞态先建卡时正文必须并入已有卡，
     // 绝不能静默丢弃（曾导致回复被吞：Agent 报成功但用户看不到正文）
     if (body) {
-      enqueueMcpBody(sessionKey, existing, body);
+      enqueueMcpBody(sessionKey, existing, body, byReplyTool);
       const merged = await refreshAgentStreamCard(sessionKey, existing, ch, { finish: false });
       return { ok: true, cardId: existing.cardId, messageId: existing.messageId, bodyMerged: merged };
     }
@@ -2843,11 +2862,11 @@ async function ensureAgentStreamCard(
   const sessionTitle = resolveReplyTitle(ch, sessionKey);
   if (!ch.chatId) return { ok: false, error: "无法解析发送目标 chatId" };
   // MCP 首段正文随建卡一次渲染到位（reply 通道，绕过 fold 防降级为思考），避免空白卡闪现
-  const mcpReplies: Array<{ text: string; insertAt: number }> = mcpBody?.trim()
-    ? [{ text: mcpBody.trim(), insertAt: 0 }]
+  const mcpReplies: Array<{ text: string; insertAt: number; byTool?: boolean }> = mcpBody?.trim()
+    ? [{ text: mcpBody.trim(), insertAt: 0, ...(byReplyTool ? { byTool: true } : {}) }]
     : [];
   const folded: AgentStreamCardPayload = { segments: prepareStreamSegments(sessionKey, payload.segments) };
-  if (mcpReplies.length) folded.segments = [...folded.segments, { type: "reply", text: mcpReplies[0].text, fromMcp: true }];
+  if (mcpReplies.length) folded.segments = [...folded.segments, { type: "reply", text: mcpReplies[0].text, fromMcp: true, ...(byReplyTool ? { byReplyTool: true } : {}) }];
   const panelBoot: StreamPanelState = { panelSeq: 0, knownPanelIds: new Set(), expandedPanelIds: new Set() };
   ensureSegmentPanelIds(panelBoot, folded.segments);
   let segments = buildCardSegmentsFromPayload(folded, { finish: false, showThinking }, panelBoot);
@@ -5394,7 +5413,7 @@ export function registerLoopReplyTool(s: McpServer): void {
       try {
         const routeKey = resolveSendSessionKeyForMcp();
         if (!routeKey) return { isError: true, content: [{ type: "text" as const, text: MCP_SEND_NO_ROUTE }] };
-        const r = await httpJson<{ ok: boolean; error?: string }>(localDaemonUrl("/api/send-text"), { text, message_id, session_key: routeKey, invoker_session_key: getMcpInvokerSessionKey() });
+        const r = await httpJson<{ ok: boolean; error?: string }>(localDaemonUrl("/api/send-text"), { text, message_id, session_key: routeKey, invoker_session_key: getMcpInvokerSessionKey(), as_reply: true });
         if (!r?.ok) return { isError: true, content: [{ type: "text" as const, text: `[send_failed] ${r?.error?.trim() || "回复发送失败"}` }] };
         return { content: [{ type: "text" as const, text: "回复已发送" }] };
       } catch (e: any) {
@@ -6561,14 +6580,16 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
   // ── 消息发送 API ──
   if (method === "POST" && pathname === "/api/send-text") {
     const body = JSON.parse(await readBody(req));
-    const { text, message_id, session_key, invoker_session_key, titled_text } = body as { text: string; message_id?: string; session_key?: string; invoker_session_key?: string; titled_text?: string };
+    const { text, message_id, session_key, invoker_session_key, titled_text, as_reply } = body as { text: string; message_id?: string; session_key?: string; invoker_session_key?: string; titled_text?: string; as_reply?: boolean };
     if (!text) { json(res, { ok: false, error: "text is required" }, 400); return true; }
+    // 「发回复」工具发的：回合收口时只留它发的，Agent 自己流出来的正文不再留（应用内、飞书卡各自按这个标记取舍）
+    const byReplyTool = as_reply === true;
     if (rejectUnroutedSend(res, "send-text", session_key, message_id)) return true;
 
     const ch = resolveChannel(routeTargetKey(session_key, message_id), { allowDefault: false });
     if (ch.type === "error") { log("WARN", `[send-text] 通道解析失败: ${ch.message} (session=${session_key ?? "-"})`); json(res, { ok: false, error: ch.message }, 400); return true; }
     if (ch.type === "app") {
-      appChat.addText(resolveAppSessionKey(ch, message_id, session_key), text, isInTurnSend(session_key, invoker_session_key));
+      appChat.addText(resolveAppSessionKey(ch, message_id, session_key), text, isInTurnSend(session_key, invoker_session_key), byReplyTool);
       if (session_key) touchSessionLastReply(session_key);
       json(res, { ok: true });
       return true;
@@ -6582,7 +6603,7 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
       // 有活跃卡则正文并入；无卡则建卡即带正文（防空白卡闪现）。
       // bodyMerged 由串行链内保证（SDK 竞态建卡时并入已有卡）——为 false 必须回退独立消息，严禁静默吞正文
       if (session_key && !isIndependentTaskSend(session_key, invoker_session_key)) {
-        const r = await ensureStreamCardForMcpMerge(session_key, ch, cardBody);
+        const r = await ensureStreamCardForMcpMerge(session_key, ch, cardBody, byReplyTool);
         if (r.state && r.bodyMerged) {
           touchSessionLastReply(session_key);
           json(res, { ok: true, message_id: r.state.messageId, merged: true });

@@ -22,7 +22,8 @@ export interface AppChatTodo {
 export type AppChatSegment =
   | { type: "thinking"; text: string; ms?: number }
   | { type: "tools"; tools: AppChatTool[] }
-  | { type: "reply"; text: string }
+  /** viaTool：连续对话里「发回复」工具发的；回合正常收口时，有它就只留它，Agent 自己流出来的正文不再留（见 overlayInlineBlocks） */
+  | { type: "reply"; text: string; viaTool?: boolean }
   | { type: "todos"; items: AppChatTodo[] }
   /** 引用一条独立记录（问题、图片、文件）：Agent 在回合中途发的，就显示在它发的那个位置，而不是排到会话末尾 */
   | { type: "item"; itemId: string };
@@ -186,12 +187,37 @@ export interface AppChatInlineBlock {
   segment: AppChatSegment;
 }
 
-/** 把内联块按位置叠到流式输出的段落上。流式输出每次整体替换，内联块要在每次替换后重新叠一遍才不会丢 */
-export function overlayInlineBlocks(streamed: readonly AppChatSegment[], blocks: readonly AppChatInlineBlock[]): AppChatSegment[] {
-  const out = streamed.slice();
+/** 内联块里有没有「发回复」工具发的回复 */
+export function hasReplyToolBlock(blocks: readonly AppChatInlineBlock[]): boolean {
+  return blocks.some((b) => b.segment.type === "reply" && b.segment.viaTool === true);
+}
+
+/**
+ * 把内联块按位置叠到流式输出的段落上。流式输出每次整体替换，内联块要在每次替换后重新叠一遍才不会丢。
+ * dropStreamedReplies：流式输出里 Agent 自己写的正文不要了（用「发回复」工具回复过的回合收口时），其余段落（思考、工具…）照留；
+ * 内联块的位置按留下的段数重新算，仍落在原来的相对位置。
+ */
+export function overlayInlineBlocks(
+  streamed: readonly AppChatSegment[],
+  blocks: readonly AppChatInlineBlock[],
+  opts: { dropStreamedReplies?: boolean } = {},
+): AppChatSegment[] {
+  let base = streamed.slice();
+  // keptBefore[i] = 流式输出前 i 段里留下几段
+  let keptBefore: number[] | undefined;
+  if (opts.dropStreamedReplies) {
+    base = [];
+    keptBefore = [0];
+    for (const seg of streamed) {
+      if (seg.type !== "reply") base.push(seg);
+      keptBefore.push(base.length);
+    }
+  }
+  const out = base.slice();
   let offset = 0;
   for (const block of [...blocks].sort((a, b) => a.insertAt - b.insertAt)) {
-    out.splice(Math.min(block.insertAt + offset, out.length), 0, block.segment);
+    const at = keptBefore ? keptBefore[Math.min(block.insertAt, streamed.length)] : block.insertAt;
+    out.splice(Math.min(at + offset, out.length), 0, block.segment);
     offset++;
   }
   return out;

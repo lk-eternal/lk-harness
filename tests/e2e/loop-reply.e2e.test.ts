@@ -47,7 +47,7 @@ describe("send_reply（/mcp-loop）", () => {
     const r = await sendReplyAsAgent({ text: "结论：已处理" })
     expect(r).toEqual({ text: "回复已发送" })
     expect(r.isError).toBeUndefined()
-    expect(await turnSegments()).toEqual([{ type: "reply", text: "处理中" }, { type: "reply", text: "结论：已处理" }])
+    expect(await turnSegments()).toEqual([{ type: "reply", text: "处理中" }, { type: "reply", text: "结论：已处理", viaTool: true }])
     expect(await textItems()).toEqual([])
 
     await d.card("update", { segments: [{ type: "reply", text: "处理中" }, { type: "reply", text: "接着说" }] })
@@ -80,6 +80,31 @@ describe("send_reply（/mcp-loop）", () => {
     expect(payload.result.isError).toBe(true)
     expect(payload.result.content[0].text).toContain("send_failed")
     expect(await textItems()).toEqual([])
+  })
+
+  it("回合收口：这一轮用 send_reply 回复过，卡里只留它发的内容，Agent 自己的正文不留", async () => {
+    await d.card("ensure")
+    await sendReplyAsAgent({ text: "结论：已处理" })
+    const r = await d.card("finish", { segments: [{ type: "reply", text: "处理中" }, { type: "tools", tools: [{ name: "read", status: "done" }] }, { type: "reply", text: "回复之后又说了一句" }] })
+    expect(r.ok).toBe(true)
+    // 回复是卡上只有「处理中」一段时发的，留在它所在的位置（在后来的工具之前）
+    expect(await turnSegments()).toEqual([
+      { type: "reply", text: "结论：已处理", viaTool: true },
+      { type: "tools", tools: [{ name: "read", status: "done" }] },
+    ])
+  })
+
+  it("回合收口：这一轮没调 send_reply（兜底），Agent 的正文照常显示", async () => {
+    await d.card("ensure")
+    await d.card("finish", { segments: [{ type: "reply", text: "处理中" }, { type: "reply", text: "这是结论" }] })
+    expect(await turnSegments()).toEqual([{ type: "reply", text: "处理中" }, { type: "reply", text: "这是结论" }])
+  })
+
+  it("回合被打断：Agent 流出来的正文全部保留", async () => {
+    await d.card("ensure")
+    await sendReplyAsAgent({ text: "结论：已处理" })
+    await d.card("finish", { segments: [{ type: "reply", text: "处理中" }, { type: "reply", text: "没说完" }], interrupted: true })
+    expect((await turnSegments())?.map((s) => (s as { text?: string }).text)).toEqual(["处理中", "结论：已处理", "没说完"])
   })
 
   it("正文是空的：参数校验直接拒掉，不发空消息", async () => {

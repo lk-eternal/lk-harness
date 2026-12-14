@@ -13,6 +13,7 @@ import { appChatImageMime, MAX_APP_CHAT_IMAGE_BYTES } from "./shared/app-chat-im
 import {
   appChatSessionId,
   chatItemInsertIndex,
+  hasReplyToolBlock,
   isQueuedUserItem,
   isUndeliveredQuestion,
   overlayInlineBlocks,
@@ -409,10 +410,13 @@ export class AppChat {
     this.markDelivered(sessionKey, stale);
   }
 
-  /** inline=true：这段文字是 Agent 回合中发的，有回合卡就并进卡里发出时的位置（成为一段回复）；没有回合卡时落成独立记录 */
-  addText(sessionKey: string, text: string, inline = false): void {
+  /**
+   * inline=true：这段文字是 Agent 回合中发的，有回合卡就并进卡里发出时的位置（成为一段回复）；没有回合卡时落成独立记录。
+   * viaTool：它是连续对话里「发回复」工具发的：回合正常收口时，卡里只留这类回复，Agent 自己流出来的正文不再留
+   */
+  addText(sessionKey: string, text: string, inline = false, viaTool = false): void {
     const entry = this.entry(sessionKey);
-    if (inline && this.inlineIntoLiveCard(entry, { type: "reply", text })) return;
+    if (inline && this.inlineIntoLiveCard(entry, { type: "reply", text, ...(viaTool ? { viaTool: true } : {}) })) return;
     this.upsert(entry, { kind: "text", id: randomUUID(), ts: Date.now(), text });
   }
 
@@ -679,10 +683,13 @@ export class AppChat {
     entry.closedCardIds = [...entry.closedCardIds, cardId].slice(-CLOSED_CARD_MEMORY);
   }
 
-  /** 采用这次的流式输出（空的更新沿用上一份），返回叠上内联块之后卡上要显示的段落 */
-  private refreshLive(live: LiveCard, streamed: AppChatSegment[]): AppChatSegment[] {
+  /**
+   * 采用这次的流式输出（空的更新沿用上一份），返回叠上内联块之后卡上要显示的段落。
+   * settled：回合正常收口。这一轮用「发回复」工具回复过的，用户只看工具发出的内容，Agent 自己流出来的正文不再留；没回复过的照旧全留
+   */
+  private refreshLive(live: LiveCard, streamed: AppChatSegment[], settled = false): AppChatSegment[] {
     if (streamed.length) live.streamed = streamed;
-    return overlayInlineBlocks(live.streamed, live.inlines);
+    return overlayInlineBlocks(live.streamed, live.inlines, { dropStreamedReplies: settled && hasReplyToolBlock(live.inlines) });
   }
 
   /** 对应 /api/agent-stream-card 的 ensure / update / finish */
@@ -705,7 +712,7 @@ export class AppChat {
       if (card.finished || !live) return { cardId: card.id, hasReply: hasReplyText(card.segments) };
       const next: AppChatAssistantItem = {
         ...card,
-        segments: this.refreshLive(live, segments),
+        segments: this.refreshLive(live, segments, !opts.interrupted),
         finished: true,
         finishedAt: Date.now(),
         ...(opts.modelLabel?.trim() ? { modelLabel: opts.modelLabel.trim() } : {}),

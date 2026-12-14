@@ -125,7 +125,7 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
         { name: "text", required: true, type: "string", description: "回复正文（Markdown）" },
         { name: "message_id", type: "string", description: "回复某条消息时传入其 message_id" },
       ],
-      notes: "每处理完一条消息调用一次；没什么要说的也发一句简短的「已处理」；可以分几次调用，每次追加一段。AI 这一轮没调用它，应用会提醒一次让它补发。图片、文件、选择题仍用 send_image、send_file、send_question。",
+      notes: "每处理完一条消息调用一次；没什么要说的也发一句简短的「已处理」；可以分几次调用，每次追加一段。AI 这一轮没调用它，应用会提醒一次让它补发。回合正常结束后，这一轮发过回复的，卡片和聊天里只留它发的内容（思考、工具过程、图片、问题照留）；一次都没发过的，照常显示 AI 的正文，不会让用户什么都看不到。图片、文件、选择题仍用 send_image、send_file、send_question。",
     },
   },
   "lk-harness-project": {
