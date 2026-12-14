@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react"
 import { Brain, Check, ChevronDown, ChevronRight, Circle, Layers, Loader2, Wrench, XCircle } from "lucide-react"
 import type { AppChatAssistantItem, AppChatSegment, AppChatTool } from "../../../shared/app-chat-types"
-import { buildTurnFooter, type TurnFooterPart } from "../../../shared/turn-footer"
+import { buildTurnFooter, type TurnFooterPart, type TurnFooterStatus } from "../../../shared/turn-footer"
 import { formatFoldCounts } from "../../../shared/turn-fold"
 import { MessageTime } from "./ItemViews"
 import Markdown, { CopyButton } from "./Markdown"
@@ -141,9 +141,15 @@ function FoldedProcess({ segs, children }: { segs: FoldSegment[]; children: Reac
   )
 }
 
+const FOOTER_STATUS_CLASS: Record<TurnFooterStatus, string> = {
+  running: "text-accent",
+  interrupted: "text-warning",
+  standby: "text-success",
+}
+
 function FooterPart({ part }: { part: TurnFooterPart }) {
   switch (part.kind) {
-    case "status": return <span className={part.status === "interrupted" ? "text-warning" : "text-accent"}>{part.text}</span>
+    case "status": return <span className={FOOTER_STATUS_CLASS[part.status]}>{part.text}</span>
     case "time": return <MessageTime ts={part.ts} />
     default: return <span>{part.text}</span>
   }
@@ -156,7 +162,7 @@ function FooterPart({ part }: { part: TurnFooterPart }) {
 function TurnFooter({ item, replyText }: { item: AppChatAssistantItem; replyText: string }) {
   const parts = buildTurnFooter({
     modelLabel: item.modelLabel,
-    status: item.interrupted ? "interrupted" : undefined,
+    status: item.interrupted ? "interrupted" : item.standby ? "standby" : undefined,
     elapsedMs: item.finishedAt !== undefined ? item.finishedAt - item.ts : undefined,
     time: item.finishedAt ?? item.ts,
   })

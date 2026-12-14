@@ -164,7 +164,7 @@ function dirBytes(dir: string): number {
   return total;
 }
 
-/** 重启后内存里没有活卡：未收口的回合一律视为已结束 */
+/** 重启后内存里没有活卡、也没有在等的 run：未收口的回合一律视为已结束，「保活中」一律清掉 */
 function readItems(file: string): AppChatItem[] {
   if (!fs.existsSync(file)) return [];
   const items: AppChatItem[] = [];
@@ -173,7 +173,7 @@ function readItems(file: string): AppChatItem[] {
     try {
       const item = JSON.parse(line) as AppChatItem;
       if (!item?.id || !item.kind) continue;
-      items.push(item.kind === "assistant" ? { ...item, finished: true } : item);
+      items.push(item.kind === "assistant" ? { ...item, finished: true, standby: undefined } : item);
     } catch { /* 跳过损坏行 */ }
   }
   return items;
@@ -692,12 +692,19 @@ export class AppChat {
     return overlayInlineBlocks(live.streamed, live.inlines, { dropStreamedReplies: settled && hasReplyToolBlock(live.inlines) });
   }
 
+  /** run 不再等下一条了（下一轮开始、run 结束）：撤掉回复上的「保活中」 */
+  clearStandby(sessionKey: string): void {
+    const entry = this.entry(sessionKey);
+    const flagged = entry.items.filter((i): i is AppChatAssistantItem => i.kind === "assistant" && i.standby === true);
+    for (const item of flagged) this.upsert(entry, { ...item, standby: undefined });
+  }
+
   /** 对应 /api/agent-stream-card 的 ensure / update / finish */
   streamCard(
     sessionKey: string,
     action: "ensure" | "update" | "finish",
     rawSegments: unknown,
-    opts: { cardId?: string; modelLabel?: string; interrupted?: boolean },
+    opts: { cardId?: string; modelLabel?: string; interrupted?: boolean; standby?: boolean },
   ): StreamCardResult {
     const entry = this.entry(sessionKey);
     const segments = toAppChatSegments(rawSegments);
@@ -717,6 +724,7 @@ export class AppChat {
         finishedAt: Date.now(),
         ...(opts.modelLabel?.trim() ? { modelLabel: opts.modelLabel.trim() } : {}),
         ...(opts.interrupted ? { interrupted: true } : {}),
+        ...(opts.standby && !opts.interrupted ? { standby: true } : {}),
       };
       this.upsert(entry, next);
       this.closeCard(entry, card.id);

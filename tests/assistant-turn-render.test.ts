@@ -208,6 +208,18 @@ describe("AssistantTurn 页脚", () => {
     expect(text(html)).not.toContain("Agent")
   })
 
+  it("保活中：排在模型和耗时之间，绿色，说明回复不新开请求", () => {
+    const html = renderItem({ modelLabel: "gpt-5.5", finishedAt: DONE, standby: true })
+    expect(text(html)).toBe(`gpt-5.5 · 保活中 · 回复不新开请求 · 耗时 2m9s · ${formatMessageTime(DONE)}`)
+    expect(html).toContain('<span class="text-success">保活中 · 回复不新开请求</span>')
+  })
+
+  it("又被中断了：只显示已中断，不再写保活中", () => {
+    const html = renderItem({ modelLabel: "gpt-5.5", finishedAt: DONE, interrupted: true, standby: true })
+    expect(text(html)).toContain("已中断")
+    expect(text(html)).not.toContain("保活中")
+  })
+
   it("时间是完成时刻不是开始时刻：悬停提示里是完成时刻的完整时间", () => {
     const html = renderItem({ finishedAt: DONE })
     expect(html).toContain(`title="${formatFullTime(DONE)}"`)

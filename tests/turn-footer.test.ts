@@ -52,6 +52,15 @@ describe("buildTurnFooter：模型 → 状态 → 耗时 → 时间，缺的项�
     ])
   })
 
+  it("保活中：和已中断同一个位置，文案说明回复不新开请求", () => {
+    expect(buildTurnFooter({ modelLabel: "gpt-5.5", status: "standby", elapsedMs: 129_000, time: TS })).toEqual([
+      { kind: "model", text: "gpt-5.5" },
+      { kind: "status", status: "standby", text: "保活中 · 回复不新开请求" },
+      { kind: "elapsed", text: "耗时 2m9s" },
+      { kind: "time", ts: TS },
+    ])
+  })
+
   it("没有模型名（或只有空白）：模型项不出现，其余照常", () => {
     expect(buildTurnFooter({ elapsedMs: 5_000 })).toEqual([{ kind: "elapsed", text: "耗时 5s" }])
     expect(buildTurnFooter({ modelLabel: "   ", elapsedMs: 5_000 })).toEqual([{ kind: "elapsed", text: "耗时 5s" }])

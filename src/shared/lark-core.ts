@@ -3,7 +3,7 @@ import { QUESTION_MANUAL_SHORT_LABEL, QUESTION_SKIP_LABEL } from "./question-ans
 import type { PageNav } from "./question-page.js";
 import { RepeatLogGate } from "./stream-card-failure.js";
 import type { ImageSize } from "./image-size.js";
-import type { TurnFooterPart } from "./turn-footer.js";
+import type { TurnFooterPart, TurnFooterStatus } from "./turn-footer.js";
 import { formatFoldCounts, type FoldCounts } from "./turn-fold.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -991,8 +991,14 @@ export class LarkSender {
     return { tag: "column_set", element_id: LarkSender.TURN_FOOTER_ID, flex_mode: "none", horizontal_spacing: "8px", columns };
   }
 
+  private static readonly TURN_STATUS_COLOR: Record<TurnFooterStatus, string> = {
+    running: "turquoise",
+    interrupted: "orange",
+    standby: "green",
+  };
+
   /**
-   * 把共享的页脚项拼成飞书 notation 小字。运行中用青绿（与工具「运行中」同色），已中断用橙色；
+   * 把共享的页脚项拼成飞书 notation 小字。运行中用青绿（与工具「运行中」同色），已中断用橙色，保活中用绿色；
    * 完成时间只写 HH:mm（静态文字，按本机时区，不带今天/昨天）。
    */
   static turnFooterMarkdown(parts: TurnFooterPart[]): string {
@@ -1004,7 +1010,7 @@ export class LarkSender {
           case "elapsed":
             return p.text;
           case "status":
-            return `<font color='${p.status === "running" ? "turquoise" : "orange"}'>${p.text}</font>`;
+            return `<font color='${LarkSender.TURN_STATUS_COLOR[p.status]}'>${p.text}</font>`;
           case "time": {
             const d = new Date(p.ts);
             return `${pad(d.getHours())}:${pad(d.getMinutes())}`;

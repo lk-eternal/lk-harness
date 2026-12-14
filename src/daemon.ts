@@ -2113,6 +2113,8 @@ interface AgentStreamCardState {
   modelLabel?: string;
   /** 回合没跑完就被收口（Electron 随 finish 下发），页脚标注「已中断」 */
   interrupted?: boolean;
+  /** 单次请求连续对话里收口时 run 还活着在等下一条（Electron 随 finish 下发），页脚标注「保活中」；run 结束或下一轮开始时撤掉，见 clearStandbyStreamCard */
+  standby?: boolean;
   /** 这张卡的体积预算（字节）：飞书报 200860 后收紧；没设就用默认值。只收紧不放宽，卡只活一个回合 */
   byteBudget?: number;
   /** 整卡更新连续失败的次数；成功清零 */
@@ -2593,6 +2595,22 @@ function buildCardMergedPayload(sessionKey: string, state: AgentStreamCardState)
   };
 }
 
+/**
+ * 页脚：模型 · 状态 · 耗时 · 时间（内容与顺序由共享的 buildTurnFooter 定，和应用内聊天一致），正文区不掺元信息。
+ * 运行中：带「运行中…」，耗时走到现在，没有完成时间；收口后耗时固定为 建卡→收口，末尾补完成时间
+ */
+function cardFooterMarkdown(sessionKey: string, state: AgentStreamCardState, terminal: boolean): string {
+  const nowMs = Date.now();
+  const endAt = terminal ? (state.finishedAt ?? nowMs) : nowMs;
+  return LarkSender.turnFooterMarkdown(buildTurnFooter({
+    // 模型名随 finish 才下发，运行中靠会话拉起时登记的
+    modelLabel: state.modelLabel?.trim() || sessionModelLabel.get(normalizeSessionKey(sessionKey) || sessionKey),
+    status: terminal ? (state.interrupted ? "interrupted" : state.standby ? "standby" : undefined) : "running",
+    elapsedMs: endAt - (state.createdAt || endAt),
+    time: terminal ? endAt : undefined,
+  }));
+}
+
 /** 拼流式卡 JSON（纯构建，不动 sequence/lastHash/终态，供全量刷新与回调回卡共用） */
 function buildAgentStreamCardJson(
   sessionKey: string,
@@ -2621,17 +2639,7 @@ function buildAgentStreamCardJson(
     settled: terminal && !state.interrupted,
   }, state, sessionKey);
   const status = terminal ? "completed" as const : "streaming" as const;
-  // 页脚：模型 · 状态 · 耗时 · 时间（内容与顺序由共享的 buildTurnFooter 定，和应用内聊天一致），正文区不掺元信息。
-  // 运行中：带「运行中…」，耗时走到现在，没有完成时间；收口后耗时固定为 建卡→收口，末尾补完成时间
-  const nowMs = Date.now();
-  const endAt = terminal ? (state.finishedAt ?? nowMs) : nowMs;
-  const footer = LarkSender.turnFooterMarkdown(buildTurnFooter({
-    // 模型名随 finish 才下发，运行中靠会话拉起时登记的
-    modelLabel: state.modelLabel?.trim() || sessionModelLabel.get(normalizeSessionKey(sessionKey) || sessionKey),
-    status: terminal ? (state.interrupted ? "interrupted" : undefined) : "running",
-    elapsedMs: endAt - (state.createdAt || endAt),
-    time: terminal ? endAt : undefined,
-  }));
+  const footer = cardFooterMarkdown(sessionKey, state, terminal);
   const cardJson = LarkSender.buildStreamingCardJson({
     status,
     showThinking: state.showThinking,
@@ -3021,6 +3029,42 @@ async function finishOrphanStreamCardById(
   }
 }
 
+/** 收口时 run 还活着、页脚写着「保活中」的卡，每个会话至多一张 */
+const standbyStreamCards = new Map<string, AgentStreamCardState>();
+
+function rememberStandbyStreamCard(sessionKey: string, state: AgentStreamCardState): void {
+  if (!state.standby) return;
+  const prev = standbyStreamCards.get(sessionKey);
+  if (prev && prev !== state) void clearStandbyStreamCard(sessionKey);
+  standbyStreamCards.set(sessionKey, state);
+}
+
+/**
+ * run 结束了或下一轮开始了：把最近一张「保活中」卡的页脚改回去。只改页脚这一个元素，
+ * 不重画整卡——整卡要按当时的会话状态重建，旧卡上会混进新一轮的内容。
+ */
+function clearStandbyStreamCard(sessionKey: string): Promise<void> {
+  const state = standbyStreamCards.get(sessionKey);
+  if (!state) return Promise.resolve();
+  standbyStreamCards.delete(sessionKey);
+  return enqueueCardOp(sessionKey, async () => {
+    state.standby = false;
+    const ch = resolveChannel(sessionKey, { allowDefault: false });
+    if (ch.type !== "feishu" || !ch.rt.sender) return;
+    const sender = ch.rt.sender;
+    const run = async (): Promise<void> => {
+      state.sequence += 1;
+      const footer = LarkSender.turnFooterElement(cardFooterMarkdown(sessionKey, state, true));
+      const ok = await sender.replaceCardElement(state.cardId, LarkSender.TURN_FOOTER_ID, footer, state.sequence);
+      // 卡上还挂着未答的问题时没有页脚元素，改不了是正常的；答完整卡重画时页脚已经是新的
+      if (!ok) log("INFO", `[StreamCard] 撤掉「保活中」页脚没成功 session=${sessionKey} card=${state.cardId}`);
+    };
+    const next = state.inflight.then(run, run);
+    state.inflight = next.then(() => undefined, () => undefined);
+    await next;
+  });
+}
+
 async function finishAgentStreamCard(
   sessionKey: string,
   payload: AgentStreamCardPayload,
@@ -3028,6 +3072,7 @@ async function finishAgentStreamCard(
   expectCardId?: string,
   modelLabel?: string,
   interrupted?: boolean,
+  standby?: boolean,
 ): Promise<{ ok: boolean; cardId?: string; messageId?: string; error?: string; skipped?: boolean }> {
   const state = agentStreamCards.get(sessionKey);
   if (!state) {
@@ -3058,9 +3103,11 @@ async function finishAgentStreamCard(
   }
   if (modelLabel?.trim()) state.modelLabel = modelLabel.trim();
   if (interrupted) state.interrupted = true;
+  if (standby) state.standby = true;
   // 未决问题：同样 finish 剥块/停 streaming，卡仍存活待点选
   if (hasOpenQuestionBlock(state)) {
     const ok = await refreshAgentStreamCard(sessionKey, state, ch, { finish: true });
+    if (ok) rememberStandbyStreamCard(sessionKey, state);
     log("INFO", `[StreamCard] finish 收口（保留未决问题卡） session=${sessionKey} card=${state.cardId}`);
     return { ok, skipped: true, cardId: state.cardId, messageId: state.messageId };
   }
@@ -3073,6 +3120,7 @@ async function finishAgentStreamCard(
     await finishOrphanStreamCardById(state.cardId, ch);
     return { ok: false, cardId: state.cardId, messageId: state.messageId, error: "结束流式卡片失败" };
   }
+  rememberStandbyStreamCard(sessionKey, state);
   const result = { ok: true, cardId: state.cardId, messageId: state.messageId };
   log("INFO", `[StreamCard] 已结束 session=${sessionKey} card=${result.cardId}`);
   return result;
@@ -4451,7 +4499,7 @@ async function handleStandalonePageAction(
 }
 
 // 测试入口：卡片回调是个有状态的状态机（提交 / 作答），要在测试里连同它读写的卡片状态一起驱动
-export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, streamQuestionElementId, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
+export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, clearStandbyStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, streamQuestionElementId, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
 
 /** 卡片按钮点击回调；返回值作为 card.action.trigger 响应（toast + 更新卡片） */
 async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): Promise<unknown> {
@@ -6986,7 +7034,7 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
 
   if (method === "POST" && pathname === "/api/agent-stream-card") {
     const body = JSON.parse(await readBody(req));
-    const { session_key, action, segments, card_id, queue_born_at, model_label, interrupted } = body as {
+    const { session_key, action, segments, card_id, queue_born_at, model_label, interrupted, standby } = body as {
       session_key?: string;
       action?: string;
       segments?: AgentStreamSegment[];
@@ -6994,6 +7042,7 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
       queue_born_at?: number;
       model_label?: string;
       interrupted?: boolean;
+      standby?: boolean;
     };
     if (!session_key || !action) {
       json(res, { ok: false, error: "session_key and action required" }, 400);
@@ -7014,7 +7063,7 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
         json(res, { ok: false, error: `unknown action: ${action}` }, 500);
         return true;
       }
-      const r = appChat.streamCard(sk, action, segments, { cardId: card_id, modelLabel: model_label, interrupted });
+      const r = appChat.streamCard(sk, action, segments, { cardId: card_id, modelLabel: model_label, interrupted, standby });
       if (r.gone) {
         json(res, { ok: true, gone: true, cardId: r.cardId });
         return true;
@@ -7052,7 +7101,7 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
           : action === "update"
             ? updateAgentStreamCard(sk, payload, ch, card_id, model_label)
             : action === "finish"
-              ? finishAgentStreamCard(sk, payload, ch, card_id, model_label, interrupted)
+              ? finishAgentStreamCard(sk, payload, ch, card_id, model_label, interrupted, standby)
               : { ok: false, error: `unknown action: ${action}` };
       });
       json(res, result, result.ok || (result as { skipped?: boolean }).skipped ? 200 : 500);
@@ -7060,6 +7109,19 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
       log("WARN", `[StreamCard] ${action} 异常: ${e?.message ?? e}`);
       json(res, { ok: false, error: e?.message ?? String(e) }, 500);
     }
+    return true;
+  }
+
+  // 单次请求连续对话：这个会话的 run 不再等下一条了（下一轮开始、run 结束），撤掉最近一张回复上的「保活中」
+  if (method === "POST" && pathname === "/api/stream-card-standby-off") {
+    const body = JSON.parse(await readBody(req));
+    const { session_key } = body as { session_key?: string };
+    if (!session_key) { json(res, { ok: false, error: "session_key required" }, 400); return true; }
+    const sk = normalizeSessionKey(session_key) || session_key;
+    const ch = resolveChannel(sk, { allowDefault: false });
+    if (ch.type === "app") appChat.clearStandby(sk);
+    else if (ch.type === "feishu") await clearStandbyStreamCard(sk);
+    json(res, { ok: true });
     return true;
   }
 

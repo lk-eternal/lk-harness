@@ -1109,6 +1109,7 @@ export function sdkLoopTurnEndsWithReply(session: SdkSessionAgent): boolean {
  * 返回这一轮卡里的内容（镜像取助手正文用）。和 run 结束时 streamRunEvents 的收口是同一套规则：
  * 全程没有思考/工具/正文就不建空卡，但 daemon 侧可能经 MCP 合并持有本会话的卡，补一次无 cardId 的 finish（幂等）。
  * 封完的 agg 留在 session 上：下一轮 openStreamForSdkTurn 看它已 finished 就新开一张。
+ * 模型此刻在等待命令里，run 还活着：随 finish 带上 standby，卡的页脚标「保活中」。
  */
 export async function settleSdkLoopTurn(session: SdkSessionAgent): Promise<StreamAgg["segments"]> {
   const agg = session.streamAgg
@@ -1116,11 +1117,11 @@ export async function settleSdkLoopTurn(session: SdkSessionAgent): Promise<Strea
     if (agg && (agg.ensured || agg.dirty || agg.segments.length)) {
       sealAllThinking(agg)
       sealRunningTools(agg)
-      await flushStreamCard(session, true)
+      await flushStreamCard(session, true, { standby: true })
     } else {
       if (agg) agg.finished = true
       if (needsOrphanCardFinish(session.keepSession, agg?.cardId, "FINISHED")) {
-        await postStreamCard(session.sessionKey, "finish", { segments: [] })
+        await postStreamCard(session.sessionKey, "finish", { segments: [] }, { standby: true })
       }
     }
   } catch { /* best-effort */ }

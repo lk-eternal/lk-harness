@@ -547,7 +547,7 @@ export async function postStreamCard(
   sessionKey: string,
   action: "ensure" | "update" | "finish",
   payload: StreamCardPayload,
-  opts?: { cardId?: string; queueBornAt?: number; modelLabel?: string; interrupted?: boolean },
+  opts?: { cardId?: string; queueBornAt?: number; modelLabel?: string; interrupted?: boolean; standby?: boolean },
 ): Promise<{ cardId?: string; gone?: boolean } | undefined> {
   const lock = readLockFile()
   if (!lock?.port) return undefined
@@ -562,12 +562,25 @@ export async function postStreamCard(
         ...(opts?.queueBornAt ? { queue_born_at: opts.queueBornAt } : {}),
         ...(opts?.modelLabel ? { model_label: opts.modelLabel } : {}),
         ...(opts?.interrupted ? { interrupted: true } : {}),
+        ...(opts?.standby ? { standby: true } : {}),
       },
       15_000,
     ) as { ok?: boolean; skipped?: boolean; error?: string; cardId?: string; gone?: boolean } | null
     if (r?.gone) return { gone: true }
     return r?.cardId ? { cardId: r.cardId } : undefined
   } catch { return undefined }
+}
+
+/**
+ * 单次请求连续对话里，这个会话的 run 不再等下一条了（下一轮开始、run 结束）：
+ * 告诉 daemon 撤掉最近一张回复上的「保活中」。尽力而为，失败了页脚就停在「保活中」，不影响对话。
+ */
+export async function postStandbyOff(sessionKey: string): Promise<void> {
+  const lock = readLockFile()
+  if (!lock?.port) return
+  try {
+    await httpPost(`http://127.0.0.1:${lock.port}/api/stream-card-standby-off`, { session_key: sessionKey }, 15_000)
+  } catch { /* best-effort */ }
 }
 
 function rotateStaleStreamQueue(host: StreamCardHost, agg: StreamAgg): void {
@@ -608,7 +621,7 @@ export function scheduleFlushStreamCard(host: StreamCardHost, immediate = false)
   }, Math.max(0, delay))
 }
 
-export async function flushStreamCard(host: StreamCardHost, finish: boolean, opts?: { interrupted?: boolean }): Promise<void> {
+export async function flushStreamCard(host: StreamCardHost, finish: boolean, opts?: { interrupted?: boolean; standby?: boolean }): Promise<void> {
   const agg = host.streamAgg
   if (!agg || agg.finished) return
   if (agg.timer) {
@@ -683,7 +696,7 @@ export async function flushStreamCard(host: StreamCardHost, finish: boolean, opt
       if (!agg.cardId) return
       const payload = buildStreamPayload(agg, host.sessionKey, { settled: !opts?.interrupted })
       agg.dirty = false
-      await postStreamCard(host.sessionKey, "finish", payload, { cardId: agg.cardId, modelLabel: host.modelLabel, interrupted: opts?.interrupted })
+      await postStreamCard(host.sessionKey, "finish", payload, { cardId: agg.cardId, modelLabel: host.modelLabel, interrupted: opts?.interrupted, standby: opts?.standby })
       patchCard(undefined, agg.cardId)
       agg.finished = true
       return

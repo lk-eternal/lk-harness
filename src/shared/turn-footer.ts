@@ -2,8 +2,11 @@
 // 页脚有哪几项、什么顺序、什么情况下出现，只在这里定；两端各自只管把它画出来
 // （飞书拼成 notation 小字，应用内拼成 span）。顺序固定：模型 · 状态 · 耗时 · 时间。
 
-/** 回合没有正常完成时的状态；正常完成不传 */
-export type TurnFooterStatus = "running" | "interrupted"
+/**
+ * 回合页脚的状态；正常完成不传。
+ * standby：单次请求连续对话里，回合收口时 run 还活着在等下一条，用户接着回复会并进这个 run，不新开请求
+ */
+export type TurnFooterStatus = "running" | "interrupted" | "standby"
 
 export type TurnFooterPart =
   | { kind: "model"; text: string }
@@ -14,6 +17,7 @@ export type TurnFooterPart =
 const TURN_STATUS_TEXT: Record<TurnFooterStatus, string> = {
   running: "运行中…",
   interrupted: "已中断",
+  standby: "保活中 · 回复不新开请求",
 }
 
 /** 回合耗时：取整秒，至少 1s。12s、2m9s、整分 2m、1h5m（满一小时不再带秒） */

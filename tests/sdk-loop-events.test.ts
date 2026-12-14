@@ -403,7 +403,7 @@ describe("一轮收口和下一轮开卡", () => {
     expect(segments.some((s) => s.type === "reply" && s.text.includes("这是第一轮的回复"))).toBe(true)
     const finishes = postsOf("finish")
     expect(finishes).toHaveLength(1)
-    expect(finishes[0]).toMatchObject({ card_id: "card-1" })
+    expect(finishes[0]).toMatchObject({ card_id: "card-1", standby: true }) // 模型在等待命令里，run 还活着：卡的页脚标「保活中」
     expect(finishes[0].interrupted).toBeUndefined()
     expect(session.streamAgg?.finished).toBe(true)
     expect(session.run).not.toBeNull() // run 没结束
@@ -447,6 +447,7 @@ describe("一轮收口和下一轮开卡", () => {
     expect(postsOf("ensure")).toHaveLength(0)
     expect(postsOf("finish")).toHaveLength(1)
     expect(postsOf("finish")[0].card_id).toBeUndefined()
+    expect(postsOf("finish")[0].standby).toBe(true) // daemon 侧可能经 MCP 合并持有这张卡，同样标「保活中」
     fr.end("finished")
     await turn
   })

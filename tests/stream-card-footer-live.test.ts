@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   agentStreamCards,
   channels,
+  clearStandbyStreamCard,
   finishAgentStreamCard,
   sessionModelLabel,
   tickStreamCardFooters,
@@ -28,6 +29,7 @@ const BASE_MS = Date.parse("2026-11-17T07:31:28Z")
 
 const RUNNING = "<font color='turquoise'>运行中…</font>"
 const INTERRUPTED = "<font color='orange'>已中断</font>"
+const STANDBY = "<font color='green'>保活中 · 回复不新开请求</font>"
 
 const updates: El[] = []
 const sender = {
@@ -363,5 +365,80 @@ describe("孤儿卡收口：把停在「运行中…」的页脚改成「已中�
     expect(r).toEqual({ ok: true })
     expect(sender.closeStreamingCard).not.toHaveBeenCalled()
     expect(sender.replaceCardElement).not.toHaveBeenCalled()
+  })
+})
+
+describe("单次请求连续对话：收口时 run 还活着，页脚写「保活中」，之后撤掉", () => {
+  afterEach(async () => { await clearStandbyStreamCard(SESSION) })
+
+  const finishStandby = async (cardId = CARD) => {
+    seedCard({ cardId })
+    advance(12)
+    await finishAgentStreamCard(SESSION, reply("好了"), ch, cardId, MODEL, false, true)
+  }
+
+  it("收口页脚：模型 · 保活中（绿色）· 耗时 · 完成时间", async () => {
+    await finishStandby()
+    expect(lastFooter()).toBe(`${MODEL} · ${STANDBY} · 耗时 12s · ${clock(BASE_MS + 12_000)}`)
+  })
+
+  it("撤掉：只改写页脚这一个元素，改回正常完成的样子；不重画整卡，sequence 比收口时更大", async () => {
+    await finishStandby()
+    const updateSeq = sender.updateStreamingCard.mock.calls.at(-1)![2] as number
+    updates.length = 0
+
+    await clearStandbyStreamCard(SESSION)
+
+    expect(sender.replaceCardElement).toHaveBeenCalledTimes(1)
+    const [cardId, elementId, element, seq] = sender.replaceCardElement.mock.calls[0]
+    expect(cardId).toBe(CARD)
+    expect(elementId).toBe("turn_footer")
+    expect(element).toMatchObject({ tag: "column_set", element_id: "turn_footer" })
+    expect(element.columns).toHaveLength(1) // 收口后的页脚没有停止按钮
+    expect(element.columns[0].elements).toEqual([
+      { tag: "markdown", content: `${MODEL} · 耗时 12s · ${clock(BASE_MS + 12_000)}`, text_size: "notation" },
+    ])
+    expect(seq).toBeGreaterThan(updateSeq)
+    expect(updates).toHaveLength(0)
+  })
+
+  it("撤过一次就不再撤", async () => {
+    await finishStandby()
+    await clearStandbyStreamCard(SESSION)
+    await clearStandbyStreamCard(SESSION)
+    expect(sender.replaceCardElement).toHaveBeenCalledTimes(1)
+  })
+
+  it("没有保活中的卡（没带 standby 的收口，或根本没收过口）：什么都不做", async () => {
+    seedCard()
+    await finishAgentStreamCard(SESSION, reply("好了"), ch, CARD, MODEL)
+    await clearStandbyStreamCard(SESSION)
+    expect(sender.replaceCardElement).not.toHaveBeenCalled()
+  })
+
+  it("被中断的收口：只写已中断，不写保活中", async () => {
+    seedCard()
+    advance(12)
+    await finishAgentStreamCard(SESSION, reply("做到一半"), ch, CARD, MODEL, true, true)
+    expect(lastFooter()).toBe(`${MODEL} · ${INTERRUPTED} · 耗时 12s · ${clock(BASE_MS + 12_000)}`)
+  })
+
+  it("会话里又有一张新卡也标保活中：上一张没撤掉的先撤，保活中至多一张", async () => {
+    await finishStandby("card_first")
+    await finishStandby("card_second")
+    await flush()
+
+    expect(sender.replaceCardElement).toHaveBeenCalledTimes(1)
+    expect(sender.replaceCardElement.mock.calls[0][0]).toBe("card_first")
+  })
+
+  it("撤掉没成功（卡上没有页脚元素，比如挂着未答的问题）：不抛错，之后也不再重试", async () => {
+    await finishStandby()
+    sender.replaceCardElement.mockResolvedValue(false)
+
+    await expect(clearStandbyStreamCard(SESSION)).resolves.toBeUndefined()
+    await clearStandbyStreamCard(SESSION)
+
+    expect(sender.replaceCardElement).toHaveBeenCalledTimes(1)
   })
 })

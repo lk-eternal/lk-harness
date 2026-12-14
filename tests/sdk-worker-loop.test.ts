@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   appendMirrorTurns: vi.fn(),
   replyTexts: vi.fn(),
   rollover: vi.fn(),
+  standbyOff: vi.fn(),
   log: vi.fn(),
 }))
 
@@ -50,7 +51,7 @@ vi.mock("../electron/prompt-assembler", () => ({
 }))
 vi.mock("../electron/carryover", () => ({ appendMirrorTurns: mocks.appendMirrorTurns, replyTexts: mocks.replyTexts }))
 vi.mock("../electron/ui-logger", () => ({ pushUiLog: mocks.log }))
-vi.mock("../electron/stream-card", () => ({ rebaseUnensuredQueue: vi.fn() }))
+vi.mock("../electron/stream-card", () => ({ rebaseUnensuredQueue: vi.fn(), postStandbyOff: mocks.standbyOff }))
 vi.mock("../electron/session-retention", () => ({
   rolloverSessionLedgerIfNeeded: mocks.rollover,
 }))
@@ -454,5 +455,45 @@ describe("收尾", () => {
     expect(mocks.onSdkWorkerFinished.mock.calls[0][2]).toMatchObject({ replyToMessageId: "m2" })
     // 第一轮已经收过口，第二轮没有：m2 不确认，留给重投
     expect(mocks.markMessagesProcessed.mock.calls.map((c) => (c[2] as Array<{ messageId: string }>).map((m) => m.messageId))).toEqual([["m1"]])
+  })
+})
+
+describe("回复页脚的「保活中」", () => {
+  it("连续模式：第二轮开始（开卡之前）撤一次，run 结束再撤一次，都带会话号", async () => {
+    firstMessage()
+    blockingPollScript([
+      { messages: [{ text: "第二条", messageId: "m2" }] },
+      { messages: [], reason: "end" },
+    ])
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      const url = waitUrlOf(prompt)
+      session.loop!.hideCall("c1")
+      await curl(url)
+      session.loop!.hideCall("c2")
+      await curl(url)
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-standby")
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.standbyOff).toHaveBeenCalledTimes(2))
+
+    expect(mocks.standbyOff.mock.calls.map((c) => c[0])).toEqual(["s-loop-standby", "s-loop-standby"])
+    // 第二轮：先撤上一张卡的「保活中」，再给新一轮开卡
+    expect(mocks.standbyOff.mock.invocationCallOrder[0]).toBeLessThan(mocks.openStream.mock.invocationCallOrder[0])
+    await stopSdkWorker("s-loop-standby")
+  })
+
+  it("不是连续模式的 run：回合本来就是一轮一个 run，没有「保活中」，不通知", async () => {
+    firstMessage()
+    blockingPollScript([])
+    mocks.executeSdkTurn.mockImplementationOnce(async () => ({ ok: true }))
+    const session = fakeSession("s-plain-standby")
+
+    start(session, { singleRun: false })
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1))
+
+    expect(mocks.standbyOff).not.toHaveBeenCalled()
+    await stopSdkWorker("s-plain-standby")
   })
 })

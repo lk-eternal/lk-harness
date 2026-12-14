@@ -27,6 +27,7 @@ import type { InterruptTurnResult } from "./agent-engine/types"
 import { WORKER_IDLE_EXIT_MS } from "../src/shared/poll-protocol.js"
 import { createLoopRun, type LoopRun, type LoopTurn } from "./sdk-loop-run"
 import { registerLoopWait, type LoopWaitRegistration } from "./loop-wait-server"
+import { postStandbyOff } from "./stream-card"
 import { buildLoopProtocolBlock, buildLoopWaitCommand } from "../src/shared/loop-protocol.js"
 
 export type SdkWorkerPhase = "listening" | "processing" | "stopping"
@@ -274,6 +275,8 @@ async function endLoopTurn(state: WorkerState, turn: LoopTurn<HostPromptDelivery
 async function beginLoopTurn(state: WorkerState, fresh: PollMessage[]): Promise<{ text: string; delivery: HostPromptDelivery | undefined }> {
   const { session } = state
   const { sessionKey } = session
+  // 上一轮的卡收口时页脚标了「保活中」：新一轮开始了，它不再是等回复的那一张
+  void postStandbyOff(sessionKey)
   openStreamForSdkTurn(session)
   state.phase = "processing"
   state.inTurn = true
@@ -461,6 +464,8 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
           unseenTurn = loop.undelivered()
           openTurn = loop.close()
           opened.reg.dispose()
+          // run 结束了，没人在等下一条：回复页脚上的「保活中」要撤掉，用户再回复会新开一个 run
+          void postStandbyOff(sessionKey)
           state.loop = undefined
           session.loop = undefined
           inFlight = openTurn?.messages ?? []

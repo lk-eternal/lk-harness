@@ -62,6 +62,11 @@ export interface AppChatAssistantItem extends AppChatItemBase {
   modelLabel?: string;
   /** 回合没跑完就被收口（用户停止、切模型、重置、应用退出、worker 异常结束） */
   interrupted?: boolean;
+  /**
+   * 单次请求连续对话里收口时 run 还活着在等下一条：页脚标「保活中」，用户接着回复会并进这个 run、不新开请求。
+   * 下一轮开始或 run 结束时撤掉，所以只有会话里最新的一条回复会有；重启后一律清掉
+   */
+  standby?: boolean;
 }
 
 /** send_text 等独立文本消息 */
