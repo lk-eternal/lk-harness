@@ -319,8 +319,8 @@ describe("回合控制器", () => {
     expect(loop.inTurn).toBe(true) // 这一轮还开着，由 run 结束时的常规收尾处理
   })
 
-  describe("这一轮以正文回复收尾才收口", () => {
-    it("最后一段不是正文回复：先不收口、不去领消息，返回 no-reply；这一轮仍开着", async () => {
+  describe("这一轮发过回复才收口", () => {
+    it("没有发回复：先不收口、不去领消息，返回 no-reply；这一轮仍开着", async () => {
       const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), turnEndsWithReply: vi.fn(() => false) })
       const loop = createLoopRun(deps)
       loop.begin(firstTurn)
@@ -330,10 +330,10 @@ describe("回合控制器", () => {
       expect(deps.endTurn).not.toHaveBeenCalled()
       expect(deps.poll).not.toHaveBeenCalled()
       expect(loop.inTurn).toBe(true)
-      expect(loop.waiting).toBe(false) // 模型补的正文还要进这一轮的卡
+      expect(loop.waiting).toBe(false) // 模型补发的回复还要进这一轮的卡
     })
 
-    it("模型补了正文再来等：照常收口，领新消息", async () => {
+    it("模型补发了回复再来等：照常收口，领新消息", async () => {
       const turnEndsWithReply = vi.fn().mockReturnValueOnce(false).mockReturnValue(true)
       const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), turnEndsWithReply })
       const loop = createLoopRun(deps)
@@ -344,7 +344,7 @@ describe("回合控制器", () => {
       expect(deps.endTurn).toHaveBeenCalledTimes(1)
     })
 
-    it("每轮只提醒一次：提醒后还是没有正文，照常收口，并记一条 WARN", async () => {
+    it("每轮只提醒一次：提醒后还是没发回复，照常收口，并记一条 WARN", async () => {
       const log = vi.fn()
       const deps = makeDeps({ poll: scriptedPoll([{ messages: [msg("m2")] }]), turnEndsWithReply: vi.fn(() => false), log })
       const loop = createLoopRun(deps)
@@ -353,7 +353,7 @@ describe("回合控制器", () => {
       expect((await loop.wait(new AbortController().signal)).kind).toBe("no-reply")
       expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
       expect(deps.endTurn).toHaveBeenCalledTimes(1)
-      expect(log).toHaveBeenCalledWith("WARN", expect.stringContaining("仍然没有正文回复"))
+      expect(log).toHaveBeenCalledWith("WARN", expect.stringContaining("仍然没有发回复"))
     })
 
     it("新的一轮重新有一次提醒的机会", async () => {

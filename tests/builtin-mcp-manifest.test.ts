@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { registerAgentOutboundTools } from "../src/daemon.js"
+import { registerAgentOutboundTools, registerLoopReplyTool } from "../src/daemon.js"
 import { registerProjectAgentTools } from "../src/server-project.js"
 import { registerAdminTools } from "../src/server-admin.js"
 import { registerScheduleTools, type ScheduleApi } from "../src/server-schedule.js"
@@ -64,6 +64,26 @@ describe("builtin manifest 与代码注册一致（单一真相锁死）", () =>
   it("memory 端点 == manifest 会话记忆组（记忆 3 个 + 历史 2 个）", () => {
     expect(namesOf(registerMemory)).toEqual(groupNames("lk-harness-memory"))
     expect(groupNames("lk-harness-memory")).toEqual(["history_read", "history_search", "memory_delete", "memory_read", "memory_save"])
+  })
+
+  it("loop 端点 == manifest 连续对话组（只有 send_reply），不混进 interactive 通用组", () => {
+    expect(namesOf(registerLoopReplyTool as Register)).toEqual(groupNames("lk-harness-loop"))
+    expect(groupNames("lk-harness-loop")).toEqual(["send_reply"])
+    expect(groupNames("lk-harness")).not.toContain("send_reply")
+  })
+
+  it("send_reply 的说明交代清楚：只有它发的用户才看得到、每条消息至少一次、可分几次、图片文件仍用别的工具", () => {
+    const s = new McpServer({ name: "t", version: "0" })
+    registerLoopReplyTool(s)
+    const tool = (s as any)._registeredTools.send_reply
+    expect(tool.description).toContain("只看得到这个工具发出的内容")
+    expect(tool.description).toContain("每处理完一条消息调用一次")
+    expect(tool.description).toContain("可以分几次调用")
+    expect(tool.description).toContain("send_image")
+    expect(tool.description).toContain("send_question")
+    const shape = tool.inputSchema?.shape ?? tool.inputSchema?._def?.shape?.() ?? {}
+    expect(shape.text?.description).toContain("回复正文")
+    expect(shape.message_id?.description).toContain("回复模式")
   })
 
   it("history_search / history_read 的说明交代清楚：只能查本会话、只作资料、先搜再按序号读", () => {

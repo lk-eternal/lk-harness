@@ -5,6 +5,7 @@ import {
   LOOP_MESSAGES_MARK,
   LOOP_NO_REPLY_MARK,
   LOOP_REPLY_REMINDER,
+  LOOP_REPLY_TOOL,
   LOOP_TIMEOUT_MARK,
   LOOP_WAIT_CAP_MS,
   LOOP_WAIT_PATH,
@@ -12,7 +13,9 @@ import {
   buildLoopWaitCommand,
   formatLoopWaitResponse,
   isLoopWaitInvocation,
+  loopReplyOfToolCall,
 } from "../src/shared/loop-protocol"
+import { LOOP_MCP_KEY } from "../src/shared/harness-mcp-store"
 
 describe("等待命令", () => {
   it("Windows 用 curl.exe（PowerShell 里 curl 是 Invoke-WebRequest 的别名），其余用 curl", () => {
@@ -66,6 +69,55 @@ describe("提示词", () => {
     expect(block).toContain("只对本次有效")
     expect(block).toContain("已经失效")
   })
+
+  it("说明回复只能用发回复工具：点名 MCP 和工具，正文、思考里的字用户看不到，没什么说的也发一句，结论改用它发", () => {
+    expect(block).toContain(LOOP_MCP_KEY)
+    expect(block).toContain(LOOP_REPLY_TOOL)
+    expect(block).toContain("一个字都看不到")
+    expect(block).toContain("已处理")
+    expect(block).toContain("send_question")
+  })
+
+  it("发回复排在等待命令之前：先发回复，再去等", () => {
+    expect(block.indexOf(LOOP_REPLY_TOOL)).toBeLessThan(block.indexOf(command))
+  })
+})
+
+describe("识别发回复调用", () => {
+  const sent = (text: unknown, extra: Record<string, unknown> = {}) => ({
+    status: "completed",
+    args: { providerIdentifier: LOOP_MCP_KEY, toolName: LOOP_REPLY_TOOL, args: { text } },
+    result: { status: "success", value: { content: [{ text: { text: "回复已发送" } }], isError: false } },
+    ...extra,
+  })
+
+  it("发成功的发回复调用：返回发出去的正文（去掉首尾空白）", () => {
+    expect(loopReplyOfToolCall(sent("  已处理\n"))).toBe("已处理")
+  })
+
+  it("还在执行（running）的不算：这时用户还没收到", () => {
+    expect(loopReplyOfToolCall(sent("在途", { status: "running" }))).toBeUndefined()
+    expect(loopReplyOfToolCall(sent("出错", { status: "error" }))).toBeUndefined()
+  })
+
+  it("工具返回了错误（发送失败）：不算发过", () => {
+    expect(loopReplyOfToolCall(sent("没发出去", { result: { status: "success", value: { isError: true, content: [] } } }))).toBeUndefined()
+    expect(loopReplyOfToolCall(sent("没发出去", { result: { status: "error" } }))).toBeUndefined()
+  })
+
+  it("结束事件没带结果也算成功（status 已经是 completed）", () => {
+    expect(loopReplyOfToolCall(sent("好的", { result: undefined }))).toBe("好的")
+  })
+
+  it("别的 MCP、别的工具、没有正文、参数不对，都不算", () => {
+    expect(loopReplyOfToolCall({ status: "completed", args: { providerIdentifier: "lk-harness", toolName: LOOP_REPLY_TOOL, args: { text: "x" } } })).toBeUndefined()
+    expect(loopReplyOfToolCall({ status: "completed", args: { providerIdentifier: LOOP_MCP_KEY, toolName: "send_image", args: { text: "x" } } })).toBeUndefined()
+    expect(loopReplyOfToolCall(sent(""))).toBeUndefined()
+    expect(loopReplyOfToolCall(sent("   "))).toBeUndefined()
+    expect(loopReplyOfToolCall(sent(42))).toBeUndefined()
+    expect(loopReplyOfToolCall({ status: "completed" })).toBeUndefined()
+    expect(loopReplyOfToolCall({ status: "completed", args: "send_reply" })).toBeUndefined()
+  })
 })
 
 describe("响应正文", () => {
@@ -89,11 +141,12 @@ describe("响应正文", () => {
     expect(out).toContain("不要输出任何文字")
   })
 
-  it("没有正文回复：说清楚思考里的内容用户看不到，要写成正文，写完再等", () => {
+  it("没有发回复：说清楚正文、思考里的内容用户看不到，要调用发回复工具，发完再等", () => {
     const out = formatLoopWaitResponse({ kind: "no-reply" })
     expect(out.split("\n")[0]).toBe(LOOP_NO_REPLY_MARK)
-    expect(out).toContain("用户看不到")
-    expect(out).toContain("写成正文")
+    expect(out).toContain("没有调用 send_reply")
+    expect(out).toContain("都看不到")
+    expect(out).toContain(LOOP_MCP_KEY)
     expect(out).toContain("再运行同一条命令")
   })
 

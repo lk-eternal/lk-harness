@@ -13,7 +13,7 @@ import { resolveSessionChatName } from "./session-chat-name"
 import { boundedCall, createTimeoutMessage, hedgedCall, resumeTimeoutMessage } from "./bounded-call"
 import { SdkAppendStore } from "./sdk-append-store"
 import type { LoopEventView } from "./sdk-loop-run"
-import { isLoopWaitInvocation } from "../src/shared/loop-protocol.js"
+import { isLoopWaitInvocation, loopReplyOfToolCall } from "../src/shared/loop-protocol.js"
 import { resolveDaemonPortForPrompt } from "./prompt-assembler"
 import { buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
 import type { VisitorLimits } from "../src/shared/visitor-limits.js"
@@ -29,7 +29,6 @@ import {
   buildStreamPayload,
   enqueueReply,
   enqueueThinking,
-  endsWithReply,
   enqueueTool,
   flushStreamCard,
   isFeishuChannel,
@@ -120,6 +119,8 @@ export interface SdkSessionAgent extends StreamCardHost {
   visitor?: VisitorLimits
   /** 单次请求连续对话：当前 run 的回合控制器（只露事件流要看的那一块）；没开这个模式或 run 不在连续模式 = undefined */
   loop?: LoopEventView
+  /** 单次请求连续对话：这一轮用发回复工具发给用户的内容（调用 id → 正文）。每轮开始时清空；没有 = 这一轮没发过回复 */
+  turnReplies?: Map<string, string>
 }
 
 const sdkSessions = new Map<string, SdkSessionAgent>()
@@ -631,6 +632,8 @@ function shouldSuspendStreamCard(session: SdkSessionAgent, status: string): bool
 
 /** 宿主 worker 回合开始：打开流式卡（新建或复用未收口的） */
 export function openStreamForSdkTurn(session: SdkSessionAgent): void {
+  // 发回复的记录按轮算，和有没有流式卡无关（微信没有卡，也要判断这一轮回复过没有）
+  session.turnReplies = undefined
   if (!shouldUseFeishuStreamAgg(session.sessionKey, session.chatType)) return
   if (!session.streamAgg || session.streamAgg.finished) {
     session.streamAgg = newStreamAgg(true)
@@ -763,6 +766,13 @@ function handleSdkEvent(session: SdkSessionAgent, event: SDKMessage): void {
         if (loop.isCallHidden(event.call_id)) {
           if (event.status === "running") pushUiLog("SDK", "INFO", `[${session.sessionKey}] [loop] 等待下一条消息`)
           break
+        }
+        // 发回复工具发成功了：记下这一轮发给用户的内容（宿主据此判断这一轮有没有回复，镜像也取它）；同一次调用重复到达只记一份
+        const reply = loopReplyOfToolCall(event)
+        if (reply !== undefined) {
+          const replies = (session.turnReplies ??= new Map())
+          if (!replies.has(event.call_id)) pushUiLog("SDK", "INFO", `[${session.sessionKey}] [loop] 这一轮已发回复（${reply.length} 字）`)
+          replies.set(event.call_id, reply)
         }
       }
       noteOutput()
@@ -1086,9 +1096,12 @@ export async function finishInterruptedTurn(session: SdkSessionAgent): Promise<v
   await sealStreamCardForStop(session)
 }
 
-/** 这一轮的卡最后一段是不是正文回复；没有流式卡（微信、定时任务）的会话判断不了，按是 */
+/**
+ * 这一轮有没有用发回复工具把回复发给用户：没有（回复写进了正文、思考里，或根本没回复），用户就什么都没收到。
+ * 只认工具发出去的：正文、思考能不能被用户看到取决于模型把它归到哪一类，宿主分不出来。
+ */
 export function sdkLoopTurnEndsWithReply(session: SdkSessionAgent): boolean {
-  return !session.streamAgg || endsWithReply(session.streamAgg)
+  return (session.turnReplies?.size ?? 0) > 0
 }
 
 /**
@@ -1254,7 +1267,8 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
     const mcpEndpoint: HarnessMcpEndpoint = chatType === "task" ? "task" : visitor ? "visitor" : "interactive"
     // 项目工具硬切：仅项目会话额外挂载 lk-harness-project，其余会话无 project_*
     const includeProject = chatType === "project" || !!projectIdFromSessionKey(sessionKey)
-    const mcpServers = buildSdkMcpServers(sdkPort, includeAdmin, mcpEndpoint, includeProject, sessionKey, visitor?.mcpAllow) as Record<string, McpServerConfig>
+    // 发回复工具只给开着单次请求连续对话的会话（别的会话回复照常写成正文）
+    const mcpServers = buildSdkMcpServers(sdkPort, includeAdmin, mcpEndpoint, includeProject, sessionKey, visitor?.mcpAllow, singleRun) as Record<string, McpServerConfig>
     // tools 不随 Agent 持久化：Create 和 Resume 都用同一份选项，限制才不会在续聊时丢掉
     const agentBaseOpts = { apiKey, model: modelSelection, local: localOptions, mcpServers, ...(visitor ? { tools: visitor.sdkTools } : {}) }
     if (visitor) pushUiLog("SDK", "INFO", `[${sessionKey}] 访客档：工具=${visitor.sdkTools.join("/")}，用户 MCP=${visitor.mcpAllow.join("/") || "无"}，Skill=${visitor.skillAllow.join("/") || "无"}`)

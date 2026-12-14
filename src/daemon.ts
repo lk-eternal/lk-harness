@@ -151,6 +151,7 @@ import {
   decodeInvokerSessionKey,
   parseClientRequestTimeoutMs,
 } from "./shared/harness-mcp-store.js";
+import { LOOP_REPLY_TOOL } from "./shared/loop-protocol.js";
 import {
   initHarnessRuleStore,
   listHarnessRules,
@@ -5372,6 +5373,38 @@ function registerQuestionOutboundTool(s: McpServer): void {
   );
 }
 
+/**
+ * 单次请求连续对话里发回复：用户只看得到这个工具发出的内容（协议见 shared/loop-protocol）。
+ * 走和其他出站正文同一条 /api/send-text：飞书并进当前回合卡，应用内并进回合卡当前位置，微信发一条文本。
+ * 失败带 isError 返回：宿主靠它认出「这次没发出去」，不算这一轮发过回复。
+ */
+export function registerLoopReplyTool(s: McpServer): void {
+  s.tool(
+    LOOP_REPLY_TOOL,
+    [
+      "发出你对用户的回复（Markdown）。连续对话里用户只看得到这个工具发出的内容，你写在正文、思考里的文字他看不到。",
+      "每处理完一条消息调用一次，把结论、分析发出去；没什么要说的，也发一句简短的「已处理」。可以分几次调用，每次追加一段。发完再去等下一条消息。",
+      "图片、文件、选择题仍然用 send_image、send_file、send_question。",
+    ].join(""),
+    {
+      text: z.string().min(1).describe("回复正文（Markdown）"),
+      message_id: z.string().optional().describe("要回复的消息 ID（取自用户消息 <message> 标签的 id 属性）；传入后以回复模式发送"),
+    },
+    async ({ text, message_id }) => {
+      try {
+        const routeKey = resolveSendSessionKeyForMcp();
+        if (!routeKey) return { isError: true, content: [{ type: "text" as const, text: MCP_SEND_NO_ROUTE }] };
+        const r = await httpJson<{ ok: boolean; error?: string }>(localDaemonUrl("/api/send-text"), { text, message_id, session_key: routeKey, invoker_session_key: getMcpInvokerSessionKey() });
+        if (!r?.ok) return { isError: true, content: [{ type: "text" as const, text: `[send_failed] ${r?.error?.trim() || "回复发送失败"}` }] };
+        return { content: [{ type: "text" as const, text: "回复已发送" }] };
+      } catch (e: any) {
+        log("ERROR", `${LOOP_REPLY_TOOL} 异常: ${e?.message ?? e}`);
+        return { isError: true, content: [{ type: "text" as const, text: `[error] ${e?.message ?? "unknown error"}` }] };
+      }
+    },
+  );
+}
+
 function createTaskMcpServer(): McpServer {
   const s = new McpServer({ name: "lk-harness-task", version: PKG_VERSION, description: `独立定时任务会话 – 含 ${TASK_RESULT_TOOL} / 媒体 / 提问` });
   registerAgentOutboundTools(s, { taskResult: true });
@@ -5409,6 +5442,13 @@ function createMemoryMcpServer(): McpServer {
   return s;
 }
 
+/** 单次请求连续对话的会话才挂载（见 buildBuiltinMcpServers）：发回复 */
+function createLoopMcpServer(): McpServer {
+  const s = new McpServer({ name: "lk-harness-loop", version: PKG_VERSION, description: "连续对话 – 发回复（用户只看得到它发出的内容）" });
+  registerLoopReplyTool(s);
+  return s;
+}
+
 /** 项目会话模式：仅项目工具 */
 function createProjectMcpServer(): McpServer {
   const s = new McpServer({ name: "lk-harness-project", version: PKG_VERSION, description: "项目工具 – 仅项目会话" });
@@ -5430,15 +5470,17 @@ function startHttpServer(): Promise<number> {
       const method = req.method;
 
       try {
-        if (pathname === "/mcp-task" || pathname === "/mcp-admin" || pathname === "/mcp-interactive" || pathname === "/mcp-visitor" || pathname === "/mcp-project" || pathname === "/mcp-schedule" || pathname === "/mcp-memory") {
+        if (pathname === "/mcp-task" || pathname === "/mcp-admin" || pathname === "/mcp-interactive" || pathname === "/mcp-visitor" || pathname === "/mcp-project" || pathname === "/mcp-schedule" || pathname === "/mcp-memory" || pathname === "/mcp-loop") {
           const isTask = pathname === "/mcp-task";
-          // 访客会话的内置端点只有提问和撤回提问：和交互端点一样算「会话在用 MCP」
+          // 访客会话的内置端点只有提问和撤回提问、连续对话的端点只有发回复：和交互端点一样算「会话在用 MCP」
           const isVisitor = pathname === "/mcp-visitor";
-          const isInteractive = pathname === "/mcp-interactive" || isVisitor;
+          const isLoop = pathname === "/mcp-loop";
+          const isInteractive = pathname === "/mcp-interactive" || isVisitor || isLoop;
           const isProject = pathname === "/mcp-project";
           const isSchedule = pathname === "/mcp-schedule";
           const isMemory = pathname === "/mcp-memory";
           const srv = isVisitor ? createVisitorMcpServer()
+            : isLoop ? createLoopMcpServer()
             : isInteractive ? createInteractiveMcpServer()
             : isTask ? createTaskMcpServer()
             : isProject ? createProjectMcpServer()
@@ -5452,7 +5494,7 @@ function startHttpServer(): Promise<number> {
             if (isTask || isInteractive) activeMcpConnections = Math.max(0, activeMcpConnections - 1);
           });
           await srv.connect(transport);
-          const invokerSk = (pathname === "/mcp-admin" || pathname === "/mcp-interactive" || isVisitor || pathname === "/mcp-task" || isSchedule || isMemory)
+          const invokerSk = (pathname === "/mcp-admin" || pathname === "/mcp-interactive" || isVisitor || isLoop || pathname === "/mcp-task" || isSchedule || isMemory)
             ? decodeInvokerSessionKey(req.headers[INVOKER_SESSION_KEY_HEADER.toLowerCase()] as string | undefined)
             : undefined;
           const clientTimeoutMs = parseClientRequestTimeoutMs(req.headers[CLIENT_REQUEST_TIMEOUT_HEADER.toLowerCase()] as string | undefined);

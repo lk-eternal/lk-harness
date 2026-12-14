@@ -69,6 +69,7 @@ interface FakeSession {
   protocolHash?: string
   ledgerRollover?: boolean
   loop?: { hideCall(id: string): void; noteOutput(): void; waiting: boolean; inTurn: boolean }
+  turnReplies?: Map<string, string>
 }
 
 function fakeSession(sessionKey: string, cancel?: () => void): FakeSession {
@@ -274,7 +275,53 @@ describe("一个 run 里连续处理多条消息", () => {
     expect(isSdkWorkerActive("s-loop-rollover")).toBe(false)
   })
 
-  it("回复写进了思考：第一次执行等待命令拿到 no-reply，这一轮没收口（不封卡、不确认）；补了正文再等才收口", async () => {
+  it("这一轮发过回复：镜像记发回复工具发出去的内容（用户看到的），不记卡里的正文", async () => {
+    firstMessage()
+    blockingPollScript([{ messages: [], reason: "end" }])
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      session.loop!.hideCall("c1")
+      await curl(waitUrlOf(prompt))
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-sent")
+    session.turnReplies = new Map([["r1", "先说结论"], ["r2", "再补一句"]])
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.appendMirrorTurns).toHaveBeenCalledTimes(1))
+
+    expect(mocks.appendMirrorTurns.mock.calls[0][1]).toEqual([
+      { role: "user", text: "第一条" },
+      { role: "assistant", text: "先说结论\n\n再补一句" },
+    ])
+    expect(mocks.replyTexts).not.toHaveBeenCalled()
+    await stopSdkWorker("s-loop-sent")
+  })
+
+  it("没发过回复（提醒后仍然没发）：镜像退回卡里的正文，不丢内容", async () => {
+    firstMessage()
+    blockingPollScript([{ messages: [], reason: "end" }])
+    mocks.endsWithReply.mockReturnValue(false)
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      const url = waitUrlOf(prompt)
+      session.loop!.hideCall("c1")
+      await curl(url) // no-reply
+      session.loop!.hideCall("c2")
+      await curl(url) // 提醒过一次，照常收口
+      return { ok: true }
+    })
+    const session = fakeSession("s-loop-unsent")
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.appendMirrorTurns).toHaveBeenCalledTimes(1))
+
+    expect(mocks.appendMirrorTurns.mock.calls[0][1]).toEqual([
+      { role: "user", text: "第一条" },
+      { role: "assistant", text: "回复" },
+    ])
+    await stopSdkWorker("s-loop-unsent")
+  })
+
+  it("没有发回复：第一次执行等待命令拿到 no-reply，这一轮没收口（不封卡、不确认）；补发了回复再等才收口", async () => {
     firstMessage()
     blockingPollScript([{ messages: [], reason: "end" }])
     mocks.endsWithReply.mockReturnValueOnce(false).mockReturnValue(true)
@@ -285,7 +332,7 @@ describe("一个 run 里连续处理多条消息", () => {
       session.loop!.hideCall("c1")
       outputs.push(await curl(url))
       closedAfterFirst = mocks.settle.mock.calls.length + mocks.markMessagesProcessed.mock.calls.length
-      session.loop!.hideCall("c2") // 模型补了正文，又来等
+      session.loop!.hideCall("c2") // 模型补发了回复，又来等
       outputs.push(await curl(url))
       return { ok: true }
     })

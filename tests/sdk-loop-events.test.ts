@@ -70,7 +70,8 @@ import {
   type SdkSessionAgent,
 } from "../electron/agent-sdk"
 import { createLoopRun } from "../electron/sdk-loop-run"
-import { buildLoopWaitCommand } from "../src/shared/loop-protocol"
+import { LOOP_REPLY_TOOL, buildLoopWaitCommand } from "../src/shared/loop-protocol"
+import { LOOP_MCP_KEY } from "../src/shared/harness-mcp-store"
 import { initSessionModelStore } from "../src/shared/session-model-store"
 
 function fakeRun() {
@@ -103,6 +104,14 @@ const tool = (callId: string, name: string, status: "running" | "completed", arg
   ({ type: "tool_call", call_id: callId, name, status, ...(args !== undefined ? { args } : {}) })
 const text = (t: string) => ({ type: "assistant", message: { content: [{ type: "text", text: t }] } })
 const status = (s: string) => ({ type: "status", status: s })
+/** 发回复工具的调用事件：running 带参数，completed 带参数和结果（和真实事件一样） */
+const replyCall = (callId: string, replyText: string, result: unknown = { status: "success", value: { content: [], isError: false } }) => {
+  const args = { providerIdentifier: LOOP_MCP_KEY, toolName: LOOP_REPLY_TOOL, args: { text: replyText } }
+  return [
+    { type: "tool_call", call_id: callId, name: "mcp", status: "running", args },
+    { type: "tool_call", call_id: callId, name: "mcp", status: "completed", args, result },
+  ]
+}
 
 let seq = 0
 let session: SdkSessionAgent
@@ -276,7 +285,7 @@ describe("模型有没有输出，和回合收尾时「最近回复」的更新"
   })
 })
 
-describe("这一轮是不是以正文回复收尾（sdkLoopTurnEndsWithReply）", () => {
+describe("这一轮有没有用发回复工具回复（sdkLoopTurnEndsWithReply）", () => {
   /** 把事件喂给事件流，停在等待命令的调用上（run 还在继续），然后看这一轮的卡 */
   async function untilWaitCall(events: unknown[]) {
     const loop = attachLoop()
@@ -295,38 +304,81 @@ describe("这一轮是不是以正文回复收尾（sdkLoopTurnEndsWithReply）"
     await turn
   }
 
-  it("干完活，最后一段是正文：有结论", async () => {
-    const { fr, turn } = await untilWaitCall([tool("c1", "shell", "running", { command: "npm test" }), tool("c1", "shell", "completed"), text("测试通过")])
+  it("干完活，用发回复工具发了结论：有回复", async () => {
+    const { fr, turn } = await untilWaitCall([tool("c1", "shell", "running", { command: "npm test" }), tool("c1", "shell", "completed"), ...replyCall("r1", "测试通过")])
     expect(sdkLoopTurnEndsWithReply(session)).toBe(true)
+    expect([...session.turnReplies!.values()]).toEqual(["测试通过"])
     await finish(fr, turn)
   })
 
-  it("回复写进了思考（正文之后又是工具和思考）：没有结论，前面那句过渡话不算", async () => {
+  it("回复写在正文或思考里、没调用工具：没有回复，写得再完整也不算", async () => {
     const { fr, turn } = await untilWaitCall([
-      text("接下来写提测说明"),
       tool("c1", "edit", "running", { path: "notes.md" }),
       tool("c1", "edit", "completed"),
+      text("测试通过，已提测"),
       { type: "thinking", text: "MR 已建好并通知测试，dev 还没生效" },
     ])
     expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
     await finish(fr, turn)
   })
 
-  it("最后一段是工具：没有结论", async () => {
-    const withTool = await untilWaitCall([text("先查一下"), tool("c1", "shell", "running", { command: "git log" })])
-    expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
-    await finish(withTool.fr, withTool.turn)
-  })
-
-  it("这一轮什么都没写：没有结论", async () => {
+  it("这一轮什么都没写：没有回复", async () => {
     const { fr, turn } = await untilWaitCall([])
     expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
     await finish(fr, turn)
   })
 
-  it("没有流式卡的会话（微信、定时任务）判断不了：按有结论，不拦收口", async () => {
-    session.streamAgg = null
+  it("发回复工具还在执行（只有 running）或返回了错误：用户没收到，不算发过", async () => {
+    const running = await untilWaitCall([replyCall("r1", "在途")[0]])
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
+    await finish(running.fr, running.turn)
+  })
+
+  it("发送失败（工具返回 isError）：不算发过", async () => {
+    const { fr, turn } = await untilWaitCall(replyCall("r1", "没发出去", { status: "success", value: { isError: true, content: [] } }))
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
+    await finish(fr, turn)
+  })
+
+  it("分几次发：每次一份，按发出顺序都留着；同一次调用的事件重复到达只算一份", async () => {
+    const { fr, turn } = await untilWaitCall([...replyCall("r1", "先说结论"), ...replyCall("r1", "先说结论"), tool("c1", "shell", "running", { command: "ls" }), ...replyCall("r2", "再补一句")])
+    expect([...session.turnReplies!.values()]).toEqual(["先说结论", "再补一句"])
+    await finish(fr, turn)
+  })
+
+  it("发回复的调用和别的工具调用一样进卡，不会被当成等待命令藏起来", async () => {
+    const { fr, turn } = await untilWaitCall(replyCall("r1", "好的"))
+    expect(toolsInCard()).toContain("r1")
+    await finish(fr, turn)
+  })
+
+  it("新的一轮开始（openStreamForSdkTurn）：上一轮发过的回复清掉，不带到这一轮", async () => {
+    const { fr, turn } = await untilWaitCall(replyCall("r1", "上一轮的回复"))
     expect(sdkLoopTurnEndsWithReply(session)).toBe(true)
+    await finish(fr, turn)
+    await settleSdkLoopTurn(session)
+    openStreamForSdkTurn(session)
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
+  })
+
+  it("没有流式卡的会话（微信）也能判断：发过回复就是有", async () => {
+    session.streamAgg = null
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(false)
+    session.turnReplies = new Map([["r1", "好的"]])
+    expect(sdkLoopTurnEndsWithReply(session)).toBe(true)
+  })
+
+  it("没有连续模式（session.loop 为空）：发回复的调用不记，和普通工具一样", async () => {
+    const fr = fakeRun()
+    agent.send.mockResolvedValueOnce(fr.run)
+    const turn = executeSdkTurn(session, "第一条")
+    await vi.waitFor(() => expect(agent.send).toHaveBeenCalled())
+    for (const e of replyCall("r1", "好的")) fr.push(e)
+    fr.push(status("FINISHED"))
+    fr.end("finished")
+    await turn
+    expect(session.turnReplies).toBeUndefined()
+    expect(toolsInCard()).toContain("r1")
   })
 })
 
@@ -362,7 +414,7 @@ describe("一轮收口和下一轮开卡", () => {
 
   it("收口后模型等下一条期间的输出不进卡、不发卡请求；下一轮开始（openStreamForSdkTurn）才开一张新卡", async () => {
     const { loop, fr, turn } = await runningTurn()
-    fr.push(text("第一轮回复"))
+    for (const e of replyCall("r1", "第一轮回复")) fr.push(e)
     fr.push(tool("c-wait", "shell", "running", { command: WAIT_COMMAND }))
     await vi.waitFor(() => expect(loop.isCallHidden("c-wait")).toBe(true))
     // 控制器收口：先让它进入「等待」，再封卡（和 worker 里 endTurn 之后进入等待的顺序一致）
@@ -401,7 +453,7 @@ describe("一轮收口和下一轮开卡", () => {
 
   it("run 结束时模型还在等：没有多余的卡请求（上一轮的卡早就封了）", async () => {
     const { loop, fr, turn } = await runningTurn()
-    fr.push(text("第一轮回复"))
+    for (const e of replyCall("r1", "第一轮回复")) fr.push(e)
     fr.push(tool("c-wait", "shell", "running", { command: WAIT_COMMAND }))
     await vi.waitFor(() => expect(loop.isCallHidden("c-wait")).toBe(true))
     await settleSdkLoopTurn(session)

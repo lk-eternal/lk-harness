@@ -19,8 +19,9 @@ export const ADMIN_MCP_KEY = "lk-harness-admin"
 export const PROJECT_MCP_KEY = "lk-harness-project"
 export const SCHEDULE_MCP_KEY = "lk-harness-schedule"
 export const MEMORY_MCP_KEY = "lk-harness-memory"
+export const LOOP_MCP_KEY = "lk-harness-loop"
 
-const RESERVED = new Set([CLAW_MCP_KEY, ADMIN_MCP_KEY, PROJECT_MCP_KEY, SCHEDULE_MCP_KEY, MEMORY_MCP_KEY])
+const RESERVED = new Set([CLAW_MCP_KEY, ADMIN_MCP_KEY, PROJECT_MCP_KEY, SCHEDULE_MCP_KEY, MEMORY_MCP_KEY, LOOP_MCP_KEY])
 
 let userDataRoot = ""
 
@@ -212,6 +213,14 @@ export function shouldMountMemoryMcp(o: { endpoint: HarnessMcpEndpoint; sessionK
 }
 
 /**
+ * 发回复工具是否挂载：只有开着「单次请求连续对话」的交互会话才有。
+ * 其他会话的回复照常写成正文，不该看到这个工具；回复发给调用者所在的会话，没有调用者身份就不挂。
+ */
+export function shouldMountLoopMcp(o: { endpoint: HarnessMcpEndpoint; sessionKey?: string; singleRun?: boolean }): boolean {
+  return o.singleRun === true && o.endpoint === "interactive" && !!o.sessionKey?.trim()
+}
+
+/**
  * 内置 MCP 认「调用者是哪个会话」靠的请求头。
  * HTTP 头只能放 Latin-1 字符，而会话键里的目录可以是中文（如 `::D:\workspace\排查`），原样放进去客户端会直接拒发，
  * 所以放进头里的是 encodeURIComponent 之后的值，daemon 读到后再还原。两端都经过下面这一对函数，不要各写各的。
@@ -246,6 +255,7 @@ export function buildBuiltinMcpServers(
   endpoint: HarnessMcpEndpoint = "interactive",
   includeProject = false,
   invokerSessionKey?: string,
+  singleRun = false,
 ): Record<string, Record<string, unknown>> {
   const servers: Record<string, Record<string, unknown>> = {}
   if (port) {
@@ -267,6 +277,9 @@ export function buildBuiltinMcpServers(
     if (shouldMountMemoryMcp({ endpoint, sessionKey: sk })) {
       servers[MEMORY_MCP_KEY] = { url: `${base}/mcp-memory`, ...invokerHeaders }
     }
+    if (shouldMountLoopMcp({ endpoint, sessionKey: sk, singleRun })) {
+      servers[LOOP_MCP_KEY] = { url: `${base}/mcp-loop`, ...invokerHeaders }
+    }
   }
   return servers
 }
@@ -282,8 +295,9 @@ export function buildSdkMcpServers(
   includeProject = false,
   invokerSessionKey?: string,
   userMcpAllow?: readonly string[],
+  singleRun = false,
 ): Record<string, Record<string, unknown>> {
   const user = listEnabledHarnessMcpConfigs()
   const picked = userMcpAllow ? filterUserMcp(user, { mcpAllow: [...userMcpAllow] }) : user
-  return { ...buildBuiltinMcpServers(port, includeAdmin, endpoint, includeProject, invokerSessionKey), ...picked }
+  return { ...buildBuiltinMcpServers(port, includeAdmin, endpoint, includeProject, invokerSessionKey, singleRun), ...picked }
 }

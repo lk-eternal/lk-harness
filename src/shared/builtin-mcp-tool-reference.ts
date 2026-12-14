@@ -118,6 +118,16 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
       notes: "过长的正文会截断；before、after 都给 0 时只读一条，给长回复的全文。",
     },
   },
+  "lk-harness-loop": {
+    send_reply: {
+      summary: "发出对用户的回复（Markdown）。开着「单次请求连续对话」的会话里，用户只看得到这个工具发出的内容，AI 写在正文、思考里的文字看不到。",
+      params: [
+        { name: "text", required: true, type: "string", description: "回复正文（Markdown）" },
+        { name: "message_id", type: "string", description: "回复某条消息时传入其 message_id" },
+      ],
+      notes: "每处理完一条消息调用一次；没什么要说的也发一句简短的「已处理」；可以分几次调用，每次追加一段。AI 这一轮没调用它，应用会提醒一次让它补发。图片、文件、选择题仍用 send_image、send_file、send_question。",
+    },
+  },
   "lk-harness-project": {
     project_register_artifact: {
       summary: "登记项目最近产物（只写元数据）。",

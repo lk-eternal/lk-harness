@@ -64,6 +64,14 @@ export function getBuiltinMcpManifest(): BuiltinMcpGroup[] {
       ]),
     },
     {
+      key: "lk-harness-loop",
+      title: "LK Harness 连续对话",
+      scope: "仅开着「单次请求连续对话」的会话可用",
+      tools: withDocs("lk-harness-loop", [
+        { name: "send_reply", description: "发出对用户的回复；连续对话里用户只看得到它发出的内容。" },
+      ]),
+    },
+    {
       key: "lk-harness-project",
       title: "LK Harness 项目工具",
       scope: "仅项目会话可用",

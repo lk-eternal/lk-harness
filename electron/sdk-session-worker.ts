@@ -195,10 +195,23 @@ async function pollForWorkerTurn(
   return hostBlockingPoll(sessionKey, abort)
 }
 
-/** 镜像：用户原文 + 引用 + 助手正文（搬运统一源；失败不阻断） */
-function recordMirror(sessionKey: string, messages: PollMessage[], segments: { type?: string; text?: string }[]): void {
+/** 这一轮用发回复工具发给用户的内容（按发出顺序）；没开连续对话或没发过 = 空 */
+function sentRepliesOf(session: SdkSessionAgent): string[] {
+  return [...(session.turnReplies?.values() ?? [])]
+}
+
+/**
+ * 镜像：用户原文 + 引用 + 助手正文（搬运统一源；失败不阻断）。
+ * 连续对话里用户看到的是发回复工具发出的内容：发过就记它，没发过才取卡里的正文
+ */
+function recordMirror(
+  sessionKey: string,
+  messages: PollMessage[],
+  segments: { type?: string; text?: string }[],
+  sentReplies: readonly string[] = [],
+): void {
   try {
-    const at = replyTexts(segments).join("\n\n").trim()
+    const at = (sentReplies.length ? sentReplies.join("\n\n") : replyTexts(segments).join("\n\n")).trim()
     appendMirrorTurns(sessionKey, [
       ...mirrorUserTurns(messages),
       ...(at ? [{ role: "assistant" as const, text: at }] : []),
@@ -246,7 +259,7 @@ async function endLoopTurn(state: WorkerState, turn: LoopTurn<HostPromptDelivery
   const segments = await settleSdkLoopTurn(session)
   // 宿主提示词已经随这一轮交给了模型
   if (turn.delivery) session.protocolHash = turn.delivery.hash
-  recordMirror(sessionKey, turn.messages, segments)
+  recordMirror(sessionKey, turn.messages, segments, sentRepliesOf(session))
   // 回复已经出站：不更新的话，接下来的阻塞 poll 会把这批消息当黑洞重投
   try { await hostTouchSessionReply(sessionKey) } catch { /* best-effort */ }
   await markMessagesProcessed(session, sessionKey, turn.messages)
@@ -489,7 +502,7 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
       }
 
       // 镜像：用户原文 + 引用 + 助手正文（连续模式下，已经在等待命令里收过口的轮不在这里重复记）
-      if (turnMessages.length > 0) recordMirror(sessionKey, turnMessages, session.streamAgg?.segments ?? [])
+      if (turnMessages.length > 0) recordMirror(sessionKey, turnMessages, session.streamAgg?.segments ?? [], sentRepliesOf(session))
 
       if (interrupted) {
         pushUiLog("SDK", "INFO", `[${sessionKey}] 回合被「立即发送」打断，Agent 不退出，去领排队的消息`)
