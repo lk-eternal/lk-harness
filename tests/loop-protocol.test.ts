@@ -78,6 +78,13 @@ describe("提示词", () => {
     expect(block).toContain("send_question")
   })
 
+  it("说明系统提示「重复调用」是误报：忽略，继续等，只有 end / error 才收尾", () => {
+    expect(block).toContain("重复调用")
+    expect(block).toContain("误报")
+    expect(block).toContain("不要因此停下")
+    expect(block).toContain(`只有第一行是 \`${LOOP_END_MARK}\` 或 \`${LOOP_ERROR_MARK}\` 才收尾`)
+  })
+
   it("发回复排在等待命令之前：先发回复，再去等", () => {
     expect(block.indexOf(LOOP_REPLY_TOOL)).toBeLessThan(block.indexOf(command))
   })
@@ -141,6 +148,13 @@ describe("响应正文", () => {
     expect(out).toContain("不要输出任何文字")
   })
 
+  it("超时：提醒「重复调用」的系统提示是误报，不要因此收尾", () => {
+    const out = formatLoopWaitResponse({ kind: "timeout" })
+    expect(out).toContain("重复调用")
+    expect(out).toContain("误报")
+    expect(out).toContain("不要因此停下")
+  })
+
   it("没有发回复：说清楚正文、思考里的内容用户看不到，要调用发回复工具，发完再等", () => {
     const out = formatLoopWaitResponse({ kind: "no-reply" })
     expect(out.split("\n")[0]).toBe(LOOP_NO_REPLY_MARK)
@@ -178,8 +192,7 @@ describe("响应正文", () => {
 })
 
 describe("单次等待上限", () => {
-  it("小于已知跑通过的 25 分钟", () => {
-    expect(LOOP_WAIT_CAP_MS).toBeLessThan(25 * 60 * 1000)
-    expect(LOOP_WAIT_CAP_MS).toBeGreaterThan(0)
+  it("25 分钟：和 Cursor Claw 在用的值一致，单次等待越长，被判「重复调用」的机会越少", () => {
+    expect(LOOP_WAIT_CAP_MS).toBe(25 * 60 * 1000)
   })
 })
