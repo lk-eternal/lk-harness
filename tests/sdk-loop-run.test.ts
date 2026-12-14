@@ -25,7 +25,7 @@ function makeDeps(overrides: Partial<LoopRunDeps<string>> & { poll: LoopRunDeps<
 } {
   return {
     freshOf: vi.fn(async (m: PollMessage[]) => m),
-    endTurn: vi.fn(async () => ({ rollover: false })),
+    endTurn: vi.fn(async () => undefined),
     beginTurn: vi.fn(async (fresh: PollMessage[]) => ({ text: `提示词:${fresh.map((m) => m.messageId).join(",")}`, delivery: undefined })),
     turnEndsWithReply: vi.fn(() => true),
     eventDrainMs: 0,
@@ -154,19 +154,6 @@ describe("回合控制器", () => {
     expect(r).toEqual({ kind: "messages", text: "提示词:m9" })
     expect(loop.exitReason).toBeUndefined()
     expect(deps.beginTurn).toHaveBeenCalledTimes(1)
-  })
-
-  it("账本该滚动：收口后告诉模型结束，并记下原因，不再去领消息", async () => {
-    const deps = makeDeps({
-      poll: scriptedPoll([{ messages: [msg("m2")] }]),
-      endTurn: vi.fn(async () => ({ rollover: true })),
-    })
-    const loop = createLoopRun(deps)
-    loop.begin(firstTurn)
-    const r = await loop.wait(new AbortController().signal)
-    expect(r.kind).toBe("end")
-    expect(loop.exitReason).toBe("rollover")
-    expect(deps.poll).not.toHaveBeenCalled()
   })
 
   it("收口出错不拦着：照样去等下一条", async () => {

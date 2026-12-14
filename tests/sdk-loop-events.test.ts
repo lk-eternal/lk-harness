@@ -151,7 +151,7 @@ function attachLoop() {
   const loop = createLoopRun({
     poll: () => new Promise(() => undefined),
     freshOf: async (m) => m,
-    endTurn: async () => ({ rollover: false }),
+    endTurn: async () => undefined,
     beginTurn: async () => ({ text: "", delivery: undefined }),
     turnEndsWithReply: () => sdkLoopTurnEndsWithReply(session),
     eventDrainMs: 0,

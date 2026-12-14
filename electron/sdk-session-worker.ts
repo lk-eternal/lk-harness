@@ -254,7 +254,7 @@ async function freshMessagesOf(session: SdkSessionAgent, messages: PollMessage[]
 }
 
 /** 模型回来等下一条了：这一轮正常收口 */
-async function endLoopTurn(state: WorkerState, turn: LoopTurn<HostPromptDelivery>): Promise<{ rollover: boolean }> {
+async function endLoopTurn(state: WorkerState, turn: LoopTurn<HostPromptDelivery>): Promise<void> {
   const { session } = state
   const { sessionKey } = session
   const segments = await settleSdkLoopTurn(session)
@@ -268,7 +268,6 @@ async function endLoopTurn(state: WorkerState, turn: LoopTurn<HostPromptDelivery
   state.phase = "listening"
   noteAgentActivity()
   pushUiLog("SDK", "INFO", `[${sessionKey}] [loop] 一轮收口（${turn.messages.length} 条消息），等下一条`)
-  return { rollover: await rolloverLedgerIfNeeded(session) }
 }
 
 /** 领到新消息：开卡、拼这一轮的提示词（宿主提示词变了才带，信封照常） */
@@ -517,8 +516,8 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
 
       if (turnMessages.length > 0) await markMessagesProcessed(session, sessionKey, turnMessages)
 
-      // 连续模式下账本滚动可能已经在某一轮收口时处理过（ledgerRollover 已置位）
-      if (session.ledgerRollover || await rolloverLedgerIfNeeded(session)) break
+      // 账本只在 run 之间滚动：连续对话的 run 还活着时，它用的账本不能动
+      if (await rolloverLedgerIfNeeded(session)) break
 
       if (!state.persistentPoll) {
         pushUiLog("SDK", "INFO", `[${sessionKey}] 按需唤醒模式，回合结束退出 worker`)

@@ -254,14 +254,22 @@ describe("一个 run 里连续处理多条消息", () => {
     await stopSdkWorker("s-loop-seen")
   })
 
-  it("账本该滚动：这一轮收口后告诉模型结束，run 结束后 worker 退出，不再监听", async () => {
+  it("账本超限也不在 run 里滚动：每一轮收口都不碰账本、照常领下一条，run 结束后才检查，滚动后 worker 退出", async () => {
     firstMessage()
-    blockingPollScript([{ messages: [{ text: "第二条", messageId: "m2" }] }])
+    blockingPollScript([
+      { messages: [{ text: "第二条", messageId: "m2" }] },
+      { messages: [], reason: "end" },
+    ])
     mocks.rollover.mockResolvedValue(true)
-    let output = ""
+    const outputs: string[] = []
+    let rolloverCallsInRun = -1
     mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      const url = waitUrlOf(prompt)
       session.loop!.hideCall("c1")
-      output = await curl(waitUrlOf(prompt))
+      outputs.push(await curl(url))
+      session.loop!.hideCall("c2")
+      outputs.push(await curl(url))
+      rolloverCallsInRun = mocks.rollover.mock.calls.length
       return { ok: true }
     })
     const session = fakeSession("s-loop-rollover")
@@ -269,9 +277,13 @@ describe("一个 run 里连续处理多条消息", () => {
     start(session)
     await vi.waitFor(() => expect(mocks.onSdkWorkerFinished).toHaveBeenCalledTimes(1))
 
-    expect(output.split("\n")[0]).toBe(LOOP_END_MARK)
+    expect(outputs[0].split("\n")[0]).toBe(LOOP_MESSAGES_MARK) // 第一轮收口后账本超限，run 照样往下走
+    expect(outputs[0]).toContain("turn:m2")
+    expect(outputs[1].split("\n")[0]).toBe(LOOP_END_MARK) // 这次结束是 daemon 说的，不是因为滚动
+    expect(rolloverCallsInRun).toBe(0) // run 还活着的时候一次都没检查
+    expect(mocks.rollover).toHaveBeenCalledTimes(1) // run 结束后检查一次
     expect(session.ledgerRollover).toBe(true)
-    expect(mocks.hostBlockingPoll).not.toHaveBeenCalled() // 没有再去领消息
+    expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(2) // 只有两次等待命令领消息，run 结束后不再监听
     expect(mocks.onSdkWorkerFinished.mock.calls[0][1]).toBe(false) // 不算异常
     expect(isSdkWorkerActive("s-loop-rollover")).toBe(false)
   })

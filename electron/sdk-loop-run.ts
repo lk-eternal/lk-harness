@@ -8,7 +8,7 @@ import { LOOP_WAIT_CAP_MS, type LoopWaitResult } from "../src/shared/loop-protoc
  * 这里不碰任何 Electron / SDK 细节：领消息、收口、开轮都由调用方注入，方便单测。
  */
 
-export type LoopExitReason = "rollover" | "daemon-end" | "poll-failed" | "begin-failed"
+export type LoopExitReason = "daemon-end" | "poll-failed" | "begin-failed"
 
 /** 一轮：这一批消息，以及随这一轮交给模型的宿主提示词（收口时用来记指纹） */
 export interface LoopTurn<D = unknown> {
@@ -23,8 +23,8 @@ export interface LoopRunDeps<D = unknown> {
   poll(signal: AbortSignal): Promise<HostPollResult>
   /** 过滤掉不可投递的和已处理过的（重投）；全是旧消息时负责认领掉，返回空数组 */
   freshOf(messages: PollMessage[]): Promise<PollMessage[]>
-  /** 模型回来等下一条了：收口还开着的这一轮（封卡、镜像、确认消息、账本滚动检查）。rollover=true 表示这个 run 该收尾了 */
-  endTurn(turn: LoopTurn<D>): Promise<{ rollover: boolean }>
+  /** 模型回来等下一条了：收口还开着的这一轮（封卡、镜像、确认消息）。run 还活着，它用的账本不能在这里动 */
+  endTurn(turn: LoopTurn<D>): Promise<void>
   /** 领到新消息：开卡、拼这一轮的提示词（命令输出正文） */
   beginTurn(fresh: PollMessage[]): Promise<{ text: string; delivery: D | undefined }>
   /** 这一轮有没有用发回复工具把回复发给用户：没有（回复写进了正文、思考，或根本没回复），用户就什么都没收到 */
@@ -74,7 +74,6 @@ export interface LoopRun<D = unknown> {
 export type LoopEventView = Pick<LoopRun, "waiting" | "inTurn" | "hideCall" | "isCallHidden" | "noteOutput" | "undelivered">
 
 const END_TEXT: Record<LoopExitReason, string> = {
-  rollover: "对话记录已滚动到新账本，本次连续对话到此结束",
   "daemon-end": "后台通知本会话无需继续等待",
   "poll-failed": "",
   "begin-failed": "",
@@ -141,15 +140,13 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
       if (!concluded) log("WARN", "提醒后这一轮仍然没有发回复，照常收口")
       const finished = open
       open = null
-      let rollover = false
       try {
-        rollover = (await deps.endTurn(finished)).rollover
+        await deps.endTurn(finished)
       } catch (e: unknown) {
         // 收口是尽力而为：出错不能让模型等不到下一条
         log("WARN", `一轮收口出错（继续等下一条）: ${e instanceof Error ? e.message : String(e)}`)
       }
       lastActiveAt = now()
-      if (rollover) return leave("rollover")
     }
 
     waiting = true
