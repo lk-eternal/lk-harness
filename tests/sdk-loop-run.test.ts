@@ -83,7 +83,7 @@ describe("回合控制器", () => {
     const loop = createLoopRun(deps)
     loop.begin(firstTurn)
     const result = await loop.wait(new AbortController().signal)
-    expect(result).toEqual({ kind: "timeout" })
+    expect(result).toEqual({ kind: "timeout", count: 1, waitedMs: 12 * 60_000 })
     expect(deps.poll).toHaveBeenCalledTimes(3) // 4 + 8 分钟没到 10 分钟之前一直续挂，第三次（12 分钟）到点
     expect(deps.beginTurn).not.toHaveBeenCalled()
     expect(loop.waiting).toBe(true)
@@ -98,9 +98,32 @@ describe("回合控制器", () => {
     })
     const loop = createLoopRun(deps)
     loop.begin(firstTurn)
-    expect(await loop.wait(new AbortController().signal)).toEqual({ kind: "timeout" })
+    expect(await loop.wait(new AbortController().signal)).toMatchObject({ kind: "timeout" })
     expect(await loop.wait(new AbortController().signal)).toMatchObject({ kind: "messages" })
     expect(deps.endTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it("timeout 带上这一段安静里的第几次、已等多久，每次都不一样；新的一轮收口后重新计", async () => {
+    let t = 0
+    let polls = 0
+    const deps = makeDeps({
+      poll: vi.fn(async () => {
+        t += 4 * 60_000
+        polls++
+        return polls === 7 ? { messages: [msg("m2")] } : { messages: [], reason: "timeout" as const }
+      }),
+      now: () => t,
+      waitCapMs: 10 * 60_000,
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const signal = new AbortController().signal
+
+    expect(await loop.wait(signal)).toEqual({ kind: "timeout", count: 1, waitedMs: 12 * 60_000 })
+    expect(await loop.wait(signal)).toEqual({ kind: "timeout", count: 2, waitedMs: 24 * 60_000 })
+    expect(await loop.wait(signal)).toMatchObject({ kind: "messages" })
+    // m2 这一轮收口后，新的一段安静从头计
+    expect(await loop.wait(signal)).toEqual({ kind: "timeout", count: 1, waitedMs: 12 * 60_000 })
   })
 
   it("全是已处理过的重投：不开新一轮，继续等", async () => {
@@ -129,7 +152,7 @@ describe("回合控制器", () => {
     loop.begin(firstTurn)
     // 一天 = 144 次十分钟（每次等待最多 3 次 4 分钟的空返回）；这里连来 150 次，每次都只是 timeout
     for (let i = 0; i < 150; i++) {
-      expect(await loop.wait(new AbortController().signal)).toEqual({ kind: "timeout" })
+      expect(await loop.wait(new AbortController().signal)).toMatchObject({ kind: "timeout", count: i + 1 })
     }
     expect(t).toBeGreaterThan(24 * 60 * 60_000)
     expect(loop.exitReason).toBeUndefined()

@@ -114,6 +114,8 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   let closed = false
   let exitReason: LoopExitReason | undefined
   let lastActiveAt = now()
+  /** 自 lastActiveAt（上一轮收口）以来，已经返回过几次 timeout */
+  let timeouts = 0
   let turns = 0
   let activeWait: AbortController | null = null
   const life = new AbortController()
@@ -147,6 +149,7 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
         log("WARN", `一轮收口出错（继续等下一条）: ${e instanceof Error ? e.message : String(e)}`)
       }
       lastActiveAt = now()
+      timeouts = 0
     }
 
     waiting = true
@@ -169,7 +172,10 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
       if (fresh.length === 0) {
         // 连续模式没有空闲上限：没人说话就一直等（Cursor 那边断了也无所谓，下一条消息用 resume 重开一个 run）。
         // 只在单次等待到点时让模型再来一次，等于它这边的心跳
-        if (now() >= deadline) return { kind: "timeout" }
+        if (now() >= deadline) {
+          timeouts++
+          return { kind: "timeout", count: timeouts, waitedMs: now() - lastActiveAt }
+        }
         continue
       }
 

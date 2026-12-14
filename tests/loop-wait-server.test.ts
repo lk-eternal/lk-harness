@@ -21,14 +21,14 @@ describe("单次请求的等待接口", () => {
   })
 
   it("timeout / end 同理", async () => {
-    const t = await registerLoopWait(async () => ({ kind: "timeout" }))
+    const t = await registerLoopWait(async () => ({ kind: "timeout", count: 1, waitedMs: 0 }))
     expect((await (await fetch(url(t.port, t.token))).text()).split("\n")[0]).toBe(LOOP_TIMEOUT_MARK)
     const e = await registerLoopWait(async () => ({ kind: "end", reason: "收尾" }))
     expect((await (await fetch(url(e.port, e.token))).text()).split("\n")[0]).toBe(LOOP_END_MARK)
   })
 
   it("口令不对、已注销：200 + error 标记，不是 404（模型读正文，不读状态码）", async () => {
-    const reg = await registerLoopWait(async () => ({ kind: "timeout" }))
+    const reg = await registerLoopWait(async () => ({ kind: "timeout", count: 1, waitedMs: 0 }))
     const bad = await fetch(url(reg.port, "nope"))
     expect(bad.status).toBe(200)
     expect((await bad.text()).split("\n")[0]).toBe(LOOP_ERROR_MARK)
@@ -46,7 +46,7 @@ describe("单次请求的等待接口", () => {
   })
 
   it("别的路径和方法一律不理", async () => {
-    const reg = await registerLoopWait(async () => ({ kind: "timeout" }))
+    const reg = await registerLoopWait(async () => ({ kind: "timeout", count: 1, waitedMs: 0 }))
     expect((await fetch(`http://127.0.0.1:${reg.port}/other?token=${reg.token}`)).status).toBe(404)
     expect((await fetch(url(reg.port, reg.token), { method: "POST" })).status).toBe(404)
   })
@@ -80,7 +80,7 @@ describe("单次请求的等待接口", () => {
   })
 
   it("可以挂很久再返回（不会被默认的请求超时掐掉）", async () => {
-    const reg = await registerLoopWait(() => new Promise((resolve) => setTimeout(() => resolve({ kind: "timeout" }), 300)))
+    const reg = await registerLoopWait(() => new Promise((resolve) => setTimeout(() => resolve({ kind: "timeout", count: 1, waitedMs: 0 }), 300)))
     const started = Date.now()
     const body = await (await fetch(url(reg.port, reg.token))).text()
     expect(Date.now() - started).toBeGreaterThanOrEqual(250)

@@ -16,6 +16,7 @@ import {
   loopReplyOfToolCall,
 } from "../src/shared/loop-protocol"
 import { LOOP_MCP_KEY } from "../src/shared/harness-mcp-store"
+import { POLL_BLOCK_TIMEOUT_MS } from "../src/shared/poll-protocol"
 
 describe("等待命令", () => {
   it("Windows 用 curl.exe（PowerShell 里 curl 是 Invoke-WebRequest 的别名），其余用 curl", () => {
@@ -78,10 +79,11 @@ describe("提示词", () => {
     expect(block).toContain("send_question")
   })
 
-  it("说明系统提示「重复调用」是误报：忽略，继续等，只有 end / error 才收尾", () => {
-    expect(block).toContain("重复调用")
-    expect(block).toContain("误报")
+  it("引 Cursor 提醒的原话，说清它对等待命令不适用、停下的后果，只有 end / error 才收尾", () => {
+    expect(block).toContain("Your messages have been flagged as looping")
+    expect(block).toContain("不适用")
     expect(block).toContain("不要因此停下")
+    expect(block).toContain("新开一次请求")
     expect(block).toContain(`只有第一行是 \`${LOOP_END_MARK}\` 或 \`${LOOP_ERROR_MARK}\` 才收尾`)
   })
 
@@ -141,18 +143,26 @@ describe("响应正文", () => {
     expect(LOOP_REPLY_REMINDER).toContain("不要结束本回合")
   })
 
+  const timeout = (count: number, minutes: number) => formatLoopWaitResponse({ kind: "timeout", count, waitedMs: minutes * 60_000 })
+
   it("超时：让模型立即再等，且不要输出", () => {
-    const out = formatLoopWaitResponse({ kind: "timeout" })
+    const out = timeout(1, 24)
     expect(out.split("\n")[0]).toBe(LOOP_TIMEOUT_MARK)
     expect(out).toContain("立即再运行同一条命令")
     expect(out).toContain("不要输出任何文字")
   })
 
-  it("超时：提醒「重复调用」的系统提示是误报，不要因此收尾", () => {
-    const out = formatLoopWaitResponse({ kind: "timeout" })
-    expect(out).toContain("重复调用")
-    expect(out).toContain("误报")
+  it("超时：带上第几次、已经等了多久，每次的正文都不一样", () => {
+    expect(timeout(3, 72)).toContain("这是第 3 次等待超时，已经等了 72 分钟")
+    expect(new Set([timeout(1, 24), timeout(2, 48), timeout(3, 72)]).size).toBe(3)
+  })
+
+  it("超时：引 Cursor「重复调用」提醒的原话，说它对等待命令不适用，不要因此收尾", () => {
+    const out = timeout(2, 48)
+    expect(out).toContain("Your messages have been flagged as looping")
+    expect(out).toContain("不适用")
     expect(out).toContain("不要因此停下")
+    expect(out).toContain("新开一次请求")
   })
 
   it("没有发回复：说清楚正文、思考里的内容用户看不到，要调用发回复工具，发完再等", () => {
@@ -182,7 +192,7 @@ describe("响应正文", () => {
   it("每种响应的第一行互不相同，模型和宿主都靠它区分", () => {
     const firstLines = [
       formatLoopWaitResponse({ kind: "messages", text: "x" }),
-      formatLoopWaitResponse({ kind: "timeout" }),
+      formatLoopWaitResponse({ kind: "timeout", count: 1, waitedMs: 0 }),
       formatLoopWaitResponse({ kind: "no-reply" }),
       formatLoopWaitResponse({ kind: "end" }),
       formatLoopWaitResponse({ kind: "error", reason: "y" }),
@@ -192,7 +202,8 @@ describe("响应正文", () => {
 })
 
 describe("单次等待上限", () => {
-  it("25 分钟：和 Cursor Claw 在用的值一致，单次等待越长，被判「重复调用」的机会越少", () => {
-    expect(LOOP_WAIT_CAP_MS).toBe(25 * 60 * 1000)
+  it("24 分钟：等待按 4 分钟一段检查，取整数倍实际就是这个值；最接近 Cursor Claw 的 25 分钟", () => {
+    expect(LOOP_WAIT_CAP_MS).toBe(24 * 60 * 1000)
+    expect(LOOP_WAIT_CAP_MS % POLL_BLOCK_TIMEOUT_MS).toBe(0)
   })
 })
