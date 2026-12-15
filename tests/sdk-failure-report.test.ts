@@ -72,17 +72,56 @@ describe("失败类别决定重试节奏", () => {
     expect(second).toBeLessThanOrEqual(10_000)
   })
 
-  it.each(["network", "other", undefined] as const)("%s：不退避，立即重试", (kind) => {
-    onSdkWorkerFinished(KEY, true, { kind, errorDetail: "x" })
+  it.each(["network", "other", undefined] as const)("%s：第一次立即重试，连着失败才退避（10s → 30s）", (kind) => {
     onSdkWorkerFinished(KEY, true, { kind, errorDetail: "x" })
     expect(sdkFailCooldownRemaining(KEY)).toBe(0)
+
+    onSdkWorkerFinished(KEY, true, { kind, errorDetail: "x" })
+    const second = sdkFailCooldownRemaining(KEY)
+    expect(second).toBeGreaterThan(9_000)
+    expect(second).toBeLessThanOrEqual(10_000)
+
+    onSdkWorkerFinished(KEY, true, { kind, errorDetail: "x" })
+    const third = sdkFailCooldownRemaining(KEY)
+    expect(third).toBeGreaterThan(29_000)
+    expect(third).toBeLessThanOrEqual(30_000)
   })
 
-  it("最近一次失败的类别说了算：从 Key 无效变成网络问题，退避随之解除", () => {
-    onSdkWorkerFinished(KEY, true, { kind: "auth", errorDetail: "x" })
-    expect(sdkFailCooldownRemaining(KEY)).toBeGreaterThan(0)
+  it("region：出口地区被拒，第一次失败就要等（10s），之后继续拉开", () => {
+    onSdkWorkerFinished(KEY, true, { kind: "region", errorDetail: "x" })
+    const first = sdkFailCooldownRemaining(KEY)
+    expect(first).toBeGreaterThan(9_000)
+    expect(first).toBeLessThanOrEqual(10_000)
+
+    onSdkWorkerFinished(KEY, true, { kind: "region", errorDetail: "x" })
+    const second = sdkFailCooldownRemaining(KEY)
+    expect(second).toBeGreaterThan(29_000)
+    expect(second).toBeLessThanOrEqual(30_000)
+  })
+
+  it("最近一次失败的类别说了算：Key 无效连失败 4 次后变成网络问题，等待换成网络那一档的第 5 次（2min，不是 Key 无效的 5min）", () => {
+    for (let i = 0; i < 4; i++) onSdkWorkerFinished(KEY, true, { kind: "auth", errorDetail: "x" })
+    expect(sdkFailCooldownRemaining(KEY)).toBeGreaterThan(30_000)
     onSdkWorkerFinished(KEY, true, { kind: "network", errorDetail: "x" })
-    expect(sdkFailCooldownRemaining(KEY)).toBe(0)
+    const wait = sdkFailCooldownRemaining(KEY)
+    expect(wait).toBeGreaterThan(119_000)
+    expect(wait).toBeLessThanOrEqual(120_000)
+  })
+
+  it("隔了很久才又失败：算新的一次故障，不接着上一串的退避往后数", () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date("2026-12-15T10:00:00Z"))
+      onSdkWorkerFinished(KEY, true, { kind: "network", errorDetail: "x" })
+      onSdkWorkerFinished(KEY, true, { kind: "network", errorDetail: "x" })
+      expect(sdkFailCooldownRemaining(KEY)).toBeGreaterThan(0)
+
+      vi.setSystemTime(new Date("2026-12-15T10:30:00Z"))
+      onSdkWorkerFinished(KEY, true, { kind: "network", errorDetail: "x" })
+      expect(sdkFailCooldownRemaining(KEY)).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("正常退出：清掉失败记录，退避和提示限频一起归零", () => {

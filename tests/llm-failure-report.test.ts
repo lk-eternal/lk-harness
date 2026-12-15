@@ -86,9 +86,14 @@ describe("失败类别决定重试节奏", () => {
     expect(second).toBeLessThanOrEqual(10_000)
   })
 
-  it.each(["network", "other", undefined] as const)("%s：不退避，立即重试", (kind) => {
+  it.each(["network", "other", undefined] as const)("%s：第一次失败立即重试，连着失败才退避（10s）", (kind) => {
     onLlmWorkerFinished(KEY, true, { kind, errorDetail: "x" })
     expect(llmFailCooldownRemaining(KEY)).toBe(0)
+
+    onLlmWorkerFinished(KEY, true, { kind, errorDetail: "x" })
+    const second = llmFailCooldownRemaining(KEY)
+    expect(second).toBeGreaterThan(9_000)
+    expect(second).toBeLessThanOrEqual(10_000)
   })
 
   it("正常退出和手动清除：退避与提示限频一起归零", () => {

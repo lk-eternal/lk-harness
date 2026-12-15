@@ -5,12 +5,18 @@ import { redactText } from "../src/shared/redact.js"
  * Agent 一轮失败算哪一类。重试节奏（failureBackoffMs）和给用户的说明（describeAgentFailure）都从这一个分类出发，
  * 两个引擎、两个 worker 不再各写各的正则。
  */
-export type AgentFailureKind = "auth" | "quota" | "network" | "model" | "other"
+export type AgentFailureKind = "auth" | "quota" | "network" | "region" | "model" | "other"
 
 /** 失败后消息怎么走：auto = 调度器会自动重试这批消息；resend = 这批消息已作废，需要用户重发 */
 export type AgentFailureRetry = "auto" | "resend"
 
-/** 连不上服务：瞬时故障，立即重试 */
+/**
+ * Cursor 判定出口 IP 不在支持的地区，报 "Model not available This model provider is not supported in your region"。
+ * 实际是 VPN/代理没生效（刚切换、内核重启、直连漏出去）而不是模型下线，所以单独一类：说明和重试节奏都和「模型不可用」不同。
+ * 这句话是服务端明确给的，优先于网络类的猜测（报错后面常常还附着一串 ECONNRESET 之类的近期网络错误）
+ */
+const REGION_RE = /not supported in your region/i
+/** 连不上服务：瞬时故障，第一次立即重试 */
 const NETWORK_RE = /API key exchange|exchange_user_api_key|fetch failed|unauthenticated|ECONNRESET|socket hang up|GOAWAY|疑似底层网络|timeout|network/i
 /** Key 无效 / 无权限。状态码必须是独立的数字，免得 4013、运行编号里的 403 之类被误判 */
 const AUTH_RE = /api[_ ]key|\b(?:401|403)\b|forbidden/i
@@ -18,6 +24,7 @@ const QUOTA_RE = /quota|rate limit|insufficient/i
 const MODEL_RE = /model .*not (?:found|available)/i
 
 export function classifyAgentFailure(reason: string): AgentFailureKind {
+  if (REGION_RE.test(reason)) return "region"
   if (NETWORK_RE.test(reason)) return "network"
   if (AUTH_RE.test(reason)) return "auth"
   if (QUOTA_RE.test(reason)) return "quota"
@@ -33,17 +40,48 @@ function isPermanentFailure(kind: AgentFailureKind): boolean {
 /** 永久性错误退避阶梯（毫秒）：5s → 10s → 30s → 1min → 5min 封顶 */
 const PERMANENT_FAIL_BACKOFF_MS = [5_000, 10_000, 30_000, 60_000, 300_000]
 
-/** 连续失败第 failCount 次之后要等多久才重试；瞬时故障与未知错误不退避 */
+/**
+ * 瞬时故障（网络断连、未知错误）的阶梯：第一次立即重试，偶发抖动不让用户等；连着失败就逐步拉开，5min 封顶。
+ * 每次重试都会新开一个 run，在 Cursor 上记一次请求；网络真断了的时候立即重试只会把请求白白烧掉
+ * （VPN 切换那阵子，十几分钟里记了十几次请求，大半没干成活）。
+ */
+const TRANSIENT_FAIL_BACKOFF_MS = [0, 10_000, 30_000, 60_000, 120_000, 300_000]
+
+/** 出口地区被拒：几秒内不会自己好（VPN 要重新连上、路由要重新生效），第一次就要等 */
+const REGION_FAIL_BACKOFF_MS = [10_000, 30_000, 60_000, 120_000, 300_000]
+
+/**
+ * 距上次失败超过这么久才又失败，算一次新的故障，不接着上一串往后数：
+ * 一个 run 稳稳跑了十几分钟才断，不该因为一小时前失败过就被罚等。必须比阶梯里最长的等待（5min）久，
+ * 否则封顶那一档永远排不上——等满 5min 再失败会被当成新故障，又从头来一遍。
+ */
+export const FAIL_STREAK_RESET_MS = 10 * 60_000
+
+/** 这次失败是连续第几次：距上次失败太久就从 1 重新数 */
+export function nextFailCount(prevCount: number, lastFailAt: number, now: number): number {
+  return (prevCount > 0 && now - lastFailAt > FAIL_STREAK_RESET_MS ? 0 : prevCount) + 1
+}
+
+function backoffLadder(kind: AgentFailureKind): readonly number[] {
+  if (isPermanentFailure(kind)) return PERMANENT_FAIL_BACKOFF_MS
+  return kind === "region" ? REGION_FAIL_BACKOFF_MS : TRANSIENT_FAIL_BACKOFF_MS
+}
+
+/** 连续失败第 failCount 次之后要等多久才重试：见各阶梯的说明 */
 export function failureBackoffMs(kind: AgentFailureKind, failCount: number): number {
-  if (!isPermanentFailure(kind)) return 0
-  const idx = Math.min(Math.max(failCount, 1) - 1, PERMANENT_FAIL_BACKOFF_MS.length - 1)
-  return PERMANENT_FAIL_BACKOFF_MS[idx]
+  const ladder = backoffLadder(kind)
+  const idx = Math.min(Math.max(failCount, 1) - 1, ladder.length - 1)
+  return ladder[idx]
 }
 
 const FAILURE_COPY: Record<AgentFailureKind, { cause: string; action: string }> = {
   auth: { cause: "Agent 的 API Key 无效或已失效", action: "请到「设置 → Agent」检查并更新 Key" },
   quota: { cause: "模型额度用完了，或请求太频繁被限流", action: "请检查账户额度，或稍等一会儿" },
   network: { cause: "连不上模型服务（网络问题）", action: "请检查网络，或到「设置 → 网络」看看代理配置" },
+  region: {
+    cause: "模型服务认为当前网络出口不在支持的地区（VPN/代理没连上，或刚切换、流量绕开了代理）",
+    action: "请确认 VPN/代理已连上，且模型服务的流量走了代理",
+  },
   model: { cause: "当前模型不可用（可能已下线，或账号没有使用权限）", action: "请发送 /model ls 查看可选模型，再用 /model set <序号> 换一个" },
   other: { cause: "Agent 处理出错了", action: "如果反复出现，请到桌面端日志页导出诊断包" },
 }

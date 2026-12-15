@@ -19,7 +19,7 @@ import { buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harne
 import type { VisitorLimits } from "../src/shared/visitor-limits.js"
 import { getAgentResource, getConfig } from "./config-store"
 import { notifySessionLaunched as notifyDaemonSessionLaunched } from "./daemon-client"
-import { classifyAgentFailure, failureBackoffMs, type AgentFailureKind } from "./agent-failure"
+import { classifyAgentFailure, failureBackoffMs, nextFailCount, type AgentFailureKind } from "./agent-failure"
 import { clearAllFailureNotices, clearFailureNotices, reportAgentFailure } from "./agent-failure-notice"
 import {
   type StreamAgg,
@@ -283,8 +283,10 @@ function recentGlobalErrorHint(withinMs: number): string {
 }
 
 /**
- * 瞬时故障（网络/断连）不退避，立即重试；
- * 鉴权/配额这类永久错误按阶梯退避——否则每轮不到 1s 的重试会把日志刷爆。
+ * 失败后还要等多久才重试（阶梯见 failureBackoffMs）：
+ * 瞬时故障（网络/断连）第一次立即重试，连着失败才逐步拉开；鉴权/配额这类永久错误、出口地区被拒第一次就要等——
+ * 每次重试都是一个新 run，会在 Cursor 上记一次请求，也会把日志刷爆。
+ * 只管调度器自己重投的消息；用户发来的新消息不受它限制（见 _planSessionLaunches）。
  */
 export function sdkFailCooldownRemaining(sessionKey: string): number {
   const st = sdkFailStreak.get(sessionKey)
@@ -385,8 +387,9 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 function scheduleSdkIdle(sessionKey: string, errored: boolean, opts?: { kind?: AgentFailureKind; silent?: boolean }): void {
   if (errored) {
     const st = sdkFailStreak.get(sessionKey) ?? { count: 0, lastFailAt: 0, kind: "other" }
-    st.count += 1
-    st.lastFailAt = Date.now()
+    const now = Date.now()
+    st.count = nextFailCount(st.count, st.lastFailAt, now)
+    st.lastFailAt = now
     st.kind = opts?.kind ?? "other"
     sdkFailStreak.set(sessionKey, st)
     if (!opts?.silent) {
@@ -401,7 +404,7 @@ function scheduleSdkIdle(sessionKey: string, errored: boolean, opts?: { kind?: A
       pushUiLog("SDK", "INFO", `[${sessionKey}] 已恢复（曾连续失败 ${prev.count} 次）`)
     }
   }
-  // 成功失败都立即叫醒调度器；失败无冷却，可立刻再拉起
+  // 成功失败都立即叫醒调度器；失败后能不能马上再拉起由调度器按 sdkFailCooldownRemaining 判断
   sdkIdleHandler?.(sessionKey)
 }
 
@@ -1022,6 +1025,18 @@ function startRunLifecycle(session: SdkSessionAgent, run: Run): Promise<SdkTurnR
   })
 }
 
+/**
+ * 超时放弃的 send 事后还是建出了 run：这一轮早已按失败处理，没人接手它。
+ * 不取消的话它会白跑一段（在 Cursor 上记一次请求），还会成为下一次重发撞上的「残留 active run」——
+ * 实测连着撞过三回：每回 cancel 一个残留 run、重发又挂 30s 超时，下回撞上的残留 run 编号却是新的。
+ */
+function cancelLateRun(sessionKey: string, what: string): (late: Run) => void {
+  return (late) => {
+    pushUiLog("SDK", "WARN", `[${sessionKey}] ${what}超时之后才建出 run ${late.id}，已取消这个晚到的 run`)
+    void late.cancel().catch(() => undefined)
+  }
+}
+
 async function sendSdkPrompt(session: SdkSessionAgent, prompt: string): Promise<Run> {
   const { agent, sessionKey, workspaceDir } = session
   try {
@@ -1034,7 +1049,12 @@ async function sendSdkPrompt(session: SdkSessionAgent, prompt: string): Promise<
     await cancelActiveRun(agent, workspaceDir ?? "", sessionKey)
 
     try {
-      return await withTimeout(agent.send(prompt), FORCE_SEND_TIMEOUT_MS, "send after cancel")
+      return await boundedCall(
+        agent.send(prompt),
+        FORCE_SEND_TIMEOUT_MS,
+        `send after cancel timed out after ${FORCE_SEND_TIMEOUT_MS}ms`,
+        cancelLateRun(sessionKey, "cancel 后重发"),
+      )
     } catch (retryErr: unknown) {
       const retryMsg = retryErr instanceof Error ? retryErr.message : String(retryErr)
       if (!retryMsg.includes("already has active run")) throw retryErr
@@ -1044,10 +1064,11 @@ async function sendSdkPrompt(session: SdkSessionAgent, prompt: string): Promise<
       }
       pushUiLog("SDK", "WARN", `[${sessionKey}] cancel/挂接均失败，force 恢复重发`)
       try {
-        return await withTimeout(
+        return await boundedCall(
           agent.send(prompt, { local: { force: true } }),
           FORCE_SEND_TIMEOUT_MS,
-          "force send",
+          `force send timed out after ${FORCE_SEND_TIMEOUT_MS}ms`,
+          cancelLateRun(sessionKey, "force 重发"),
         )
       } catch (forceErr: unknown) {
         // force 也失败：该 agent 已毒化（残留 active run 标记清不掉）。先把镜像历史搬运，

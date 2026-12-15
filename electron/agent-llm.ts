@@ -3,7 +3,7 @@ import type { AgentSession, AgentSessionEvent } from "@mariozechner/pi-coding-ag
 import { complete, type Model, type Api } from "@mariozechner/pi-ai/compat"
 import { app } from "electron"
 import { readLockFile, httpPost, notifySessionLaunched as notifyDaemonSessionLaunched } from "./daemon-client"
-import { failureBackoffMs, type AgentFailureKind } from "./agent-failure"
+import { failureBackoffMs, nextFailCount, type AgentFailureKind } from "./agent-failure"
 import { clearAllFailureNotices, clearFailureNotices, reportAgentFailure } from "./agent-failure-notice"
 import { broadcastLog, pushUiLog, broadcastSessionStatus } from "./ui-logger"
 import type { ChatType, LaunchMeta } from "./agent-session-types"
@@ -168,8 +168,9 @@ function scheduleLlmIdle(
 ): void {
   if (errored) {
     const st = llmFailStreak.get(sessionKey) ?? { count: 0, lastFailAt: 0, kind: "other" }
-    st.count += 1
-    st.lastFailAt = Date.now()
+    const now = Date.now()
+    st.count = nextFailCount(st.count, st.lastFailAt, now)
+    st.lastFailAt = now
     st.kind = opts?.kind ?? "other"
     llmFailStreak.set(sessionKey, st)
     if (!opts?.silent) {
