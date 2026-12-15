@@ -2,6 +2,15 @@ import * as fs from "node:fs"
 import * as path from "node:path"
 import { writeJsonAtomic, readJsonFile } from "./atomic-json.js"
 import { filterUserMcp } from "./visitor-limits.js"
+import {
+  MCP_OAUTH_KEY_HEADER,
+  MCP_OAUTH_PROXY_PREFIX,
+  deleteOAuthRecord,
+  oauthStateOf,
+  readOAuthRecords,
+  readOrCreateProxyKey,
+  type McpOAuthState,
+} from "./mcp-oauth.js"
 
 export interface HarnessMcpServer {
   name: string
@@ -46,8 +55,12 @@ function storePath(): string {
   return path.join(userDataRoot, "harness-mcp", "servers.json")
 }
 
+function mcpDir(): string {
+  return path.dirname(storePath())
+}
+
 function ensureDir(): void {
-  const dir = path.dirname(storePath())
+  const dir = mcpDir()
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true })
 }
 
@@ -116,6 +129,8 @@ export function deleteHarnessMcpServer(name: string): boolean {
   delete store.servers[name]
   store.order = store.order.filter((n) => n !== name)
   writeStore(store)
+  // 授权记录跟着配置走：删掉后同名新建的服务不会继承旧授权（服务端的 token 没撤销，退出授权才会撤销）
+  try { deleteOAuthRecord(mcpDir(), name) } catch { /* 记录删不掉不影响配置删除 */ }
   return true
 }
 
@@ -299,5 +314,45 @@ export function buildSdkMcpServers(
 ): Record<string, Record<string, unknown>> {
   const user = listEnabledHarnessMcpConfigs()
   const picked = userMcpAllow ? filterUserMcp(user, { mcpAllow: [...userMcpAllow] }) : user
-  return { ...buildBuiltinMcpServers(port, includeAdmin, endpoint, includeProject, invokerSessionKey, singleRun), ...picked }
+  return { ...buildBuiltinMcpServers(port, includeAdmin, endpoint, includeProject, invokerSessionKey, singleRun), ...routeOAuthMcpThroughProxy(port, picked) }
+}
+
+/** 每个 URL 型用户 MCP 的授权状态（没授权过的不出现在结果里） */
+export function listHarnessMcpOAuthStates(): Record<string, McpOAuthState> {
+  if (!userDataRoot) return {}
+  const records = readOAuthRecords(mcpDir())
+  const out: Record<string, McpOAuthState> = {}
+  for (const s of listHarnessMcpServers()) {
+    const state = oauthStateOf(records[s.name], typeof s.config.url === "string" ? s.config.url : undefined)
+    if (state !== "none") out[s.name] = state
+  }
+  return out
+}
+
+/**
+ * 已授权的 OAuth MCP：地址换成 daemon 上的本地代理（由它补 Bearer、刷新 token），会话自己不带任何凭据。
+ * 授权失效（expired）的保持原样——代理也救不了，让它按原来的方式报 401。
+ */
+export function routeOAuthMcpThroughProxy(
+  port: number | null,
+  servers: Record<string, Record<string, unknown>>,
+): Record<string, Record<string, unknown>> {
+  if (!port || !userDataRoot) return servers
+  const dir = mcpDir()
+  const records = readOAuthRecords(dir)
+  if (!Object.keys(records).length) return servers
+  let key: string | undefined
+  const out: Record<string, Record<string, unknown>> = {}
+  for (const [name, cfg] of Object.entries(servers)) {
+    const url = typeof cfg.url === "string" ? cfg.url : undefined
+    if (oauthStateOf(records[name], url) !== "authorized") { out[name] = cfg; continue }
+    key ??= readOrCreateProxyKey(dir)
+    const { headers: _userHeaders, ...rest } = cfg
+    out[name] = {
+      ...rest,
+      url: `http://127.0.0.1:${port}${MCP_OAUTH_PROXY_PREFIX}${encodeURIComponent(name)}`,
+      headers: { [MCP_OAUTH_KEY_HEADER]: key },
+    }
+  }
+  return out
 }

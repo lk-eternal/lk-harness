@@ -144,6 +144,7 @@ import {
   listHarnessMcpServers,
   saveHarnessMcpServer,
   deleteHarnessMcpServer,
+  harnessMcpStoreDir,
   CLAW_MCP_KEY,
   ADMIN_MCP_KEY,
   INVOKER_SESSION_KEY_HEADER,
@@ -152,6 +153,9 @@ import {
   parseClientRequestTimeoutMs,
 } from "./shared/harness-mcp-store.js";
 import { LOOP_REPLY_TOOL } from "./shared/loop-protocol.js";
+import { MCP_OAUTH_PROXY_PREFIX } from "./shared/mcp-oauth.js";
+import { createMcpOAuthService, type McpOAuthService } from "./shared/mcp-oauth-service.js";
+import { openExternalUrl } from "./shared/open-external-url.js";
 import {
   initHarnessRuleStore,
   listHarnessRules,
@@ -5202,6 +5206,43 @@ function json(res: http.ServerResponse, data: unknown, status = 200): void {
   res.end(JSON.stringify(data));
 }
 
+// ── URL 型 MCP 的 OAuth（授权流程 + 本地代理；token 只有 daemon 写） ──
+
+let mcpOAuthService: McpOAuthService | undefined;
+
+function getMcpOAuthService(): McpOAuthService {
+  mcpOAuthService ??= createMcpOAuthService({
+    dir: harnessMcpStoreDir(),
+    getServerConfig: (name) => {
+      const cfg = listHarnessMcpServers().find((s) => s.name === name)?.config;
+      if (!cfg || typeof cfg.url !== "string") return undefined;
+      const h = cfg.headers;
+      const headers = h && typeof h === "object" && !Array.isArray(h)
+        ? Object.fromEntries(Object.entries(h as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === "string"))
+        : undefined;
+      return { url: cfg.url, ...(headers ? { headers } : {}) };
+    },
+    openUrl: openExternalUrl,
+  });
+  return mcpOAuthService;
+}
+
+/** /api/mcp-oauth/*：授权 / 查进度 / 取消 / 退出授权（给设置页的 IPC 用） */
+async function handleMcpOAuthApi(pathname: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
+  if (!pathname.startsWith("/api/mcp-oauth/")) return false;
+  if (req.method !== "POST") { json(res, { ok: false, error: "method not allowed" }, 405); return true; }
+  const { name } = JSON.parse((await readBody(req)) || "{}") as { name?: string };
+  if (!name?.trim()) { json(res, { ok: false, error: "name is required" }, 400); return true; }
+  const svc = getMcpOAuthService();
+  switch (pathname) {
+    case "/api/mcp-oauth/login": json(res, await svc.startLogin(name)); return true;
+    case "/api/mcp-oauth/login-status": json(res, svc.loginStatus(name)); return true;
+    case "/api/mcp-oauth/login-cancel": json(res, { ok: svc.cancelLogin(name) }); return true;
+    case "/api/mcp-oauth/logout": json(res, { ok: true, ...(await svc.logout(name)) }); return true;
+    default: return false;
+  }
+}
+
 // ── MCP over StreamableHTTP ─────────────────────────────
 
 
@@ -5566,6 +5607,12 @@ function startHttpServer(): Promise<number> {
             : undefined;
           const clientTimeoutMs = parseClientRequestTimeoutMs(req.headers[CLIENT_REQUEST_TIMEOUT_HEADER.toLowerCase()] as string | undefined);
           await runWithMcpInvokerSessionKey(invokerSk, () => runWithMcpClientRequestTimeout(clientTimeoutMs, async () => { await transport.handleRequest(req, res); }));
+          return;
+        }
+
+        // 已授权 URL MCP 的本地代理：补 Bearer 后转给真正的服务器（密钥校验在代理里）
+        if (pathname.startsWith(MCP_OAUTH_PROXY_PREFIX)) {
+          await getMcpOAuthService().handleProxy(req, res, decodeURIComponent(pathname.slice(MCP_OAUTH_PROXY_PREFIX.length)));
           return;
         }
 
@@ -6602,6 +6649,7 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
 async function handleAdminApi(pathname: string, method: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   if (!pathname.startsWith("/api/")) return false;
   if (method === "POST" && pathname.startsWith("/api/app-chat/")) return handleAppChatApi(pathname, req, res);
+  if (pathname.startsWith("/api/mcp-oauth/")) return handleMcpOAuthApi(pathname, req, res);
 
   if (method === "GET" && pathname === "/api/status") {
     const tasks = readTasks();
@@ -8168,6 +8216,8 @@ export async function daemonMain(): Promise<void> {
     initProjectStore(APP_DATA_DIR);
     initSessionModelStore(APP_DATA_DIR);
     initHarnessMcpStore(APP_DATA_DIR);
+    // 提前建好 OAuth 代理密钥：Electron 之后拼会话的 MCP 配置时读的是同一份
+    getMcpOAuthService();
     initHarnessRuleStore(APP_DATA_DIR);
   }
   startMediaCacheCleanup();
