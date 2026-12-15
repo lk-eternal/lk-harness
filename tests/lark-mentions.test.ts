@@ -10,7 +10,7 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { COMMANDS } from "../src/shared/command-catalog.js"
 import type { LarkMention } from "../src/shared/lark-core.js"
-import { SELF_MENTION_NOTE, resolveInboundTexts, resolveMentionTags } from "../src/shared/lark-mentions.js"
+import { SELF_MENTION_NOTE, bindCardAtTags, resolveInboundTexts, resolveMentionTags } from "../src/shared/lark-mentions.js"
 
 const SELF = "ou_self_bot"
 const self = (key = "@_user_1", name = "小福"): LarkMention => ({ key, id: SELF, name })
@@ -162,6 +162,66 @@ describe("指令识别不受影响", () => {
 })
 
 /**
+ * 其他机器人发来的卡片：@ 存成 `<at id=ou_xxx></at>`——名字是空的，id 又是对方应用视角的 open_id。
+ * 原样交给 Agent 只是个空标签（「@ 不见了」），要对到事件 mentions 上还原成名字，并认出哪个是自己。
+ */
+describe("bindCardAtTags：卡片里的 <at id=…> 还原", () => {
+  const FOREIGN = "ou_foreign_view_of_self"
+
+  it("名字为空、id 对不上：按出现顺序配事件里的 mention，@ 自己标「你自己」（对话里实际出现的那条）", () => {
+    const text = `请补充一下需要造什么\n\n<at id=${FOREIGN}></at> 请补充一下需要造什么、用在哪个 test 环境`
+    const bound = bindCardAtTags(text, [self("@_user_1", "安若流年")])
+    expect(bound).toBe("请补充一下需要造什么\n\n@_user_1 请补充一下需要造什么、用在哪个 test 环境")
+    expect(resolveInboundTexts(bound, [self("@_user_1", "安若流年")], SELF, "group").agent).toBe(
+      `请补充一下需要造什么\n\n@安若流年(${SELF_MENTION_NOTE}) 请补充一下需要造什么、用在哪个 test 环境`,
+    )
+  })
+
+  it("给指令识别的那份仍然把 @ 自己剥掉", () => {
+    const bound = bindCardAtTags(`<at id=${FOREIGN}></at> /p use abc`, [self()])
+    expect(resolveInboundTexts(bound, [self()], SELF, "group").command).toBe("/p use abc")
+  })
+
+  it("id 能直接对上的优先用 id，不被位置带偏", () => {
+    const mentions = [other("@_user_1", "ou_a", "甲"), other("@_user_2", "ou_b", "乙")]
+    expect(bindCardAtTags("<at id=ou_b></at> 先 <at id=ou_a></at> 后", mentions)).toBe("@_user_2 先 @_user_1 后")
+  })
+
+  it("带名字的按名字对；名字也对不上就保留成「@名字」，不丢", () => {
+    const mentions = [other("@_user_1", "ou_a", "甲")]
+    expect(bindCardAtTags("<at id=ou_x>甲</at> 你好 <at id=ou_y>丙</at>", mentions)).toBe("@_user_1 你好 @丙")
+  })
+
+  it("没有任何 mention 可配：写成「@某人」，不把对方应用的 open_id 留给 Agent 去 @（会发错人）", () => {
+    expect(bindCardAtTags(`<at id=${FOREIGN}></at> 好的`, [])).toBe("@某人 好的")
+  })
+
+  it("同一个人被 @ 两次：两处都还原成同一个人", () => {
+    const mentions = [other("@_user_1", "ou_a", "甲")]
+    expect(bindCardAtTags("<at id=ou_x></at> 和 <at id=ou_x></at>", mentions)).toBe("@_user_1 和 @_user_1")
+  })
+
+  it("id=all 是 @所有人：和普通消息一样删掉", () => {
+    expect(bindCardAtTags("<at id=all></at> 今晚发布", [])).toBe(" 今晚发布")
+  })
+
+  it("也认 IM 写法 user_id= 和带引号的 id", () => {
+    const mentions = [other("@_user_1", "ou_a", "甲")]
+    expect(bindCardAtTags('<at user_id="ou_a">甲</at>', mentions)).toBe("@_user_1")
+    expect(bindCardAtTags('<at id="ou_a"></at>', mentions)).toBe("@_user_1")
+  })
+
+  it("代码块、行内代码里的当示例，原样保留", () => {
+    const text = "写法：`<at id=ou_x></at>`\n```\n<at id=ou_y></at>\n```\n真 @：<at id=ou_z></at>"
+    expect(bindCardAtTags(text, [self()])).toBe("写法：`<at id=ou_x></at>`\n```\n<at id=ou_y></at>\n```\n真 @：@_user_1")
+  })
+
+  it("没有 at 标签的正文原样返回", () => {
+    expect(bindCardAtTags("普通正文 @_user_1 你好", [self()])).toBe("普通正文 @_user_1 你好")
+  })
+})
+
+/**
  * daemon 的状态是模块级的、没法在单测里直接跑，这里把接线钉住：
  * 指令识别、建项草稿、管理指令判断用剥掉 @ 的那份；入队给 Agent 的用保留 @ 的那份。
  */
@@ -192,7 +252,8 @@ describe("daemon 接线", () => {
   })
 
   it("非文本消息（富文本、卡片、带图指令）：同样 command 判指令、agent 入队，兜底也入 agentText", () => {
-    expect(feishu).toMatch(/resolveInboundTexts\(result \|\| text, ev\.mentions, rt\.botOpenId, chatType\)/)
+    expect(feishu).toMatch(/const raw = result \|\| text;/)
+    expect(feishu).toMatch(/resolveInboundTexts\(messageType === "interactive" \? bindCardAtTags\(raw, ev\.mentions\) : raw, ev\.mentions, rt\.botOpenId, chatType\)/)
     expect(feishu).toMatch(/isCommand\(body\.command\)/)
     expect(feishu).toMatch(/handleCommand\(body\.command, messageId, chatKey/)
     expect(feishu).toMatch(/enqueue\(body\.agent\)/)

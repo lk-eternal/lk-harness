@@ -46,6 +46,67 @@ export function resolveMentionTags(
   return out.replace(/[ \t]{2,}/g, " ").trim()
 }
 
+/** 卡片 markdown 里的 @ 语法：`<at id=ou_xxx>名</at>`（也认 IM 写法 user_id= / open_id=）；名字常常是空的，渲染时由飞书补 */
+const CARD_AT_TAG = /<at\s+(?:id|user_id|open_id)\s*=\s*["']?([^\s"'>]+)["']?\s*>([^<]*)<\/at>/gi
+const CODE_SPANS = /(```[\s\S]*?```|`[^`\n]*`)/
+
+/**
+ * 卡片消息正文里的 `<at id=…>` 还原成和普通消息一致的 @ 占位符，交给 resolveMentionTags 统一处理。
+ *
+ * 其他机器人发来的卡片，@ 是这样存的：`<at id=ou_xxx></at>`——名字是空的（飞书渲染时才补），
+ * id 又是**发卡片那个应用**视角下的 open_id（open_id 按应用隔离），和我们事件 mentions 里的对不上。
+ * 原样交给 Agent，它只会看到一个空标签，不知道点的是谁、是不是自己。
+ * 事件的 mentions 是飞书按我们这边的身份给的，顺序和卡里 @ 出现的顺序一致，所以：
+ *   1. id 或名字直接对得上的，用对应那条；
+ *   2. 剩下没带名字的，按出现顺序依次配还没用过的 mention；
+ *   3. 都配不上：有名字写 `@名字`，没有写 `@某人`（不留别的应用的 open_id，拿它去 @ 会发错人或报错）。
+ * `id=all` 是 @所有人，和普通消息一样删掉。代码块 / 行内代码里的当示例，不动。
+ */
+export function bindCardAtTags(text: string, mentions: readonly LarkMention[]): string {
+  if (!/<at\s/i.test(text)) return text
+  const pool = mentions.filter((m) => m.key && m.key !== "@_all")
+  const parts = text.split(CODE_SPANS)
+
+  const tags: Array<{ id: string; name: string }> = []
+  for (let i = 0; i < parts.length; i += 2) {
+    for (const m of parts[i].matchAll(CARD_AT_TAG)) tags.push({ id: m[1], name: m[2].trim() })
+  }
+
+  const assigned: Array<LarkMention | undefined> = tags.map((t) => {
+    if (t.id.toLowerCase() === "all") return undefined
+    return pool.find((m) => m.id && m.id === t.id) ?? (t.name ? pool.find((m) => m.name === t.name) : undefined)
+  })
+  const used = new Set(assigned.filter((m): m is LarkMention => !!m).map((m) => m.key))
+  const spare = pool.filter((m) => !used.has(m.key))
+  const byForeignId = new Map<string, LarkMention>() // 同一个（对方视角的）id 出现多次，指的是同一个人
+  tags.forEach((t, i) => {
+    if (assigned[i] || t.name || t.id.toLowerCase() === "all") return
+    const known = byForeignId.get(t.id)
+    if (known) {
+      assigned[i] = known
+      return
+    }
+    const next = spare.shift()
+    if (next) {
+      assigned[i] = next
+      byForeignId.set(t.id, next)
+    }
+  })
+
+  let n = 0
+  for (let i = 0; i < parts.length; i += 2) {
+    parts[i] = parts[i].replace(CARD_AT_TAG, (_whole, id: string, name: string) => {
+      const m = assigned[n]
+      const label = name.trim()
+      n++
+      if (id.toLowerCase() === "all") return ""
+      if (m) return m.key
+      return label ? `@${label}` : "@某人"
+    })
+  }
+  return parts.join("")
+}
+
 export interface InboundTexts {
   /** 剥掉 @ 自己的正文：指令识别、建项草稿、日志、判空都用它 */
   command: string

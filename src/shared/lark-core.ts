@@ -1,3 +1,4 @@
+import { bindCardAtTags, resolveMentionTags } from "./lark-mentions.js";
 import { DEFAULT_NODE_GROUP_ID, encodeRepoPairOption } from "./project-types.js";
 import { QUESTION_MANUAL_SHORT_LABEL, QUESTION_SKIP_LABEL } from "./question-answer.js";
 import type { PageNav } from "./question-page.js";
@@ -260,7 +261,12 @@ export class LarkSender {
     return { senderType: "user", senderOpenId: openId };
   }
 
-  async fetchQuotedMessage(messageId: string): Promise<QuotedMessage | null> {
+  /**
+   * 被引用的消息。正文里的 @ 用这条消息自带的 mentions 还原（`@名字(open_id=…)`，@ 自己标「你自己」），
+   * 之前整个删掉，引用里「@A 你让 @B 给你造吧」到 Agent 手里只剩「你让给你造吧」。
+   * selfOpenId：当前机器人自己的 open_id，用来标「你自己」；不传就不标。
+   */
+  async fetchQuotedMessage(messageId: string, selfOpenId?: string): Promise<QuotedMessage | null> {
     try {
       const res = await this.client.im.message.get({
         path: { message_id: messageId },
@@ -271,7 +277,7 @@ export class LarkSender {
       if (!content) return null;
       const msgType: string = item?.msg_type ?? "text";
       const result = await this.processIncomingMessage(messageId, msgType, content);
-      const text = result ? result.replace(/@_user_\d+\s?/g, "").trim() || null : null;
+      const text = result ? LarkSender.resolveFetchedMentions(result, item?.mentions, selfOpenId) || null : null;
       if (!text) return null;
       const { senderType, senderOpenId } = LarkSender.normalizeSender(item?.sender);
       const sentAt = Number(item?.create_time);
@@ -286,6 +292,22 @@ export class LarkSender {
       this.log("DEBUG", `拉取引用消息失败 (${messageId}): ${e?.message ?? e}`);
       return null;
     }
+  }
+
+  /**
+   * 拉回来的消息正文里 @ 的还原：卡片里的 `<at id=…>` 先对到 mentions，再统一把占位符换成可读形式；
+   * 没配上的占位符照旧清掉（连带后面的一个空白）。mentions 用接口返回的原样结构（id 是字符串）。
+   */
+  private static resolveFetchedMentions(text: string, rawMentions: unknown, selfOpenId?: string): string {
+    const mentions: LarkMention[] = (Array.isArray(rawMentions) ? rawMentions : []).map((m: any) => ({
+      key: m?.key ?? "",
+      id: typeof m?.id === "string" ? m.id : m?.id?.open_id ?? "",
+      name: m?.name ?? "",
+    }));
+    const bound = bindCardAtTags(text, mentions);
+    // 没有 mentions 可还原：和改动前一样，占位符连带后面一个空白清掉
+    const resolved = mentions.length ? resolveMentionTags(bound, mentions, selfOpenId, { keepSelf: true }) : bound;
+    return resolved.replace(/@_user_\d+\s?/g, "").trim();
   }
 
   /**

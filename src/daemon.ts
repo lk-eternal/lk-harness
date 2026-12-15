@@ -42,7 +42,7 @@ import { CARD_OVER_SIZE_CODE, streamCardBackoffMs, tightenByteBudget } from "./s
 import { buildTurnFooter } from "./shared/turn-footer.js";
 import { findTurnFolds, type TurnSegmentKind } from "./shared/turn-fold.js";
 import { createReplyTargetTracker, sendReplyWithBackoff } from "./shared/inbound-reply-target.js";
-import { resolveInboundTexts } from "./shared/lark-mentions.js";
+import { bindCardAtTags, resolveInboundTexts } from "./shared/lark-mentions.js";
 import { createSenderNameResolver, type SenderNameResolver } from "./sender-names.js";
 import { isPollStopReason, POLL_BLOCK_TIMEOUT_MS, type PollPhaseReason } from "./shared/poll-protocol.js";
 import { COMMANDS, commandTextWithImages, isImageCarryingCommand } from "./shared/command-catalog.js";
@@ -1942,11 +1942,11 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
       if (senderName) meta.senderName = senderName;
       if (ev.threadId) meta.threadId = ev.threadId;
       if (parentId) {
-        let original = await sender.fetchQuotedMessage(parentId);
+        let original = await sender.fetchQuotedMessage(parentId, rt.botOpenId);
         if (!original) {
           for (const peer of channels.values()) {
             if (peer === rt || peer.cfg.type !== "feishu" || !peer.sender) continue;
-            original = await peer.sender.fetchQuotedMessage(parentId);
+            original = await peer.sender.fetchQuotedMessage(parentId, peer.botOpenId);
             if (original) break;
           }
         }
@@ -1968,7 +1968,9 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
         : sender.processIncomingMessage(messageId, messageType, rawContent);
       loadBody
         .then((result) => {
-          const body = resolveInboundTexts(result || text, ev.mentions, rt.botOpenId, chatType);
+          // 其他机器人发来的卡片，@ 是 <at id=…></at>（名字空、id 是对方应用视角的），先对到事件的 mentions 再统一还原
+          const raw = result || text;
+          const body = resolveInboundTexts(messageType === "interactive" ? bindCardAtTags(raw, ev.mentions) : raw, ev.mentions, rt.botOpenId, chatType);
           if (isCommand(body.command)) {
             handleCommand(body.command, messageId, chatKey, chatType, undefined, senderOpenId).catch((e: any) =>
               log("ERROR", `指令处理失败: ${e?.message ?? e}`),
