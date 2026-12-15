@@ -27,6 +27,8 @@ import {
   saveMcpServer,
   deleteMcpServer,
   loginMcpServer,
+  cancelMcpLogin,
+  logoutMcpServer,
   toggleMcpServer,
   getMcpEnabledMap,
   getMcpServerTools,
@@ -341,6 +343,8 @@ function registerIpcHandlers(): void {
     return deleteMcpServer(name)
   })
   ipcMain.handle("mcp:login", (_, name: string) => loginMcpServer(name))
+  ipcMain.handle("mcp:login-cancel", (_, name: string) => cancelMcpLogin(name))
+  ipcMain.handle("mcp:logout", (_, name: string) => logoutMcpServer(name))
   ipcMain.handle("mcp:toggle", (_, name: string, enabled: boolean) => toggleMcpServer(name, enabled))
   ipcMain.handle("mcp:enabled-map", (_, force?: boolean) => getMcpEnabledMap(force ?? false))
   ipcMain.handle("mcp:status-map", (_, force?: boolean) => getMcpStatusMap(force ?? false))

@@ -129,6 +129,8 @@ declare global {
     env?: Record<string, string>
     source: "harness"
     authenticated?: boolean
+    /** OAuth 授权状态：none 没授权过 / authorized 可用 / expired 授权失效需要重新授权 */
+    authState?: "none" | "authorized" | "expired"
     rawConfig?: Record<string, unknown>
     enabled?: boolean
   }
@@ -397,10 +399,12 @@ declare global {
     saveMcpServer(name: string, entry: Record<string, unknown>): Promise<{ ok: boolean }>
     deleteMcpServer(name: string): Promise<{ ok: boolean }>
     loginMcp(name: string): Promise<{ ok: boolean; output: string }>
+    cancelMcpLogin(name: string): Promise<{ ok: boolean }>
+    logoutMcp(name: string): Promise<{ ok: boolean; output: string }>
     toggleMcp(name: string, enabled: boolean): Promise<{ ok: boolean; output: string }>
     getMcpEnabledMap(force?: boolean): Promise<Record<string, boolean>>
     getMcpStatusMap(force?: boolean): Promise<Record<string, string>>
-    getMcpTools(name: string, force?: boolean): Promise<{ ok: boolean; tools: { name: string; description?: string; params?: { name: string; type?: string; description?: string; required?: boolean }[] }[]; error?: string }>
+    getMcpTools(name: string, force?: boolean): Promise<{ ok: boolean; tools: { name: string; description?: string; params?: { name: string; type?: string; description?: string; required?: boolean }[] }[]; error?: string; authRequired?: boolean }>
     getBuiltinMcpManifest(): Promise<{ key: string; title: string; scope: string; tools: { name: string; description: string }[] }[]>
     getHarnessRules(): Promise<{ id: string; name: string; content: string; enabled: boolean; scope?: RuleScopeType }[]>
     saveHarnessRule(id: string | null, name: string, content: string, enabled?: boolean, scope?: RuleScopeType): Promise<{ ok: boolean; rule?: { id: string; name: string; content: string; enabled: boolean; scope?: RuleScopeType } }>

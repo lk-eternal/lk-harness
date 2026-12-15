@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react"
-import { Plus, Trash2, Loader2, LogIn, Terminal, Wrench } from "lucide-react"
+import { Plus, Trash2, Loader2, LogIn, LogOut, Terminal, Wrench } from "lucide-react"
 import useInlineModal from "./useInlineModal"
 import { usePanelSave } from "./usePanelSave"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
@@ -32,6 +32,9 @@ function mcpToolTip(t: McpTool): string {
 /** MCP 列表 key 单一真相：只按 name，不掺 source（backend 曾由 claw 改名 harness，掺 source 即分叉转圈） */
 const mcpKey = (name: string): string => name
 
+/** 用户取消授权时 daemon 回的文案：不用弹「授权失败」 */
+const CANCELLED_OUTPUT = "已取消授权"
+
 /** 内置区在选中态里的哨兵 key（只占一行，详情走右侧，不进 JSON 编辑） */
 const BUILTIN_KEY = "__builtin__"
 
@@ -41,7 +44,7 @@ export default function McpPanel() {
   const [servers, setServers] = useState<McpServerEntry[]>([])
   const [mcpLoading, setMcpLoading] = useState<Record<string, boolean>>({})
   const [mcpStatus, setMcpStatus] = useState<Record<string, string>>({})
-  const [mcpTools, setMcpTools] = useState<Record<string, { loading: boolean; tools: McpTool[]; error?: string }>>({})
+  const [mcpTools, setMcpTools] = useState<Record<string, { loading: boolean; tools: McpTool[]; error?: string; authRequired?: boolean }>>({})
   const [mcpLoginPending, setMcpLoginPending] = useState<Record<string, boolean>>({})
   const [builtinGroups, setBuiltinGroups] = useState<{ key: string; title: string; scope: string; tools: BuiltinTool[] }[] | null>(null)
   const [selectedBuiltinTool, setSelectedBuiltinTool] = useState<{ groupKey: string; name: string } | null>(null)
@@ -70,11 +73,13 @@ export default function McpPanel() {
     const key = mcpKey(s.name)
     setMcpTools((p) => ({ ...p, [key]: { loading: true, tools: p[key]?.tools ?? [] } }))
     window.electronAPI.getMcpTools(s.name, force).then((res) => {
-      setMcpTools((p) => ({ ...p, [key]: { loading: false, tools: res.tools, error: res.ok ? undefined : res.error } }))
+      setMcpTools((p) => ({ ...p, [key]: { loading: false, tools: res.tools, error: res.ok ? undefined : res.error, authRequired: res.authRequired } }))
+      // 查询时才发现授权失效（daemon 刷新被拒）：列表里的授权状态要跟上
+      if (res.authRequired) void reload()
     }).catch((e) => {
       setMcpTools((p) => ({ ...p, [key]: { loading: false, tools: [], error: e?.message ?? "加载失败" } }))
     })
-  }, [])
+  }, [reload])
 
   useEffect(() => { void reload() }, [reload])
 
@@ -146,12 +151,29 @@ export default function McpPanel() {
     }
   }
 
-  const handleLogin = (name: string) => {
+  const handleLogin = (s: McpServerEntry) => {
+    const name = s.name
     setMcpLoginPending((p) => ({ ...p, [name]: true }))
-    window.electronAPI.loginMcp(name).then((res) => {
+    window.electronAPI.loginMcp(name).then(async (res) => {
       setMcpLoginPending((p) => ({ ...p, [name]: false }))
-      if (res.ok) setServers((prev) => prev.map((s) => s.name === name ? { ...s, authenticated: true } : s))
+      if (res.ok) {
+        await reload(true)
+        loadTools(s, true)
+      } else if (res.output !== CANCELLED_OUTPUT) {
+        void showAlert("授权失败", res.output)
+      }
+    }).catch((e: unknown) => {
+      setMcpLoginPending((p) => ({ ...p, [name]: false }))
+      void showAlert("授权失败", e instanceof Error ? e.message : String(e))
     })
+  }
+
+  const handleLogout = async (s: McpServerEntry) => {
+    if (!(await showConfirm("退出授权", `确定退出「${s.name}」的授权？服务器上的授权也会撤销，之后要重新授权才能使用。`))) return
+    const res = await window.electronAPI.logoutMcp(s.name)
+    if (!res.ok) void showAlert("退出授权失败", res.output)
+    await reload(true)
+    loadTools(s, true)
   }
 
   const handleSave = async () => {
@@ -232,7 +254,8 @@ export default function McpPanel() {
               const key = mcpKey(s.name)
               const rawStatus = mcpStatus[s.name]
               const isReady = rawStatus === "ready" || rawStatus === "enabled"
-              const statusText = s.enabled ? (isReady ? "ready" : rawStatus || "—") : "disabled"
+              const authLabel = s.authState === "authorized" ? "已授权" : s.authState === "expired" ? "授权失效" : mcpTools[key]?.authRequired ? "需要授权" : undefined
+              const statusText = s.enabled ? (authLabel ?? (isReady ? "ready" : rawStatus || "—")) : "disabled"
               return (
                 <button key={key} type="button" onClick={() => void selectServer(s)} aria-current={selectedKey === key ? "true" : undefined}
                   className={`flex w-full flex-col rounded-md px-2.5 py-2 text-left transition ${selectedKey === key ? "bg-raised/70 font-medium text-fg" : "text-fg-3 hover:bg-raised/40 hover:text-fg-soft"}`}>
@@ -252,10 +275,20 @@ export default function McpPanel() {
                   <div className="mb-1 flex items-center justify-between">
                     <label className="text-xs text-fg-muted">配置 JSON</label>
                     <div className="flex items-center gap-2">
-                      {currentServer?.type === "url" && currentServer.enabled && !currentServer.authenticated && (
-                        mcpLoginPending[currentServer.name]
-                          ? <span className="text-xs text-accent"><Loader2 size={12} className="inline animate-spin" /> 认证中</span>
-                          : <button type="button" onClick={() => handleLogin(currentServer.name)} className="flex items-center gap-1 text-xs text-accent hover:text-accent-soft"><LogIn size={12} />授权</button>
+                      {currentServer?.type === "url" && currentServer.enabled && (
+                        mcpLoginPending[currentServer.name] ? (
+                          <>
+                            <span className="text-xs text-accent"><Loader2 size={12} className="inline animate-spin" /> 等待浏览器里完成授权…</span>
+                            <button type="button" onClick={() => void window.electronAPI.cancelMcpLogin(currentServer.name)} className="text-xs text-fg-muted hover:text-fg">取消</button>
+                          </>
+                        ) : currentServer.authState === "authorized" ? (
+                          <>
+                            <span className="text-xs text-success">已授权</span>
+                            <button type="button" onClick={() => void handleLogout(currentServer)} className="flex items-center gap-1 text-xs text-fg-muted hover:text-fg"><LogOut size={12} />退出授权</button>
+                          </>
+                        ) : currentServer.authState === "expired" || toolState?.authRequired ? (
+                          <button type="button" onClick={() => handleLogin(currentServer)} className="flex items-center gap-1 text-xs text-accent hover:text-accent-soft"><LogIn size={12} />{currentServer.authState === "expired" ? "重新授权" : "授权"}</button>
+                        ) : null
                       )}
                     </div>
                   </div>
