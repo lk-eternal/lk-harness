@@ -207,10 +207,26 @@ export function removeRecentModel(ref: ModelRef): void {
   setRecentModelsInStore(next)
 }
 
-/** 收藏置顶 + 最近补充，按 model+params+resourceId 去重，最多 limit 条 */
-export function listQuickModels(favorites: ModelEntry[], limit = 6): ModelEntry[] {
+export interface QuickModelOptions {
+  /**
+   * 常用按供应商分别算（模型选择器里「常用」本来就是每家供应商各一组）：
+   * 收藏一个不丢——不被 limit 截断，也不会被别家的条目挤掉；limit 只管「最近用过」往每家补多少，收藏也算在这家的额度里。
+   * 不开时是老口径：所有供应商共用 limit 个名额（聊天里的 /model 指令按这个口径编号）。
+   */
+  perProvider?: boolean
+  /**
+   * 现存的供应商 id：绑定了别的供应商（已删除）的收藏和最近用过不再出现，不占名额；没绑定供应商的老条目不受影响。
+   * 不传、或传空集合（还没有任何供应商）时不过滤。
+   */
+  resourceIds?: ReadonlySet<string>
+}
+
+/** 收藏置顶 + 最近补充，按 model+params+resourceId 去重，最多 limit 条（perProvider 时的口径见 QuickModelOptions） */
+export function listQuickModels(favorites: ModelEntry[], limit = 6, options: QuickModelOptions = {}): ModelEntry[] {
+  const { perProvider = false, resourceIds } = options
   const out: ModelEntry[] = []
   const seen = new Set<string>()
+  const counts = new Map<string, number>()
   const boundModels = new Set<string>()
   for (const f of favorites) {
     if (f.model && (f as ModelRef).resourceId) boundModels.add(`${f.model}\0${f.modelParams ?? ""}`)
@@ -218,13 +234,20 @@ export function listQuickModels(favorites: ModelEntry[], limit = 6): ModelEntry[
   for (const r of getRecentModels()) {
     if (r.resourceId) boundModels.add(`${r.model}\0${r.modelParams ?? ""}`)
   }
-  const add = (e: ModelEntry) => {
-    if (!e.model || out.length >= limit) return
+  const checkResources = !!resourceIds && resourceIds.size > 0
+  const add = (e: ModelEntry, isFav: boolean) => {
+    if (!e.model) return
+    const ref = e as ModelRef
+    if (checkResources && ref.resourceId && !resourceIds!.has(ref.resourceId)) return
+    // 名额按供应商分开算（没绑定供应商的老条目算一组）；老口径下所有条目共用一组
+    const group = perProvider ? (ref.resourceId ?? "") : ""
+    const used = counts.get(group) ?? 0
+    if (used >= limit && !(perProvider && isFav)) return
     const k = modelEntryKey(e)
     if (seen.has(k)) return
-    const ref = e as ModelRef
     if (!ref.resourceId && boundModels.has(`${e.model}\0${e.modelParams ?? ""}`)) return
     seen.add(k)
+    counts.set(group, used + 1)
     out.push({
       model: e.model,
       modelParams: e.modelParams ?? "",
@@ -232,7 +255,7 @@ export function listQuickModels(favorites: ModelEntry[], limit = 6): ModelEntry[
       ...(ref.resourceId ? { resourceId: ref.resourceId } : {}),
     } as ModelEntry)
   }
-  for (const f of favorites) add(f)
-  for (const r of getRecentModels()) add(r)
+  for (const f of favorites) add(f, true)
+  for (const r of getRecentModels()) add(r, false)
   return out
 }

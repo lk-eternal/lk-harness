@@ -241,7 +241,10 @@ async function buildBootstrap() {
     Promise.all(appChannels.map((c) => callAppChatDaemon("usage", { channelId: c.channelId }))),
   ])
   initSessionModelStore(app.getPath("userData"))
-  const quickModels = listQuickModels(cfg.favoriteModels ?? [], 8)
+  const quickModels = listQuickModels(cfg.favoriteModels ?? [], 8, {
+    perProvider: true,
+    resourceIds: new Set((cfg.agentResources ?? []).map((r) => r.id)),
+  })
   const usageBytes = usageList.reduce((acc, r) => acc + (r.ok ? (r.bytes ?? 0) : 0), 0)
 
   // 敏感凭据（apiKey）绝不下发到手机端，手机拉取模型列表走 /api/mobile/list-models

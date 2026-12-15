@@ -120,6 +120,79 @@ describe("resourceId（供应商+模型整体）", () => {
     expect(quick.some((q) => (q as { resourceId?: string }).resourceId === "r1")).toBe(true)
   })
 
+  describe("perProvider：常用按供应商分别算", () => {
+    const fav = (model: string, resourceId?: string): ModelEntry => ({ model, modelParams: "", ...(resourceId ? { resourceId } : {}) })
+    const names = (list: ModelEntry[]) => list.map((q) => `${q.resourceId ?? "-"}:${q.model}`)
+
+    it("老口径：所有供应商共用 limit 个名额，后面的收藏被截掉", () => {
+      const favorites = [...Array.from({ length: 8 }, (_, i) => fav(`lk-${i}`, "LK")), fav("jy-1", "JY")]
+      expect(names(listQuickModels(favorites, 8))).not.toContain("JY:jy-1")
+    })
+
+    it("别家收藏很多，这一家的收藏也一个不丢", () => {
+      const favorites = [...Array.from({ length: 8 }, (_, i) => fav(`lk-${i}`, "LK")), fav("jy-1", "JY"), fav("jy-2", "JY")]
+      const quick = listQuickModels(favorites, 8, { perProvider: true })
+      expect(names(quick)).toEqual(expect.arrayContaining(["JY:jy-1", "JY:jy-2"]))
+      expect(quick.filter((q) => q.resourceId === "LK").length).toBe(8)
+    })
+
+    it("一家的收藏比 limit 还多：全部保留，也不再补最近用过的", () => {
+      for (let i = 0; i < 3; i++) pushRecentModel({ model: `recent-${i}`, modelParams: "", resourceId: "LK" })
+      const favorites = Array.from({ length: 10 }, (_, i) => fav(`lk-${i}`, "LK"))
+      const quick = listQuickModels(favorites, 8, { perProvider: true })
+      expect(quick.length).toBe(10)
+      expect(quick.some((q) => q.model.startsWith("recent-"))).toBe(false)
+    })
+
+    it("最近用过的只补每家自己的名额：收藏占了几个，就少补几个", () => {
+      for (let i = 0; i < 6; i++) pushRecentModel({ model: `r-${i}`, modelParams: "", resourceId: "LK" })
+      pushRecentModel({ model: "j-1", modelParams: "", resourceId: "JY" })
+      const quick = listQuickModels([fav("jy-fav", "JY"), fav("lk-fav", "LK")], 4, { perProvider: true })
+      // LK：1 个收藏 + 3 个最近 = 4；JY：1 个收藏 + 1 个最近 = 2，不受 LK 影响
+      expect(quick.filter((q) => q.resourceId === "LK").length).toBe(4)
+      expect(quick.filter((q) => q.resourceId === "JY").map((q) => q.model)).toEqual(["jy-fav", "j-1"])
+    })
+
+    it("同一家里收藏排在最近用过前面，收藏顺序不变", () => {
+      pushRecentModel({ model: "recent", modelParams: "", resourceId: "JY" })
+      const quick = listQuickModels([fav("b", "JY"), fav("a", "JY")], 8, { perProvider: true })
+      expect(quick.map((q) => q.model)).toEqual(["b", "a", "recent"])
+    })
+
+    it("收藏和最近重复只出现一次", () => {
+      pushRecentModel({ model: "same", modelParams: "", resourceId: "JY" })
+      const quick = listQuickModels([fav("same", "JY")], 8, { perProvider: true })
+      expect(quick.filter((q) => q.model === "same").length).toBe(1)
+    })
+
+    it("没绑定供应商的老条目单独算一组：收藏同样不被截断，也不挤占任何一家的最近用过", () => {
+      pushRecentModel({ model: "j-1", modelParams: "", resourceId: "JY" })
+      const favorites = [fav("old-1"), fav("old-2"), fav("jy-1", "JY")]
+      const quick = listQuickModels(favorites, 2, { perProvider: true })
+      expect(names(quick)).toEqual(["-:old-1", "-:old-2", "JY:jy-1", "JY:j-1"])
+    })
+  })
+
+  describe("resourceIds：已删除供应商的条目不再出现", () => {
+    const fav = (model: string, resourceId?: string): ModelEntry => ({ model, modelParams: "", ...(resourceId ? { resourceId } : {}) })
+
+    it("收藏、最近用过里属于已删除供应商的都去掉，不占名额", () => {
+      pushRecentModel({ model: "gone-recent", modelParams: "", resourceId: "DEL" })
+      pushRecentModel({ model: "live-recent", modelParams: "", resourceId: "LK" })
+      const favorites = [fav("gone-fav", "DEL"), fav("lk-1", "LK"), fav("old")]
+      const ids = new Set(["LK"])
+      for (const perProvider of [true, false]) {
+        const quick = listQuickModels(favorites, 3, { perProvider, resourceIds: ids })
+        expect(quick.map((q) => q.model)).toEqual(["lk-1", "old", "live-recent"])
+      }
+    })
+
+    it("一家供应商都没有（空集合）时不过滤", () => {
+      const quick = listQuickModels([fav("a", "LK")], 8, { perProvider: true, resourceIds: new Set() })
+      expect(quick.map((q) => q.model)).toEqual(["a"])
+    })
+  })
+
   it("override 不带供应商时保留旧绑定", () => {
     setSessionOverride(SESSION, { model: "m", modelParams: "", resourceId: "r1" })
     setSessionOverride(SESSION, { model: "m", modelParams: "" })

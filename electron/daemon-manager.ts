@@ -2113,7 +2113,13 @@ export function initDaemonManager(): void {
   ipcMain.handle("session:list-quick-models", () => {
     initSessionModelStore(app.getPath("userData"))
   initProjectStore(app.getPath("userData"))
-    return { ok: true as const, models: listQuickModels(getConfig().favoriteModels ?? [], 8) }
+    const cfg = getConfig()
+    // 常用按供应商分别算：每家的收藏都在，已删除供应商的条目不占位（原来所有供应商共用 8 个名额，后面的收藏被截掉）
+    const models = listQuickModels(cfg.favoriteModels ?? [], 8, {
+      perProvider: true,
+      resourceIds: new Set((cfg.agentResources ?? []).map((r) => r.id)),
+    })
+    return { ok: true as const, models }
   })
   ipcMain.handle("session:forget-quick-model", (_e, model: string, modelParams?: string, resourceId?: string) => {
     initSessionModelStore(app.getPath("userData"))
