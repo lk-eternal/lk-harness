@@ -4,11 +4,14 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import {
+  CERT_HINT,
   McpOAuthError,
+  NETWORK_HINT,
   buildAuthorizeUrl,
   createMcpOAuthTokenProvider,
   createPkce,
   deleteOAuthRecord,
+  describeFetchError,
   discoverAuthServer,
   exchangeAuthorizationCode,
   normalizeMcpUrl,
@@ -340,5 +343,99 @@ describe("createMcpOAuthTokenProvider", () => {
   it("没有授权记录：NO_RECORD", async () => {
     const p = createMcpOAuthTokenProvider(dir, { fetch: createWorld().fetch })
     await expect(p.getAccessToken("ghost")).rejects.toMatchObject({ code: "NO_RECORD" })
+  })
+})
+
+describe("连不上时的报错：说清连的哪个域名、因为什么、该怎么办", () => {
+  /** undici 的形态：TypeError("fetch failed")，真正的原因在 cause 里 */
+  const fetchFailed = (cause: unknown): never => {
+    const e = new TypeError("fetch failed") as TypeError & { cause?: unknown }
+    e.cause = cause
+    return e as never
+  }
+  const withCode = (code: string, message = code): Error => Object.assign(new Error(message), { code })
+
+  describe("describeFetchError", () => {
+    it("连接超时 / 重置 / 拒绝 / 解析失败：给中文原因，并带上 code 方便对照", () => {
+      expect(describeFetchError(fetchFailed(withCode("UND_ERR_CONNECT_TIMEOUT", "Connect Timeout Error")))).toEqual({ reason: "连接超时 UND_ERR_CONNECT_TIMEOUT", cert: false })
+      expect(describeFetchError(fetchFailed(withCode("ECONNRESET", "read ECONNRESET"))).reason).toBe("连接被重置 ECONNRESET")
+      expect(describeFetchError(fetchFailed(withCode("ECONNREFUSED"))).reason).toBe("连接被拒绝 ECONNREFUSED")
+      expect(describeFetchError(fetchFailed(withCode("ENOTFOUND", "getaddrinfo ENOTFOUND api.example.com"))).reason).toBe("域名解析失败 ENOTFOUND")
+    })
+
+    it("多个地址都连不上（AggregateError 套在 cause 里）：取里面第一个认得的 code", () => {
+      const agg = new AggregateError([withCode("ETIMEDOUT"), withCode("ENETUNREACH")], "")
+      expect(describeFetchError(fetchFailed(agg)).reason).toBe("连接超时 ETIMEDOUT")
+    })
+
+    it("证书问题单独标出来（cert），原因里写证书校验失败", () => {
+      expect(describeFetchError(fetchFailed(withCode("UNABLE_TO_VERIFY_LEAF_SIGNATURE")))).toEqual({ reason: "证书校验失败 UNABLE_TO_VERIFY_LEAF_SIGNATURE", cert: true })
+      expect(describeFetchError(fetchFailed(withCode("SELF_SIGNED_CERT_IN_CHAIN"))).cert).toBe(true)
+      expect(describeFetchError(fetchFailed(withCode("ERR_TLS_CERT_ALTNAME_INVALID"))).cert).toBe(true)
+    })
+
+    it("自己设的超时（AbortSignal.timeout）：写超过多少秒没响应", () => {
+      const timeout = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })
+      expect(describeFetchError(timeout).reason).toBe("超过 15 秒没有响应")
+    })
+
+    it("认不得的错误：用最里面一层的 message，不是那句没信息量的 fetch failed", () => {
+      expect(describeFetchError(fetchFailed(new Error("socket closed unexpectedly"))).reason).toBe("socket closed unexpectedly")
+      expect(describeFetchError(new TypeError("fetch failed")).reason).toBe("fetch failed")
+      expect(describeFetchError(new Error("boom")).reason).toBe("boom")
+    })
+  })
+
+  const timeoutFetch = (async () => { throw fetchFailed(withCode("UND_ERR_CONNECT_TIMEOUT")) }) as never
+
+  it("探测连不上：带域名和原因，提示代理（PROBE_FAILED）", async () => {
+    const err = await probeMcpAuth(MCP_URL, undefined, timeoutFetch).catch((e: unknown) => e) as McpOAuthError
+    expect(err.code).toBe("PROBE_FAILED")
+    expect(err.message).toContain("连不上该 MCP 服务（mcp.example.com，连接超时 UND_ERR_CONNECT_TIMEOUT）")
+    expect(err.message).toContain(NETWORK_HINT)
+  })
+
+  it("注册客户端连不上：说的是注册端点那个域名，不是 MCP 的域名（NETWORK）", async () => {
+    const err = await registerClient({ ...AS_INFO, registrationEndpoint: "https://api.example.com/login/oauth/register" }, "http://127.0.0.1:1/callback", timeoutFetch)
+      .catch((e: unknown) => e) as McpOAuthError
+    expect(err.code).toBe("NETWORK")
+    expect(err.message).toContain("注册客户端时网络出错（api.example.com，连接超时 UND_ERR_CONNECT_TIMEOUT）")
+    expect(err.message).toContain(NETWORK_HINT)
+    // 域名之外的路径、查询不进提示
+    expect(err.message).not.toContain("/login/oauth/register")
+  })
+
+  it("证书出错：给的是证书的建议，不是代理的建议", async () => {
+    const certFetch = (async () => { throw fetchFailed(withCode("SELF_SIGNED_CERT_IN_CHAIN")) }) as never
+    const err = await registerClient(AS_INFO, "http://127.0.0.1:1/callback", certFetch).catch((e: unknown) => e) as McpOAuthError
+    expect(err.message).toContain("证书校验失败 SELF_SIGNED_CERT_IN_CHAIN")
+    expect(err.message).toContain(CERT_HINT)
+    expect(err.message).not.toContain(NETWORK_HINT)
+  })
+
+  it("换 token 连不上：带域名和原因（换 token 和刷新共用）", async () => {
+    const err = await exchangeAuthorizationCode({ as: AS_INFO, client: { clientId: "c" }, code: "x", redirectUri: "http://127.0.0.1:1/callback", verifier: "v" }, timeoutFetch)
+      .catch((e: unknown) => e) as McpOAuthError
+    expect(err.code).toBe("NETWORK")
+    expect(err.message).toContain("请求授权服务器失败（auth.example.com，连接超时 UND_ERR_CONNECT_TIMEOUT）")
+    expect(err.message).toContain(NETWORK_HINT)
+  })
+
+  it("找授权服务器元数据时全是连不上：说连不上哪个域名，而不是只说「没找到」", async () => {
+    const down = (async (u: string) => {
+      // 受保护资源元数据能取到（指向 vercel.com 那样的另一个域名），授权服务器那边连不上
+      if (u.includes("oauth-protected-resource")) return jsonRes({ resource: MCP_URL, authorization_servers: ["https://auth.example.com"] })
+      throw fetchFailed(withCode("ETIMEDOUT"))
+    }) as never
+    const err = await discoverAuthServer(MCP_URL, {}, down).catch((e: unknown) => e) as McpOAuthError
+    expect(err.code).toBe("DISCOVERY_FAILED")
+    expect(err.message).toContain("没能找到授权服务器的元数据（https://auth.example.com；auth.example.com，连接超时 ETIMEDOUT）")
+    expect(err.message).toContain(NETWORK_HINT)
+  })
+
+  it("服务器明确说没有（404）：保持原来的提示，不乱劝人改代理", async () => {
+    const notFound = (async () => new Response("", { status: 404 })) as never
+    const err = await discoverAuthServer(MCP_URL, {}, notFound).catch((e: unknown) => e) as McpOAuthError
+    expect(err.message).toMatch(/^没能找到授权服务器的元数据（https:\/\/mcp\.example\.com）$/)
   })
 })

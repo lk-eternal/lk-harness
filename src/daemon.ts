@@ -5228,6 +5228,7 @@ function getMcpOAuthService(): McpOAuthService {
       return { url: cfg.url, ...(headers ? { headers } : {}) };
     },
     openUrl: openExternalUrl,
+    log: (level, message) => log(level, message),
   });
   return mcpOAuthService;
 }

@@ -200,13 +200,87 @@ function isSafeEndpoint(u: string): boolean {
   } catch { return false }
 }
 
-async function getJson(f: FetchLike, url: string): Promise<Json | undefined> {
+// ── 连不上时怎么说 ─────────────────────────────────────────────
+
+/**
+ * 应用后台（daemon）的请求只走「设置 → 网络」里填的代理，不会用系统代理：
+ * 浏览器走系统代理 / VPN 能打开，不代表这里能连上。这是授权时报 fetch failed 最常见的原因。
+ */
+export const NETWORK_HINT = "应用后台只走「设置 → 网络」里填的代理，不会用系统代理（浏览器能打开，不代表应用能连上）；没填代理就是直连，填了请确认代理可用。"
+export const CERT_HINT = "HTTPS 证书校验没通过，通常是网络上的代理、公司网关或安全软件拦截了 HTTPS；请换个网络，或检查「设置 → 网络」里的代理。"
+
+const FETCH_CODE_TEXT: Record<string, string> = {
+  ETIMEDOUT: "连接超时",
+  UND_ERR_CONNECT_TIMEOUT: "连接超时",
+  UND_ERR_HEADERS_TIMEOUT: "等响应超时",
+  UND_ERR_BODY_TIMEOUT: "读响应超时",
+  UND_ERR_SOCKET: "连接被对方关闭",
+  ECONNRESET: "连接被重置",
+  ECONNREFUSED: "连接被拒绝",
+  ENOTFOUND: "域名解析失败",
+  EAI_AGAIN: "域名解析失败",
+  EHOSTUNREACH: "主机不可达",
+  ENETUNREACH: "网络不可达",
+}
+const CERT_CODE_RE = /^(?:UNABLE_TO_|SELF_SIGNED|DEPTH_ZERO|CERT_|ERR_TLS_CERT|ERR_SSL|HOSTNAME_MISMATCH)/
+
+/** 错误链上的所有 code（undici 的 `TypeError: fetch failed` 把真正的原因放在 cause 里，多地址连接失败时还套一层 AggregateError） */
+function collectErrorCodes(e: unknown, out: string[] = [], depth = 0): string[] {
+  if (depth > 3 || typeof e !== "object" || e === null) return out
+  const o = e as { code?: unknown; cause?: unknown; errors?: unknown }
+  if (typeof o.code === "string") out.push(o.code)
+  collectErrorCodes(o.cause, out, depth + 1)
+  if (Array.isArray(o.errors)) for (const x of o.errors) collectErrorCodes(x, out, depth + 1)
+  return out
+}
+
+/** 最里面一层有话可说的 message（跳过 undici 那句没信息量的 "fetch failed"） */
+function innermostMessage(e: unknown, depth = 0): string {
+  if (depth > 3 || typeof e !== "object" || e === null) return ""
+  const o = e as { message?: unknown; cause?: unknown }
+  const inner = innermostMessage(o.cause, depth + 1)
+  if (inner) return inner
+  const msg = typeof o.message === "string" ? o.message.trim() : ""
+  return msg && msg !== "fetch failed" ? msg : ""
+}
+
+/** fetch 抛出的错误是怎么回事：给人看的原因（带 code，方便对照排查）+ 是不是证书问题 */
+export function describeFetchError(e: unknown): { reason: string; cert: boolean } {
+  const codes = collectErrorCodes(e)
+  const certCode = codes.find((c) => CERT_CODE_RE.test(c))
+  if (certCode) return { reason: `证书校验失败 ${certCode}`, cert: true }
+  for (const code of codes) {
+    const text = FETCH_CODE_TEXT[code]
+    if (text) return { reason: `${text} ${code}`, cert: false }
+  }
+  const name = typeof e === "object" && e !== null ? (e as { name?: unknown }).name : undefined
+  if (name === "TimeoutError" || name === "AbortError") return { reason: `超过 ${REQUEST_TIMEOUT_MS / 1000} 秒没有响应`, cert: false }
+  const detail = innermostMessage(e) || (e instanceof Error ? e.message : String(e))
+  return { reason: codes.length ? `${detail} ${codes[0]}` : detail, cert: false }
+}
+
+function hostOf(url: string): string {
+  try { return new URL(url).host } catch { return url }
+}
+
+/** 「（域名，原因）」：说清是连哪个域名、因为什么连不上 */
+function whereAndWhy(url: string, e: unknown): string {
+  return `${hostOf(url)}，${describeFetchError(e).reason}`
+}
+
+/** 在「某某失败（域名，原因）」后面补上该怎么办：证书问题和别的网络问题的建议不一样 */
+function withNetworkHint(summary: string, e: unknown): string {
+  return `${summary}。\n${describeFetchError(e).cert ? CERT_HINT : NETWORK_HINT}`
+}
+
+async function getJson(f: FetchLike, url: string, onNetworkError?: (e: unknown) => void): Promise<Json | undefined> {
   try {
     const res = await f(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
     if (res.status !== 200) { await res.body?.cancel().catch(() => {}); return undefined }
     const body: unknown = await res.json().catch(() => undefined)
     return isObj(body) ? body : undefined
-  } catch {
+  } catch (e: unknown) {
+    onNetworkError?.(e)
     return undefined
   }
 }
@@ -234,7 +308,7 @@ export async function probeMcpAuth(url: string, headers: Record<string, string> 
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
   } catch (e: unknown) {
-    throw new McpOAuthError("PROBE_FAILED", `连不上该 MCP 服务：${e instanceof Error ? e.message : String(e)}`)
+    throw new McpOAuthError("PROBE_FAILED", withNetworkHint(`连不上该 MCP 服务（${whereAndWhy(url, e)}）`, e))
   }
   const challenge = parseBearerChallenge(res.headers.get("www-authenticate"))
   await res.body?.cancel().catch(() => {})
@@ -274,13 +348,20 @@ export async function discoverAuthServer(mcpUrl: string, challenge: BearerChalle
     `${mcp.origin}/.well-known/oauth-authorization-server`,
   ]
   let meta: Json | undefined
+  // 记下连不上（而不是 404 之类）的那几次：全都没找到时，要分得清是「服务器没有」还是「网络不通」
+  const unreachable: { url: string; error: unknown }[] = []
   for (const u of asCandidates) {
     if (!isSafeEndpoint(u)) continue
-    meta = await getJson(f, u)
+    meta = await getJson(f, u, (error) => unreachable.push({ url: u, error }))
     if (meta && str(meta.authorization_endpoint) && str(meta.token_endpoint)) break
     meta = undefined
   }
-  if (!meta) throw new McpOAuthError("DISCOVERY_FAILED", `没能找到授权服务器的元数据（${issuer.origin}）`)
+  if (!meta) {
+    const first = unreachable[0]
+    throw new McpOAuthError("DISCOVERY_FAILED", first
+      ? withNetworkHint(`没能找到授权服务器的元数据（${issuer.origin}；${whereAndWhy(first.url, first.error)}）`, first.error)
+      : `没能找到授权服务器的元数据（${issuer.origin}）`)
+  }
 
   const authorizationEndpoint = str(meta.authorization_endpoint)!
   const tokenEndpoint = str(meta.token_endpoint)!
@@ -331,7 +412,7 @@ export async function registerClient(as: AuthServerInfo, redirectUri: string, f:
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
   } catch (e: unknown) {
-    throw new McpOAuthError("NETWORK", `注册客户端时网络出错：${e instanceof Error ? e.message : String(e)}`)
+    throw new McpOAuthError("NETWORK", withNetworkHint(`注册客户端时网络出错（${whereAndWhy(as.registrationEndpoint, e)}）`, e))
   }
   const body: unknown = await res.json().catch(() => undefined)
   if (res.status >= 300 || !isObj(body) || !str(body.client_id)) {
@@ -389,7 +470,7 @@ async function postForm(endpoint: string, params: Record<string, string>, client
   try {
     res = await f(endpoint, { method: "POST", headers, body: form.toString(), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
   } catch (e: unknown) {
-    throw new McpOAuthError("NETWORK", `请求授权服务器失败：${e instanceof Error ? e.message : String(e)}`)
+    throw new McpOAuthError("NETWORK", withNetworkHint(`请求授权服务器失败（${whereAndWhy(endpoint, e)}）`, e))
   }
   const body: unknown = await res.json().catch(() => undefined)
   return { status: res.status, body: isObj(body) ? body : {} }

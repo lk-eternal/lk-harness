@@ -34,6 +34,8 @@ export interface McpOAuthServiceDeps {
   fetch?: FetchLike
   now?: () => number
   loginTimeoutMs?: number
+  /** 授权失败写进日志（远程排查时靠诊断包里的 app.log 看原因）；不传就不记 */
+  log?: (level: "WARN", message: string) => void
 }
 
 export type McpLoginStatus =
@@ -102,6 +104,15 @@ function toFailure(e: unknown): { code: McpOAuthErrorCode; error: string } {
   return { code: "NETWORK", error: e instanceof Error ? e.message : String(e) }
 }
 
+/**
+ * 日志里的一行：带查询串的链接（授权链接里有 state / client_id / code_challenge）不落盘，换行压成一个空格。
+ * 只认 ASCII 的链接字符：全角标点后面的「域名，原因」要留着
+ */
+export function mcpLoginFailureLogLine(name: string, failure: { code: McpOAuthErrorCode; error: string }): string {
+  const text = failure.error.replace(/https?:\/\/[\x21-\x7e]*\?[\x21-\x7e]*/g, "<链接>").replace(/\s*\n\s*/g, " ")
+  return `[MCP 授权] ${name} 授权失败（${failure.code}）：${text}`
+}
+
 export function createMcpOAuthService(deps: McpOAuthServiceDeps): McpOAuthService {
   const f = deps.fetch ?? fetch
   const now = deps.now ?? Date.now
@@ -116,6 +127,12 @@ export function createMcpOAuthService(deps: McpOAuthServiceDeps): McpOAuthServic
   const finishFlow = (flow: Flow, status: McpLoginStatus): void => {
     // 被同名的新流程顶掉后，旧流程的收尾不能改写新流程的状态
     if (flow.status.state === "pending") flow.status = status
+  }
+
+  /** 授权失败记一笔（用户主动取消不算失败） */
+  const logFailure = (name: string, failure: { code: McpOAuthErrorCode; error: string }): void => {
+    if (failure.code === "CANCELLED") return
+    try { deps.log?.("WARN", mcpLoginFailureLogLine(name, failure)) } catch { /* 日志写不进去不影响授权 */ }
   }
 
   return {
@@ -189,7 +206,9 @@ export function createMcpOAuthService(deps: McpOAuthServiceDeps): McpOAuthServic
             })
             finishFlow(flow, { state: "done" })
           } catch (e: unknown) {
-            finishFlow(flow, { state: "error", ...toFailure(e) })
+            const failure = toFailure(e)
+            finishFlow(flow, { state: "error", ...failure })
+            logFailure(name, failure)
           } finally {
             lb.close()
           }
@@ -199,6 +218,7 @@ export function createMcpOAuthService(deps: McpOAuthServiceDeps): McpOAuthServic
         loopback?.close()
         const failure = toFailure(e)
         finishFlow(flow, { state: "error", ...failure })
+        logFailure(name, failure)
         return { ok: false, ...failure }
       }
     },

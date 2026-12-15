@@ -11,11 +11,13 @@ let dir: string
 let world: World
 let opened: string[]
 let services: McpOAuthService[]
+let logs: string[]
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-oauth-svc-"))
   opened = []
   services = []
+  logs = []
 })
 afterEach(() => {
   // 还在等回调的流程先取消，回环端口才会关
@@ -23,14 +25,15 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
-function makeService(w: World, over: { loginTimeoutMs?: number; openUrl?: (u: string) => Promise<void>; url?: string } = {}): McpOAuthService {
+function makeService(w: World, over: { loginTimeoutMs?: number; openUrl?: (u: string) => Promise<void>; url?: string; fetch?: World["fetch"] } = {}): McpOAuthService {
   const svc = createMcpOAuthService({
     dir,
     getServerConfig: (name) => (name === "vercel" ? { url: over.url ?? MCP_URL, headers: { "X-Team": "t1" } } : undefined),
     openUrl: over.openUrl ?? (async (u) => { opened.push(u) }),
-    fetch: w.fetch,
+    fetch: over.fetch ?? w.fetch,
     now: () => 42_000,
     loginTimeoutMs: over.loginTimeoutMs,
+    log: (level, message) => { logs.push(`${level} ${message}`) },
   })
   services.push(svc)
   return svc
@@ -190,6 +193,65 @@ describe("startLogin：起不来时当场给原因", () => {
     world = createWorld()
     expect(await makeService(world).startLogin("nope")).toMatchObject({ ok: false })
     expect(world.calls).toHaveLength(0)
+  })
+})
+
+describe("授权失败写日志（远程排查靠诊断包里的 app.log）", () => {
+  /** 指定域名连不上（undici 的形态：TypeError("fetch failed") + cause），其余走假服务器 */
+  const unreachable = (host: string): World["fetch"] => async (input, init) => {
+    if (new URL(input).host === host) throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" }) })
+    return world.fetch(input, init)
+  }
+
+  it("注册客户端连不上：弹窗给的原因（域名 + 原因 + 怎么办）和日志里是同一份，日志压成一行", async () => {
+    world = createWorld({ as: { registration_endpoint: "https://api.example.com/login/oauth/register" } })
+    const r = await makeService(world, { fetch: unreachable("api.example.com") }).startLogin("vercel")
+    expect(r).toMatchObject({ ok: false, code: "NETWORK", error: expect.stringContaining("注册客户端时网络出错（api.example.com，连接超时 ETIMEDOUT）") })
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toMatch(/^WARN \[MCP 授权\] vercel 授权失败（NETWORK）：注册客户端时网络出错（api\.example\.com，连接超时 ETIMEDOUT）。/)
+    expect(logs[0]).not.toContain("\n")
+    expect(opened).toHaveLength(0)
+  })
+
+  it("后台等回调、换 token 阶段失败也记（换 token 连不上）", async () => {
+    world = createWorld({ as: { token_endpoint: "https://api.example.com/token" } })
+    const svc = makeService(world, { fetch: unreachable("api.example.com") })
+    expect(await svc.startLogin("vercel")).toEqual({ ok: true })
+    await browserCallback(opened[0])
+    await vi.waitFor(() => expect(statusOf(svc)).toMatchObject({ state: "error", code: "NETWORK" }))
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toContain("请求授权服务器失败（api.example.com，连接超时 ETIMEDOUT）")
+  })
+
+  it("授权链接（带 state / client_id）不写进日志", async () => {
+    world = createWorld()
+    const svc = makeService(world, { openUrl: async () => { throw new Error("no browser") } })
+    const r = await svc.startLogin("vercel")
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining(`${AS_ORIGIN}/authorize?`) })
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toContain("没能自动打开浏览器")
+    expect(logs[0]).toContain("<链接>")
+    expect(logs[0]).not.toContain("state=")
+    expect(logs[0]).not.toContain("client_id")
+  })
+
+  it("用户自己取消不记", async () => {
+    world = createWorld()
+    const svc = makeService(world)
+    await svc.startLogin("vercel")
+    svc.cancelLogin("vercel")
+    await vi.waitFor(() => expect(statusOf(svc)).toMatchObject({ state: "error", code: "CANCELLED" }))
+    expect(logs).toEqual([])
+  })
+
+  it("日志写不进去不影响授权", async () => {
+    world = createWorld({ prm: false, as: { authorization_endpoint: undefined } })
+    const svc = createMcpOAuthService({
+      dir, getServerConfig: () => ({ url: MCP_URL }), openUrl: async () => undefined, fetch: world.fetch,
+      log: () => { throw new Error("disk full") },
+    })
+    services.push(svc)
+    expect(await svc.startLogin("vercel")).toMatchObject({ ok: false, code: "DISCOVERY_FAILED" })
   })
 })
 
