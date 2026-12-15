@@ -861,9 +861,10 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                         />
                       )}
                       <SessionSchedules sessionKey={selected} active={active} confirm={showConfirm} onOpenSettings={() => onSettings("tasks")} />
-                      <TodoStrip key={selected} items={items} />
+                      {/* 同一组兄弟节点的 key 不能重复，否则切会话时 React 会漏删旧节点（任务清单条一条条堆在页面上）；前缀各不相同 */}
+                      <TodoStrip key={`todo:${selected}`} items={items} />
                       <QueuedStrip items={queuedItems} onEdit={editQueued} onRemove={removeQueued} onSendNow={sendQueuedNow} />
-                      <QuestionStrip key={selected} items={items} onAnswer={(q, o) => void answer(q, o)} />
+                      <QuestionStrip key={`question:${selected}`} items={items} onAnswer={(q, o) => void answer(q, o)} />
                     </>
                   }
                   below={!projectId ? (

@@ -1330,12 +1330,13 @@ export default function MobileApp() {
         {/* `/` 指令菜单：贴着输入栏上沿向上展开 */}
         <SlashMenu items={slashItems} onPick={pickSlash} />
 
-        {/* 任务清单：折叠成当前进度一行（和电脑端同一个组件） */}
-        <TodoStrip key={selected ?? ""} items={items} touch />
+        {/* 任务清单：折叠成当前进度一行（和电脑端同一个组件）。
+            下面三条的 key 前缀必须各不相同：同一组兄弟节点 key 重复时，切会话 React 会漏删旧节点，旧的条会一直堆在页面上 */}
+        <TodoStrip key={`todo:${selected ?? ""}`} items={items} touch />
 
         {/* 暂存区：排队中、还没交给 Agent 的消息（和电脑端同一个组件） */}
         <QueuedStrip
-          key={selected ?? ""}
+          key={`queued:${selected ?? ""}`}
           items={queuedItems}
           onEdit={handleEditQueued}
           onRemove={handleRemoveQueued}
@@ -1344,7 +1345,7 @@ export default function MobileApp() {
         />
 
         {/* 待回答的问题：画在输入框上方，一次问多道时逐题翻页（和电脑端同一个组件） */}
-        <QuestionStrip key={selected ?? ""} items={items} onAnswer={(q, o) => void handleAnswer(q, o)} touch />
+        <QuestionStrip key={`question:${selected ?? ""}`} items={items} onAnswer={(q, o) => void handleAnswer(q, o)} touch />
 
         {/* 待发送图片缩略图列表 */}
         {(pendingImages.length > 0 || uploadingHere.length > 0) && (
