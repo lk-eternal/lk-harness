@@ -10,7 +10,7 @@ import { workspaceDirFromSessionKey } from "../src/shared/channel-types.js"
 import type { ChatType, LaunchMeta } from "./agent-session-types"
 import type { TranscriptTurn } from "./agent-engine/types"
 import { resolveSessionChatName } from "./session-chat-name"
-import { boundedCall, createTimeoutMessage, hedgedCall, resumeTimeoutMessage } from "./bounded-call"
+import { boundedCall, createTimeoutMessage, resumeTimeoutMessage } from "./bounded-call"
 import { SdkAppendStore } from "./sdk-append-store"
 import type { LoopEventView } from "./sdk-loop-run"
 import { isLoopWaitInvocation, loopReplyOfToolCall } from "../src/shared/loop-protocol.js"
@@ -302,12 +302,6 @@ const FORCE_SEND_TIMEOUT_MS = 30_000
  * （实测一次 Resume 挂了 3 分 12 秒，期间用户没有任何回应，随后的重试 1.5 秒就成功）；正常的 Resume 约 1.5 秒。
  */
 export const SDK_LAUNCH_TIMEOUT_MS = 45_000
-/**
- * Resume 超过这么久还没返回，就并行再发起一次，先返回的用、另一个释放（总时限不变，仍是 SDK_LAUNCH_TIMEOUT_MS）。
- * Resume 是长尾：本机 133 次里 97% 在 6 秒内，偶尔卡 12 秒、33 秒（「立即发送」后新 Agent 迟迟不起来就是这种），
- * 而重试通常几秒就好。Resume 只是创建一个本地句柄，重复发起没有副作用，所以可以并行。
- */
-export const SDK_RESUME_HEDGE_MS = 6_000
 /** 没指定模型（空或 "auto"）时 SDK Agent 用的默认模型；Cursor 下线旧模型时只改这一处 */
 const SDK_DEFAULT_MODEL = "composer-2.5"
 
@@ -1304,9 +1298,8 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
     if (!wantResume) forgetResumable(sessionKey)
     const resumable = wantResume ? getResumable(sessionKey) : undefined
     // 超时放弃之后才返回的 Agent 没人接手，必须释放，否则就是一个没人管的实例
-    const releaseLateAgent = (what: string) => (late: SDKAgent, why: "timeout" | "superseded" = "timeout"): void => {
-      const reason = why === "superseded" ? "并行重试已有结果，已释放这个多余的 Agent" : "超时后才返回，已释放这个晚到的 Agent"
-      pushUiLog("SDK", "INFO", `[${sessionKey}] ${what}${reason} (agentId=${late.agentId})`)
+    const releaseLateAgent = (what: string) => (late: SDKAgent): void => {
+      pushUiLog("SDK", "INFO", `[${sessionKey}] ${what}超时后才返回，已释放这个晚到的 Agent (agentId=${late.agentId})`)
       try { late.close() } catch { /* best-effort */ }
     }
     let agent: SDKAgent | undefined
@@ -1315,16 +1308,12 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
     if (resumable && resumable.workspaceDir === workspaceDir) {
       try {
         pushUiLog("SDK", "INFO", `[${sessionKey}] Resume 恢复会话 (agentId=${resumable.agentId}, model=${JSON.stringify(modelSelection)}, 新连接/上下文保留)`)
-        // 每次调用各给一份选项副本：两次并行的 Resume 互不干扰
-        agent = await hedgedCall(
-          () => Agent.resume(resumable.agentId, { ...agentBaseOpts }),
-          {
-            hedgeAfterMs: SDK_RESUME_HEDGE_MS,
-            timeoutMs: SDK_LAUNCH_TIMEOUT_MS,
-            timeoutMessage: resumeTimeoutMessage(SDK_LAUNCH_TIMEOUT_MS),
-            onLate: releaseLateAgent("Resume"),
-            onHedge: (n) => pushUiLog("SDK", "WARN", `[${sessionKey}] Resume ${SDK_RESUME_HEDGE_MS / 1000}s 还没返回，并行再发起第 ${n} 次（先返回的用，另一个释放）`),
-          },
+        // 只发起一次：慢了就等到 45 秒时限，不并行再发（宁可慢一点，也不为抢时间多开一路）
+        agent = await boundedCall(
+          Agent.resume(resumable.agentId, agentBaseOpts),
+          SDK_LAUNCH_TIMEOUT_MS,
+          resumeTimeoutMessage(SDK_LAUNCH_TIMEOUT_MS),
+          releaseLateAgent("Resume"),
         )
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : String(e)
