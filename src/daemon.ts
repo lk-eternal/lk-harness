@@ -9,7 +9,6 @@ import {
   stopDaemonScheduledTasks,
   setDaemonSchedulerLogger,
 } from "./daemon-scheduled-tasks.js";
-import { planFeishuTextDelivery } from "./shared/feishu-text-delivery.js";
 import { stripProxyEnv, localTimestamp, createLarkClient, LarkSender, LarkMessageEvent, LarkCardActionEvent, CardButton, CardInput, CardTitle, QuestionPageView, StreamFold, StreamQuestionSegment, cleanupMediaCache } from "./shared/lark-core.js";
 import type { GroupInfoReply } from "./shared/group-info.js";
 import { readImageFileSize } from "./shared/image-size.js";
@@ -6737,14 +6736,11 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
       json(res, { ok: await ch.rt.wechat!.sendText(ch.chatId, text) });
     } else {
       const sender = ch.rt.sender!;
-      // 含真实 @ 的正文不并卡，走下面的独立文本消息：飞书只在创建消息时才给被 @ 的人 / 机器人推事件，
-      // 并进回合开头就建好的卡只是更新卡片，被 @ 的机器人收不到事件，也读不到卡里的字（见 feishu-text-delivery）
-      const standalone = planFeishuTextDelivery(text) === "standalone-message";
-      // 其余正文里的 <at> 仍按卡内语法直转，卡内显示正常
+      // 卡内 <at id=> 自带显示+通知：IM 语法直转后落卡，不再暂存/补发
       const cardBody = LarkSender.stripAtTagsForCardDisplay(text);
       // 有活跃卡则正文并入；无卡则建卡即带正文（防空白卡闪现）。
       // bodyMerged 由串行链内保证（SDK 竞态建卡时并入已有卡）——为 false 必须回退独立消息，严禁静默吞正文
-      if (!standalone && session_key && !isIndependentTaskSend(session_key, invoker_session_key)) {
+      if (session_key && !isIndependentTaskSend(session_key, invoker_session_key)) {
         const r = await ensureStreamCardForMcpMerge(session_key, ch, cardBody, byReplyTool);
         if (r.state && r.bodyMerged) {
           touchSessionLastReply(session_key);
