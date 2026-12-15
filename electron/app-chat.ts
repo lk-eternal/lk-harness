@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto"
 import { readLockFile } from "./daemon-client"
 import { getAgentResource, getChannel } from "./config-store"
 import { deleteUserSession } from "./session-dispatcher"
-import { ensureAppChatTitle, getAppChatTitles, removeAppChatChannelTitles, removeAppChatTitle, renameAppChatTitle } from "./app-chat-title"
+import { ensureAppChatTitle, getAppChatTitles, removeAppChatChannelTitles, removeAppChatTitle, renameAppChatTitle, setAppChatTitleIfAbsent } from "./app-chat-title"
 import { getAppChatPins, moveAppChatPin, removeAppChatPin, setAppChatPinned } from "./app-chat-pins"
 import { getSessionGroupStates, setSessionGroupState } from "./app-chat-session-groups"
 import { listSessionBranches, subscribeBranchChanged, switchSessionBranch } from "./session-branch"
@@ -82,6 +82,21 @@ export function renameAppChatSession(sessionKey: string, name: string): AppChatR
       return { ok: true }
     }
     renameAppChatTitle(sessionKey, name)
+    return { ok: true }
+  } catch (e: unknown) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
+ * AI 自己给会话起的标题（set_session_title）：只在会话还没有标题时才写。
+ * 用户手动改过名、别处已经起了标题的，直接忽略，不覆盖；项目会话的名字就是项目名，也不写。
+ */
+export function suggestAppChatSessionTitle(sessionKey: string, title: string): AppChatResult {
+  const channelId = channelIdFromSessionKey(sessionKey)
+  if (!channelId || getChannel(channelId)?.type !== "app") return { ok: false, error: "不是应用内对话的会话" }
+  try {
+    setAppChatTitleIfAbsent(sessionKey, title)
     return { ok: true }
   } catch (e: unknown) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }

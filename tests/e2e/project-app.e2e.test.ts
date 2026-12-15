@@ -173,6 +173,28 @@ describe("应用内项目：真实 daemon", () => {
     expect(appChat.renameAppChatSession("ch_nope|app_main::project_abc", "x")).toEqual({ ok: false, error: "不是应用内对话的会话" })
   })
 
+  it("AI 自己起的会话标题（set_session_title 经 daemon 通知主进程）：没标题才写，用户改过名不覆盖，项目会话和非应用内通道不写", async () => {
+    await boot()
+    const appChat = await import("../../electron/app-chat")
+    const titles = await import("../../electron/app-chat-title")
+    const a = `${APP_CHAT}::D:\\work\\a`
+    const b = `${APP_CHAT}::D:\\work\\b`
+
+    expect(appChat.suggestAppChatSessionTitle(a, "查日志")).toEqual({ ok: true })
+    expect(appChat.suggestAppChatSessionTitle(a, "后来又起的")).toEqual({ ok: true }) // 已有标题：忽略，不覆盖
+    expect(Object.values(titles.getAppChatTitles())).toEqual(["查日志"])
+
+    expect(appChat.renameAppChatSession(b, "用户起的名")).toEqual({ ok: true })
+    expect(appChat.suggestAppChatSessionTitle(b, "AI 起的名")).toEqual({ ok: true })
+    expect(Object.values(titles.getAppChatTitles()).sort()).toEqual(["查日志", "用户起的名"].sort())
+
+    const project = await (await import("../../electron/project-create")).createProjectFromApp(CH, { name: "项目一", templateId: "general" })
+    expect(appChat.suggestAppChatSessionTitle(project.sessionKey!, "不该存")).toEqual({ ok: true })
+    expect(Object.keys(titles.getAppChatTitles())).toHaveLength(2) // 项目会话的名字就是项目名，不进标题表
+
+    expect(appChat.suggestAppChatSessionTitle("ch_nope|app_main::D:\\work\\c", "x")).toEqual({ ok: false, error: "不是应用内对话的会话" })
+  })
+
   it("点步骤：提示词进了项目会话的队列，交给 Agent 时聊天记录里补一条提示条（标题 + 折叠全文）；全局当前项目指针不动", async () => {
     const { store, create } = await boot()
     const r = await create.createProjectFromApp(CH, { name: "写周报", templateId: "report" })

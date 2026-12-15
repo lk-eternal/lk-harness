@@ -95,7 +95,7 @@ import {
   dirBaseName,
 } from "../src/shared/session-label.js"
 import { readLockFile, getLockFilePath, httpGet, httpPost, syncActiveSession, getCurrentActiveSession, enqueueToSession, resolveMainChatId, resolveMainSessionKey } from "./daemon-client"
-import { forwardAppChatEvent, releaseQueuedAppChatMessages, renameAppChatSession } from "./app-chat"
+import { forwardAppChatEvent, releaseQueuedAppChatMessages, renameAppChatSession, suggestAppChatSessionTitle } from "./app-chat"
 import { resolveEffectiveSessionKey, resolveEffectiveModel } from "./session-key-resolver"
 import {
   applyChannelWorkspaceSwitch,
@@ -1020,9 +1020,15 @@ function connectSseQueueEvents(): void {
           } else if (ev.type === "app-chat" && ev.event) {
             forwardAppChatEvent(ev.event)
           } else if (ev.type === "app-chat-title" && ev.sessionKey && typeof ev.title === "string") {
-            // daemon 给定时任务新建的应用内专属会话：标题只有主进程能写
-            const r = renameAppChatSession(ev.sessionKey, ev.title)
-            if (!r.ok) broadcastLog(`[定时任务] 专属会话命名失败: ${r.error}`, "WARN")
+            // 标题只有主进程能写。ifAbsent：AI 自己起的标题（set_session_title），已有标题就不覆盖；
+            // 否则是 daemon 给定时任务新建的应用内专属会话命名，直接写
+            if (ev.ifAbsent === true) {
+              const r = suggestAppChatSessionTitle(ev.sessionKey, ev.title)
+              if (!r.ok) broadcastLog(`[AppChat] AI 起的会话标题没写入: ${r.error}`, "WARN")
+            } else {
+              const r = renameAppChatSession(ev.sessionKey, ev.title)
+              if (!r.ok) broadcastLog(`[定时任务] 专属会话命名失败: ${r.error}`, "WARN")
+            }
           }
         } catch { /* ignore */ }
       }

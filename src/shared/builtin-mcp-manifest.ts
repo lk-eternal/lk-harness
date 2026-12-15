@@ -38,6 +38,7 @@ export function getBuiltinMcpManifest(): BuiltinMcpGroup[] {
         { name: "send_question", description: "向用户提问并给出选项按钮，支持单选 / 多选、一次问多道；发完默认原地等用户答完。" },
         { name: "withdraw_question", description: "撤回本轮自己发出、不再需要的题（按 send_question 返回的题号）。" },
         { name: "render_branch_diff", description: "生成分支对比单文件 HTML，返回本地绝对路径。" },
+        { name: "set_session_title", description: "给应用内对话的新会话起标题（会话还没有标题时由提示词提醒调用，已有标题不覆盖）。" },
         { name: "send_result", description: "提交独立定时任务本次运行的结果。仅 task 端点（独立运行的定时任务）。" },
       ]),
     },

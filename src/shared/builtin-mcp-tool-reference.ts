@@ -58,6 +58,13 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
         { name: "compare_ref", type: "string", description: "对比分支或 commit" },
       ],
     },
+    set_session_title: {
+      summary: "给应用内对话的新会话起标题（对话页里显示的会话名）。",
+      params: [
+        { name: "title", required: true, type: "string", description: "标题，不超过 16 个字，与用户消息同一种语言，只写主题，不加引号和标点" },
+      ],
+      notes: "省掉了「单独花一次请求让模型总结标题」：新会话没有标题时，每轮提示词会提醒 AI 先调用它，标题随本轮一起起好。会话已经有标题（用户改过名、或已经起过）时忽略，不覆盖；项目会话的名字就是项目名，其他渠道没有会话标题，都不用调。AI 一直没起时，约 2 分钟后用第一条消息的开头当标题。",
+    },
     send_result: {
       summary: "提交独立定时任务本次运行的结果。仅 /mcp-task 端点。",
       params: [

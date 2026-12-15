@@ -664,9 +664,12 @@ function broadcastTempChatActiveEvent(payload: { chatId: string; sessionKey: str
   }
 }
 
-/** daemon 新建了应用内会话（定时任务的专属会话）：标题存在 electron 主进程，由它收到后写进去 */
-function broadcastAppChatTitleEvent(sessionKey: string, title: string): void {
-  const data = JSON.stringify({ type: "app-chat-title", sessionKey, title, ts: Date.now() });
+/**
+ * 应用内会话的标题：标题存在 electron 主进程，由它收到后写进去。
+ * 默认直接命名（daemon 新建的定时任务专属会话）；ifAbsent=true 是 AI 自己起的标题，主进程只在会话还没有标题时才写，不覆盖用户改过的名字。
+ */
+function broadcastAppChatTitleEvent(sessionKey: string, title: string, opts?: { ifAbsent?: boolean }): void {
+  const data = JSON.stringify({ type: "app-chat-title", sessionKey, title, ...(opts?.ifAbsent ? { ifAbsent: true } : {}), ts: Date.now() });
   for (const res of sseClients) {
     try { res.write(`data: ${data}\n\n`); } catch { sseClients.delete(res); }
   }
@@ -5316,6 +5319,43 @@ export function registerAgentOutboundTools(s: McpServer, opts?: { taskResult?: b
   if (opts?.visitor !== true) registerMediaOutboundTools(s);
   registerQuestionOutboundTool(s);
   if (opts?.visitor !== true) registerDiffTools(s);
+  if (opts?.visitor !== true) registerSessionTitleTool(s);
+}
+
+const SESSION_TITLE_MAX_INPUT_CHARS = 60;
+
+/** set_session_title 的落点：只给应用内的普通对话会话；返回给 AI 的一句话 */
+function applyAgentSessionTitle(invokerSessionKey: string | undefined, rawTitle: string): string {
+  const sk = invokerSessionKey?.trim();
+  if (!sk) return MCP_SEND_NO_ROUTE;
+  const title = Array.from(rawTitle.trim()).slice(0, SESSION_TITLE_MAX_INPUT_CHARS).join("");
+  if (!title) return "[error] 标题不能为空";
+  if (projectIdFromSessionKey(sk)) return "项目会话的名字就是项目名，不需要起标题。";
+  if (resolveChannel(sk, { allowDefault: false }).type !== "app") return "只有应用内对话有会话标题，这个会话不用起。";
+  broadcastAppChatTitleEvent(sk, title, { ifAbsent: true });
+  return "标题已记下。";
+}
+
+function registerSessionTitleTool(s: McpServer): void {
+  s.tool(
+    "set_session_title",
+    [
+      "给当前应用内对话会话起标题（会话列表里显示的名字）。只在提示词提醒你「这个会话还没有标题」时调用，调一次就够。",
+      "会话已经有标题（用户改过名、或之前已经起过）时会被忽略，不会覆盖。只对应用内的普通对话会话有效，项目会话和其他渠道不用起。",
+      "调用后正常处理用户消息，不要把起标题这件事告诉用户。",
+    ].join(""),
+    {
+      title: z.string().min(1).describe("标题，不超过 16 个字，与用户消息使用同一种语言，只写主题，不加引号和标点"),
+    },
+    async ({ title }) => {
+      try {
+        return { content: [{ type: "text" as const, text: applyAgentSessionTitle(getMcpInvokerSessionKey(), title) }] };
+      } catch (e: any) {
+        log("ERROR", `set_session_title 异常: ${e?.message ?? e}`);
+        return { content: [{ type: "text" as const, text: `[error] ${e?.message ?? "unknown error"}` }] };
+      }
+    },
+  );
 }
 
 function registerMediaOutboundTools(s: McpServer): void {
