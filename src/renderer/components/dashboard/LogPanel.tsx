@@ -1,17 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronUp, Clock, Search, X } from "lucide-react"
-import { formatLogLineForUi } from "../../../shared/log-format"
+import { logLineMatches, parseLogLineForUi } from "../../../shared/log-format"
 import { useStickToBottom } from "../../hooks/useStickToBottom"
-
-const LOG_RE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) \[(\w+)\] (\w+) (.*)$/
 
 /** 日志框最多显示的行数 */
 const LOG_WINDOW = 300
-
-/** 与主进程 escapeLogContentSingleLine 对应：展示时把 ⏎ 标记还原为换行 */
-function displayLogMessageBody(msg: string): string {
-  return msg.replace(/⏎/g, "\n")
-}
 
 const LEVEL_COLORS: Record<string, string> = {
   ERROR: "text-danger",
@@ -46,13 +39,11 @@ function renderHighlighted(text: string, query: string): React.ReactNode {
 }
 
 const LogLine = memo(function LogLine({ line, highlight = "", resolveLabel }: { line: string; highlight?: string; resolveLabel?: (sk: string) => string | undefined }) {
-  const view = formatLogLineForUi(line, resolveLabel)
-  const m = LOG_RE.exec(view)
-  if (!m) {
-    return <div className="whitespace-pre-wrap break-all text-fg-3">{renderHighlighted(displayLogMessageBody(view), highlight)}</div>
+  const view = parseLogLineForUi(line, resolveLabel)
+  if (view.kind === "plain") {
+    return <div className="whitespace-pre-wrap break-all text-fg-3">{renderHighlighted(view.text, highlight)}</div>
   }
-  const [, ts, proc, level, msg] = m
-  const body = displayLogMessageBody(msg)
+  const { ts, proc, level, body } = view
   return (
     <div className="whitespace-pre-wrap break-all" title={line.length > 120 ? line : undefined}>
       <span className="text-fg-faint">{renderHighlighted(ts, highlight)}</span>
@@ -135,15 +126,15 @@ export default function LogPanel({
   }, [logStickRef])
 
   const logQuery = logFilter.trim()
+  // 按界面上显示的文字找（会话键已换成标签）：搜的是眼睛看到的字，命中条数才和高亮对得上
   const logMatchIndexes = useMemo(() => {
-    const q = logQuery.toLowerCase()
-    if (!q) return [] as number[]
+    if (!logQuery) return [] as number[]
     const out: number[] = []
     for (let i = 0; i < logLines.length; i++) {
-      if (logLines[i].toLowerCase().includes(q)) out.push(i)
+      if (logLineMatches(logLines[i], logQuery, resolveLabel)) out.push(i)
     }
     return out
-  }, [logLines, logQuery])
+  }, [logLines, logQuery, resolveLabel])
 
   useEffect(() => {
     setLogMatchCursor(0)

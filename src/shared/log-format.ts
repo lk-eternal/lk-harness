@@ -55,6 +55,49 @@ export function formatLogLineForUi(
   return replaceTaskBracket(withChatKeys)
 }
 
+const LOG_LINE_RE = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}) \[(\w+)\] (\w+) (.*)$/
+
+/** 与主进程 escapeLogContentSingleLine 对应：展示时把 ⏎ 标记还原为换行 */
+export function displayLogMessageBody(msg: string): string {
+  return msg.replace(/⏎/g, "\n")
+}
+
+/** 界面上一行日志的样子：标准格式的拆成 时间 / 进程 / 级别 / 正文，其它的整行当正文 */
+export type LogLineView =
+  | { kind: "plain"; text: string }
+  | { kind: "entry"; ts: string; proc: string; level: string; body: string }
+
+/** 日志行在界面上实际显示的内容（sessionKey 已换成标签、⏎ 已还原成换行） */
+export function parseLogLineForUi(
+  line: string,
+  resolveLabel?: (sessionKey: string) => string | undefined,
+): LogLineView {
+  const view = formatLogLineForUi(line, resolveLabel)
+  const m = LOG_LINE_RE.exec(view)
+  if (!m) return { kind: "plain", text: displayLogMessageBody(view) }
+  return { kind: "entry", ts: m[1], proc: m[2], level: m[3], body: displayLogMessageBody(m[4]) }
+}
+
+/** 界面上高亮搜索词时分别去找的几段文字；命中条数、上一条/下一条必须和它一致，否则高亮了却数不到 */
+export function logLineSegments(view: LogLineView): string[] {
+  return view.kind === "plain" ? [view.text] : [view.ts, `[${view.proc}]`, view.level, view.body]
+}
+
+/**
+ * 这一行在界面上有没有命中搜索词（大小写不敏感）。
+ * 按界面上显示的文字找，不是按磁盘上的原始行：日志框把会话键换成了「📦 项目名」之类的标签，
+ * 用户搜的是眼睛看到的字，原始行里没有它。
+ */
+export function logLineMatches(
+  line: string,
+  query: string,
+  resolveLabel?: (sessionKey: string) => string | undefined,
+): boolean {
+  const q = query.toLowerCase()
+  if (!q) return false
+  return logLineSegments(parseLogLineForUi(line, resolveLabel)).some((s) => s.toLowerCase().includes(q))
+}
+
 /** 将 Dashboard sessionTabs 的 label/kind 转成紧凑标签（图标 + 名，不含分支） */
 export function cardLabelFromSessionTab(tab: {
   kind: string
