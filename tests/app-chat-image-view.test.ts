@@ -74,7 +74,7 @@ describe("缩略图占位的接线", () => {
 
   it("占位上的字和悬停提示都来自 imageFailureView，不再写死「图片不可用」", () => {
     expect(source).toContain("title={view.hint}")
-    expect(source).toContain("{view.label}")
+    expect(source).toContain("{!compact && view.label}")
     expect(source).not.toContain("图片不可用")
   })
 })

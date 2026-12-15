@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Check, Clock, ImageIcon, Loader2, Pencil, SendHorizontal, Trash2, X } from "lucide-react"
 import type { AppChatUserItem } from "../../../shared/app-chat-types"
 import { HANDOFF_HINT_MAX_MS, phaseAfterSend, queuedHeaderText, type HandoffPhase, type SendNowOutcome } from "./queued-strip-text"
@@ -13,13 +13,21 @@ interface Props {
   onSendNow: () => Promise<SendNowOutcome>
   /** 手机端：按钮的点按区域放大，手指点得中 */
   touch?: boolean
+  /**
+   * 怎么画一张排队消息里的图（缩略图，点击放大）。电脑端和手机端取图的方式不同（本地文件 / 手机端的图片接口），
+   * 由各自传进来；不传就只显示「🖼 张数」的小标记。className 是缩略图的尺寸
+   */
+  renderImage?: (path: string, className: string) => ReactNode
 }
+
+/** 暂存区里缩略图的尺寸：手指点得中的最小尺寸（手机）/ 一行文字高度的两倍多一点（电脑） */
+const THUMB_SIZE = "h-10 w-10"
 
 /**
  * 输入框上方的暂存区：Agent 干活时发出的消息先排在这里，不进聊天流。
  * 当前回合结束、Agent 领走后消息才进入聊天流；在那之前可以改、可以删、可以让它立刻发出（打断当前回合）。
  */
-export default function QueuedStrip({ items, onEdit, onRemove, onSendNow, touch = false }: Props) {
+export default function QueuedStrip({ items, onEdit, onRemove, onSendNow, touch = false, renderImage }: Props) {
   const iconPad = touch ? "p-2" : "p-1"
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState("")
@@ -142,12 +150,16 @@ export default function QueuedStrip({ items, onEdit, onRemove, onSendNow, touch 
             ) : (
               <>
                 <div className="min-w-0 flex-1 py-0.5 text-[13px] leading-snug text-fg-2">
-                  {item.images && item.images.length > 0 && (
+                  {item.images && item.images.length > 0 && (renderImage ? (
+                    <div data-queued-images className={`flex flex-wrap gap-1.5 ${item.text ? "mb-1" : ""}`}>
+                      {item.images.map((p) => <span key={p} className="shrink-0">{renderImage(p, THUMB_SIZE)}</span>)}
+                    </div>
+                  ) : (
                     <span className="mr-1.5 inline-flex items-center gap-0.5 rounded bg-raised px-1 text-[11px] text-fg-muted">
                       <ImageIcon size={11} />{item.images.length}
                     </span>
-                  )}
-                  <span className="line-clamp-2 whitespace-pre-wrap break-words">{item.text}</span>
+                  ))}
+                  {item.text && <span className="line-clamp-2 whitespace-pre-wrap break-words">{item.text}</span>}
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
                   <button

@@ -15,18 +15,21 @@ import { followBottomAfterScroll } from "./follow-bottom"
 import { MobilePreviewProvider } from "./MobilePreview"
 import { useFileDownload } from "./use-file-download"
 
-function MobileRemoteImage({
+/** compact：小缩略图（暂存区那种），失败占位只留图标，字放不下 */
+export function MobileRemoteImage({
   baseUrl,
   token,
   sessionKey,
   path,
   className = "h-24 w-24",
+  compact = false,
 }: {
   baseUrl: string
   token: string
   sessionKey: string
   path: string
   className?: string
+  compact?: boolean
 }) {
   const [url, setUrl] = useState<string | null>(() => peekMobileImageDataUrl(baseUrl, path) ?? null)
   const [failed, setFailed] = useState(false)
@@ -59,7 +62,7 @@ function MobileRemoteImage({
   if (failed) {
     return (
       <div className={`flex items-center justify-center gap-1 rounded-lg bg-raised text-xs text-fg-muted ${className}`}>
-        <ImageOff size={14} />图片不可用
+        <ImageOff size={14} />{!compact && "图片不可用"}
       </div>
     )
   }

@@ -69,13 +69,17 @@ export function ImageActions({ path, large }: { path: string; large?: boolean })
   )
 }
 
-/** 缩略图：点击放大，悬浮出现复制/另存为；加载失败/文件已被清理时给占位，不报错 */
-export function LocalImage({ path, className }: { path: string; className: string }) {
+/**
+ * 缩略图：点击放大，悬浮出现复制/另存为；加载失败/文件已被清理时给占位，不报错。
+ * compact：小缩略图（输入框上方暂存区那种，几十像素见方）——悬浮按钮会盖满整张图，所以不显示（放大后的查看器里照常有）；
+ * 占位只留图标，字放不下（悬停仍能看到原因）
+ */
+export function LocalImage({ path, className, compact = false }: { path: string; className: string; compact?: boolean }) {
   const { url, failed, error } = useLocalImage(path)
   const [zoom, setZoom] = useState(false)
   if (failed) {
     const view = imageFailureView(error, path)
-    return <div className={`flex items-center justify-center gap-1 rounded bg-raised text-xs text-fg-muted ${className}`} title={view.hint}><ImageOff size={14} />{view.label}</div>
+    return <div className={`flex items-center justify-center gap-1 rounded bg-raised text-xs text-fg-muted ${className}`} title={view.hint}><ImageOff size={14} />{!compact && view.label}</div>
   }
   if (!url) {
     return <div className={`flex items-center justify-center rounded bg-raised ${className}`}><Loader2 size={14} className="animate-spin text-fg-muted" /></div>
@@ -84,7 +88,7 @@ export function LocalImage({ path, className }: { path: string; className: strin
     <>
       <div className="group/img relative self-start">
         <img src={url} alt="" onClick={() => setZoom(true)} className={`cursor-zoom-in rounded object-cover ${className}`} />
-        <div className="absolute inset-x-1.5 top-1.5 hidden justify-end group-hover/img:flex"><ImageActions path={path} /></div>
+        {!compact && <div className="absolute inset-x-1.5 top-1.5 hidden justify-end group-hover/img:flex"><ImageActions path={path} /></div>}
       </div>
       {zoom && <ImageLightbox src={url} onClose={() => setZoom(false)} actions={<ImageActions path={path} large />} />}
     </>

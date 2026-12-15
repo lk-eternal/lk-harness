@@ -10,6 +10,7 @@ import ChatItemList from "../components/chat/ChatItemList"
 import Composer from "../components/chat/Composer"
 import { composerDraftKey, discardComposerDraft } from "../components/chat/composer-drafts"
 import QueuedStrip from "../components/chat/QueuedStrip"
+import { LocalImage } from "../components/chat/ItemViews"
 import TodoStrip from "../components/chat/TodoStrip"
 import QuestionStrip from "../components/chat/QuestionStrip"
 import PreviewPanel from "../components/preview/PreviewPanel"
@@ -863,7 +864,13 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                       <SessionSchedules sessionKey={selected} active={active} confirm={showConfirm} onOpenSettings={() => onSettings("tasks")} />
                       {/* 同一组兄弟节点的 key 不能重复，否则切会话时 React 会漏删旧节点（任务清单条一条条堆在页面上）；前缀各不相同 */}
                       <TodoStrip key={`todo:${selected}`} items={items} />
-                      <QueuedStrip items={queuedItems} onEdit={editQueued} onRemove={removeQueued} onSendNow={sendQueuedNow} />
+                      <QueuedStrip
+                        items={queuedItems}
+                        onEdit={editQueued}
+                        onRemove={removeQueued}
+                        onSendNow={sendQueuedNow}
+                        renderImage={(path, className) => <LocalImage path={path} className={className} compact />}
+                      />
                       <QuestionStrip key={`question:${selected}`} items={items} onAnswer={(q, o) => void answer(q, o)} />
                     </>
                   }

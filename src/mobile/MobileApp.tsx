@@ -88,7 +88,7 @@ import {
 import { useBackToClose } from "./back-stack"
 import { composerAction } from "./composer-action"
 import { isTouchPrimary, shouldSendOnEnter } from "./enter-key"
-import MobileItemList from "./MobileItems"
+import MobileItemList, { MobileRemoteImage } from "./MobileItems"
 import { BranchSheet, DirSheet, ModelSheet, PairSheet, SessionDrawer } from "./MobileModals"
 import MobileProjectBar, { NewProjectSheet } from "./MobileProject"
 import { installExternalLinkHandler } from "./external-links"
@@ -1342,6 +1342,16 @@ export default function MobileApp() {
           onRemove={handleRemoveQueued}
           onSendNow={handleSendQueuedNow}
           touch
+          renderImage={(path, className) => (
+            <MobileRemoteImage
+              baseUrl={route.activeUrl}
+              token={pairCfg.token}
+              sessionKey={selected ?? ""}
+              path={path}
+              className={className}
+              compact
+            />
+          )}
         />
 
         {/* 待回答的问题：画在输入框上方，一次问多道时逐题翻页（和电脑端同一个组件） */}
