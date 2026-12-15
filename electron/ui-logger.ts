@@ -73,6 +73,14 @@ export function broadcastLog(message: string, level: string = "INFO"): void {
   pushUiLog("Electron", level, message)
 }
 
+/**
+ * 只写 app.log，不进界面日志框（不进内存缓冲，也不推给渲染进程）。
+ * 给量大、平时没人看、只有排障时才翻文件的诊断行用；诊断包导出读的是 app.log 文件，所以这些行照样在里面。
+ */
+export function broadcastLogFileOnly(message: string, level: string = "INFO"): void {
+  appendToLogFile(formatUnifiedUiLog("Electron", level, message))
+}
+
 export function getLogBuffer(): string[] {
   return [...logBuffer]
 }

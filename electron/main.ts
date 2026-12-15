@@ -63,7 +63,7 @@ import { initAppChatNotify } from "./app-chat-notify"
 import { initFilePreview, registerPreviewScheme } from "./file-preview"
 import { initPreviewBrowser } from "./preview-browser"
 import { initMobileServer, stopMobileServer } from "./mobile-server"
-import { broadcastLog } from "./ui-logger"
+import { broadcastLog, broadcastLogFileOnly } from "./ui-logger"
 import { installHttp2Diag } from "./net-diag"
 import { windowChromeOptions } from "../src/shared/window-chrome"
 import { createIdleRestartProbes } from "./idle-probes"
@@ -540,8 +540,9 @@ app.on("before-quit", (e) => {
 
 app.whenReady().then(() => {
   void initShellPath((m) => broadcastLog(m)) // 必须最先：macOS 从 Dock 启动时 PATH 里没有终端配的 node，后面起的子进程都继承它
-  // SDK 到 Cursor 的 HTTP/2 长连接：每次断线重连都会多算一个请求，把断开的时机和原因记进 app.log（只旁听）
-  installHttp2Diag({ log: (level, message) => broadcastLog(message, level) })
+  // SDK 到 Cursor 的 HTTP/2 长连接：每次断线重连都会多算一个请求，把断开的时机和原因记进 app.log（只旁听）。
+  // 只写文件、不进界面日志框：连接正常空闲关闭也会带 WARN，刷在界面上是干扰；排障时看 app.log 或导出诊断包
+  installHttp2Diag({ log: (level, message) => broadcastLogFileOnly(message, level) })
   migrateSecretsToSafeStorage()
   scrubUndecryptableSecretsInStore()
   getConfig()
