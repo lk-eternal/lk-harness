@@ -232,7 +232,7 @@ describe("回合控制器", () => {
     expect(deps.beginTurn).not.toHaveBeenCalled()
   })
 
-  it("新的等待顶掉旧的：旧的读到 error，新的才领消息", async () => {
+  it("新的等待顶掉旧的：旧的读到 error，新的先按重连重跑立即返回一次，之后才领消息", async () => {
     let call = 0
     const deps = makeDeps({
       poll: vi.fn((signal: AbortSignal) => {
@@ -249,8 +249,137 @@ describe("回合控制器", () => {
     await vi.waitFor(() => expect(call).toBe(1))
     const second = loop.wait(new AbortController().signal)
     expect((await first).kind).toBe("error")
-    expect((await second).kind).toBe("messages")
+    expect((await second).kind).toBe("resumed")
     expect(deps.endTurn).toHaveBeenCalledTimes(1)
+    expect(call).toBe(1) // 立即返回，没有去领消息
+    // 模型拿到结果后照常再来等：这次领到消息。被顶掉的那一次不会让这一次也被当成重跑
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+  })
+
+  describe("断线重连后的等待重跑（立即返回一次，让模型写新的检查点）", () => {
+    const hang = () => vi.fn((signal: AbortSignal) => new Promise<HostPollResult>((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+    }))
+
+    it("上一次等待被掐断（curl 没了）：下一次来等立即返回 resumed，再下一次才正常挂起", async () => {
+      let t = 0
+      const poll = hang()
+      const logs: string[] = []
+      const loop = createLoopRun(makeDeps({ poll, now: () => t, log: (_l, m) => logs.push(m) }))
+      loop.begin(firstTurn)
+      const ac = new AbortController()
+      const first = loop.wait(ac.signal)
+      await vi.waitFor(() => expect(poll).toHaveBeenCalledTimes(1))
+      t += 80_000
+      ac.abort()
+      expect((await first).kind).toBe("error")
+
+      const second = await loop.wait(new AbortController().signal)
+      expect(second).toEqual({ kind: "resumed", count: 1, waitedMs: 80_000 })
+      expect(poll).toHaveBeenCalledTimes(1) // 立即返回，不挂起
+      expect(loop.waiting).toBe(true) // 模型接下来的输出还是「等待期间」的，不进卡
+      expect(logs.some((m) => m.includes("立即返回一次"))).toBe(true)
+
+      // 模型照常再来等：这次正常挂起
+      const third = loop.wait(new AbortController().signal)
+      await vi.waitFor(() => expect(poll).toHaveBeenCalledTimes(2))
+      loop.close()
+      expect((await third).kind).toBe("error")
+    })
+
+    it("第一次等待（没有上一次）不算重跑", async () => {
+      const poll = hang()
+      const loop = createLoopRun(makeDeps({ poll }))
+      loop.begin(firstTurn)
+      const first = loop.wait(new AbortController().signal)
+      await vi.waitFor(() => expect(poll).toHaveBeenCalledTimes(1))
+      loop.close()
+      expect((await first).kind).toBe("error")
+    })
+
+    it("正常返回过的等待（messages / timeout）之后再来等：不算重跑", async () => {
+      let t = 0
+      const queue: HostPollResult[] = [{ messages: [msg("m2")] }, { messages: [], reason: "timeout" }, { messages: [msg("m3")] }]
+      const poll = vi.fn(async (): Promise<HostPollResult> => { t += 5 * 60_000; return queue.shift() ?? { messages: [] } })
+      const loop = createLoopRun(makeDeps({ poll, now: () => t, waitCapMs: 4 * 60_000 }))
+      loop.begin(firstTurn)
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("timeout")
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("messages")
+    })
+
+    it("连着多次断线：每次重跑都立即返回，每次的 count 递增", async () => {
+      let t = 0
+      const loop = createLoopRun(makeDeps({ poll: hang(), now: () => t }))
+      loop.begin(firstTurn)
+      const counts: number[] = []
+      for (let i = 0; i < 3; i++) {
+        const ac = new AbortController()
+        const p = loop.wait(ac.signal)
+        await new Promise((r) => setTimeout(r, 0))
+        t += 60_000
+        ac.abort()
+        await p
+        const r = await loop.wait(new AbortController().signal)
+        if (r.kind === "resumed") counts.push(r.count)
+        t += 60_000
+      }
+      expect(counts).toEqual([1, 2, 3])
+    })
+
+    it("抖得太快（10 秒内又一次重跑）：不再立即返回，免得模型空转", async () => {
+      let t = 0
+      const poll = hang()
+      const loop = createLoopRun(makeDeps({ poll, now: () => t }))
+      loop.begin(firstTurn)
+      const ac1 = new AbortController()
+      const p1 = loop.wait(ac1.signal)
+      await vi.waitFor(() => expect(poll).toHaveBeenCalledTimes(1))
+      ac1.abort()
+      await p1
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("resumed")
+
+      // 模型来等，马上又被打断；3 秒后再来
+      const ac2 = new AbortController()
+      const p2 = loop.wait(ac2.signal)
+      await vi.waitFor(() => expect(poll).toHaveBeenCalledTimes(2))
+      t += 3_000
+      ac2.abort()
+      await p2
+      const p3 = loop.wait(new AbortController().signal)
+      await vi.waitFor(() => expect(poll).toHaveBeenCalledTimes(3)) // 没有立即返回：直接挂起
+      loop.close()
+      expect((await p3).kind).toBe("error")
+    })
+
+    it("run 已经结束（close）后的等待是 error，不是 resumed", async () => {
+      const loop = createLoopRun(makeDeps({ poll: hang() }))
+      loop.begin(firstTurn)
+      const ac = new AbortController()
+      const p = loop.wait(ac.signal)
+      await new Promise((r) => setTimeout(r, 0))
+      ac.abort()
+      await p
+      loop.close()
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("error")
+    })
+
+    it("被打断时这一轮还开着（还没收口）：重跑时仍然先收口，再立即返回", async () => {
+      const deps = makeDeps({ poll: hang(), eventDrainMs: 5_000 })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+      const ac = new AbortController()
+      const first = loop.wait(ac.signal) // 卡在等命令的 running 事件上
+      await new Promise((r) => setTimeout(r, 20))
+      ac.abort()
+      expect((await first).kind).toBe("error")
+      expect(deps.endTurn).not.toHaveBeenCalled()
+
+      loop.hideCall("c1") // 事件到了
+      const second = await loop.wait(new AbortController().signal)
+      expect(second.kind).toBe("resumed")
+      expect(deps.endTurn).toHaveBeenCalledTimes(1)
+    })
   })
 
   it("run 结束 close：掐掉挂着的等待，交回还开着的那一轮；之后的等待一律 error", async () => {

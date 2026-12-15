@@ -189,6 +189,24 @@ describe("响应正文", () => {
     expect(out).toContain("不要再运行任何命令")
   })
 
+  const resumed = (count: number, ms: number) => formatLoopWaitResponse({ kind: "resumed", count, waitedMs: ms })
+
+  it("连接恢复后的立即返回：第一行复用 timeout 标记（老提示词也认得），让模型不输出、立即再等", () => {
+    const out = resumed(1, 80_000)
+    expect(out.split("\n")[0]).toBe(LOOP_TIMEOUT_MARK)
+    expect(out).toContain("连接刚恢复")
+    expect(out).toContain("立即再运行同一条命令")
+    expect(out).toContain("不要输出任何文字")
+    expect(out).toContain("Your messages have been flagged as looping")
+  })
+
+  it("连接恢复后的立即返回：带上第几次、安静了多久（不足一分钟按秒），每次的正文都不一样", () => {
+    expect(resumed(2, 20_000)).toContain("第 2 次")
+    expect(resumed(2, 20_000)).toContain("已经 20 秒")
+    expect(resumed(3, 9 * 60_000)).toContain("已经 9 分钟")
+    expect(new Set([resumed(1, 20_000), resumed(2, 20_000), resumed(2, 9 * 60_000)]).size).toBe(3)
+  })
+
   it("每种响应的第一行互不相同，模型和宿主都靠它区分", () => {
     const firstLines = [
       formatLoopWaitResponse({ kind: "messages", text: "x" }),

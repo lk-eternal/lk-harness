@@ -73,6 +73,9 @@ export interface LoopRun<D = unknown> {
 /** 事件流（agent-sdk 的 handleSdkEvent）需要看到的那一小块：要不要丢事件、要不要藏等待命令的调用 */
 export type LoopEventView = Pick<LoopRun, "waiting" | "inTurn" | "hideCall" | "isCallHidden" | "noteOutput" | "undelivered">
 
+/** 两次「重跑立即返回」之间至少隔这么久：连接来回抖的时候别让模型空转 */
+const RESUME_MIN_GAP_MS = 10_000
+
 const END_TEXT: Record<LoopExitReason, string> = {
   "daemon-end": "后台通知本会话无需继续等待",
   "poll-failed": "",
@@ -118,6 +121,15 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   let timeouts = 0
   let turns = 0
   let activeWait: AbortController | null = null
+  /**
+   * 上一次等待是被打断的（连接断了，或被新来的顶掉），模型还没拿到它的结果。
+   * SDK 在断线重连后会把没返回的等待命令重跑一遍：这时模型那边没有新的输出、也就没有新的检查点，
+   * 连续两次这样重连 SDK 就会判「重复恢复、没有进展」把整个 run 终止。所以重跑的这一次立即返回一次，
+   * 让模型这一步有输出、写下检查点（代价是多一步推理）
+   */
+  let interrupted = false
+  let resumes = 0
+  let lastResumedAt = Number.NEGATIVE_INFINITY
   const life = new AbortController()
   const hidden = new Set<string>()
 
@@ -127,7 +139,7 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     return { kind: "end", reason: END_TEXT[reason] }
   }
 
-  async function waitInner(sig: AbortSignal): Promise<LoopWaitResult> {
+  async function waitInner(sig: AbortSignal, rerun: boolean): Promise<LoopWaitResult> {
     if (open) {
       await waitForCallEvent(sig)
       if (sig.aborted) return { kind: "error", reason: "等待被中止" }
@@ -153,6 +165,12 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     }
 
     waiting = true
+    if (rerun && now() - lastResumedAt >= RESUME_MIN_GAP_MS) {
+      resumes++
+      lastResumedAt = now()
+      log("INFO", `上一次等待被打断（多半是 SDK 断线重连后把等待命令重跑了），立即返回一次让模型写新的检查点（本次连续对话第 ${resumes} 次）`)
+      return { kind: "resumed", count: resumes, waitedMs: now() - lastActiveAt }
+    }
     const deadline = now() + waitCapMs
     for (;;) {
       if (sig.aborted) return { kind: "error", reason: "等待被中止" }
@@ -205,6 +223,9 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   async function wait(signal: AbortSignal): Promise<LoopWaitResult> {
     if (closed) return { kind: "error", reason: "本次连续对话已结束" }
     if (exitReason) return { kind: "end", reason: END_TEXT[exitReason] }
+    // 上一次等待没有正常返回（还挂着就被顶掉，或连接断了被掐掉）：这一次多半是 SDK 断线重连后把等待命令重跑了一遍
+    const rerun = interrupted || activeWait !== null
+    interrupted = false
     // 同一时刻只留一个有效等待：新来的顶掉旧的（旧连接多半已经断了，没断也只是让它读到 error）
     activeWait?.abort()
     const mine = new AbortController()
@@ -214,11 +235,15 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     life.signal.addEventListener("abort", abortMine, { once: true })
     if (signal.aborted || life.signal.aborted) mine.abort()
     try {
-      return await waitInner(mine.signal)
+      return await waitInner(mine.signal, rerun)
     } finally {
       signal.removeEventListener("abort", abortMine)
       life.signal.removeEventListener("abort", abortMine)
-      if (activeWait === mine) activeWait = null
+      if (activeWait === mine) {
+        activeWait = null
+        // 被顶掉的不算：顶掉它的那一次已经按重跑处理过了，不能再让下一次重复处理
+        if (mine.signal.aborted && !closed) interrupted = true
+      }
     }
   }
 

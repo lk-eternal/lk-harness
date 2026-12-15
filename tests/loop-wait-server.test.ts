@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { registerLoopWait, stopLoopWaitServer } from "../electron/loop-wait-server"
 import { LOOP_END_MARK, LOOP_ERROR_MARK, LOOP_MESSAGES_MARK, LOOP_TIMEOUT_MARK, LOOP_WAIT_PATH } from "../src/shared/loop-protocol"
 
@@ -77,6 +77,46 @@ describe("单次请求的等待接口", () => {
     await req
     await abortedSeen
     expect(seen?.aborted).toBe(true)
+  })
+
+  it("接上回合控制器：curl 被掐断后 SDK 把命令重跑，重跑的这次立即返回（连接刚恢复），再来才正常挂起", async () => {
+    const { createLoopRun } = await import("../electron/sdk-loop-run")
+    const pollSignals: AbortSignal[] = []
+    const loop = createLoopRun({
+      poll: (signal) => new Promise((_, reject) => {
+        pollSignals.push(signal)
+        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+      }),
+      freshOf: async (m) => m,
+      endTurn: async () => undefined,
+      beginTurn: async () => ({ text: "x", delivery: undefined }),
+      turnEndsWithReply: () => true,
+      eventDrainMs: 0,
+    })
+    loop.begin({ messages: [{ messageId: "m1", text: "m1" }], delivery: undefined })
+    const reg = await registerLoopWait((signal) => loop.wait(signal))
+
+    // 第一次：curl 挂着，然后被掐断（流断了，SDK 取消了命令）
+    const ac = new AbortController()
+    const first = fetch(url(reg.port, reg.token), { signal: ac.signal }).catch(() => undefined)
+    await vi.waitFor(() => expect(pollSignals.length).toBe(1))
+    ac.abort()
+    await first
+    await vi.waitFor(() => expect(pollSignals[0].aborted).toBe(true))
+
+    // SDK 重连后把同一条命令重跑：立即返回，标记仍是 timeout
+    const body = await (await fetch(url(reg.port, reg.token))).text()
+    expect(body.split("\n")[0]).toBe(LOOP_TIMEOUT_MARK)
+    expect(body).toContain("连接刚恢复")
+    expect(pollSignals.length).toBe(1)
+
+    // 模型拿到结果后照常再来等：这次挂起
+    const ac2 = new AbortController()
+    const third = fetch(url(reg.port, reg.token), { signal: ac2.signal }).catch(() => undefined)
+    await vi.waitFor(() => expect(pollSignals.length).toBe(2))
+    ac2.abort()
+    await third
+    loop.close()
   })
 
   it("可以挂很久再返回（不会被默认的请求超时掐掉）", async () => {

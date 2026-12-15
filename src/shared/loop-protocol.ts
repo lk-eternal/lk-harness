@@ -115,6 +115,11 @@ export type LoopWaitResult =
   | { kind: "messages"; text: string }
   /** count：这一段安静以来第几次超时；waitedMs：这一段安静已经多久。每次的响应正文因此都不一样 */
   | { kind: "timeout"; count: number; waitedMs: number }
+  /**
+   * 上一次等待被打断（SDK 断线重连后把没返回的等待命令重跑了一遍）：立即返回，让模型这一步产出新的输出、写下新的检查点。
+   * count：这个 run 里第几次；waitedMs：这一段安静已经多久。每次的响应正文因此都不一样
+   */
+  | { kind: "resumed"; count: number; waitedMs: number }
   | { kind: "no-reply" }
   | { kind: "end"; reason?: string }
   | { kind: "error"; reason: string }
@@ -126,6 +131,9 @@ export function formatLoopWaitResponse(r: LoopWaitResult): string {
       return `${LOOP_MESSAGES_MARK}\n${r.text}\n\n${LOOP_REPLY_REMINDER}`
     case "timeout":
       return `${LOOP_TIMEOUT_MARK}\n暂时没有新消息（这是第 ${r.count} 次等待超时，已经等了 ${Math.round(r.waitedMs / 60_000)} 分钟）。不要输出任何文字，立即再运行同一条命令。${LOOP_REPEAT_NOTICE}`
+    case "resumed":
+      // 复用 timeout 的标记：协议块里它的处理方式就是「不输出文字、立即再等」，已经在跑的老 run 的提示词也认得
+      return `${LOOP_TIMEOUT_MARK}\n连接刚恢复（这个会话里第 ${r.count} 次），暂时没有新消息（这一段安静已经 ${r.waitedMs < 60_000 ? `${Math.round(r.waitedMs / 1000)} 秒` : `${Math.round(r.waitedMs / 60_000)} 分钟`}）。不要输出任何文字，立即再运行同一条命令。${LOOP_REPEAT_NOTICE}`
     case "no-reply":
       return `${LOOP_NO_REPLY_MARK}\n这一轮你没有调用 ${LOOP_REPLY_TOOL}，用户什么都没收到：写在正文、思考里的内容他都看不到。请调用 MCP \`${LOOP_MCP_KEY}\` 的 ${LOOP_REPLY_TOOL} 工具，把要对用户说的话发出去；确实没有要说的，也发一句已处理。发完后立即再运行同一条命令。`
     case "end":
