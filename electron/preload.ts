@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron"
+import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { AgentResource, MessageChannel, ChannelStatusInfo } from "../src/shared/channel-types"
 import type { AppChatEvent, AppChatResult, AppChatSendPayload } from "../src/shared/app-chat-types"
 import type { HistoryQuery } from "../src/shared/app-chat-history-page"
@@ -192,6 +192,10 @@ const api = {
   appChatSetSessionDir: (sessionKey: string, dir: string): Promise<AppChatResult> => ipcRenderer.invoke("app-chat:set-session-dir", sessionKey, dir),
   appChatUsage: (channelId: string): Promise<AppChatResult> => ipcRenderer.invoke("app-chat:usage", channelId),
   appChatLastActive: (sessionKeys: string[]): Promise<AppChatResult> => ipcRenderer.invoke("app-chat:last-active", sessionKeys),
+  /** 拖进输入框的文件 / 文件夹在本机的路径；没有本地路径的（从浏览器拖来的内容等）返回空串 */
+  getPathForFile: (file: File): string => {
+    try { return webUtils.getPathForFile(file) } catch { return "" }
+  },
   appChatSaveImage: (bytes: ArrayBuffer, ext: string): Promise<{ ok: true; path: string } | { ok: false; error: string }> => ipcRenderer.invoke("app-chat:save-image", bytes, ext),
   appChatReadImage: (file: string): Promise<{ ok: true; dataUrl: string } | { ok: false; error: string }> => ipcRenderer.invoke("app-chat:read-image", file),
   appChatCopyImage: (file: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("app-chat:copy-image", file),

@@ -266,6 +266,8 @@ declare global {
     appChatSetSessionDir(sessionKey: string, dir: string): Promise<AppChatResultType>
     appChatUsage(channelId: string): Promise<AppChatResultType>
     appChatLastActive(sessionKeys: string[]): Promise<AppChatResultType>
+    /** 拖进输入框的文件 / 文件夹在本机的路径；没有本地路径的（从浏览器拖来的内容等）返回空串 */
+    getPathForFile(file: File): string
     appChatSaveImage(bytes: ArrayBuffer, ext: string): Promise<{ ok: true; path: string } | { ok: false; error: string }>
     appChatReadImage(file: string): Promise<{ ok: true; dataUrl: string } | { ok: false; error: string }>
     appChatCopyImage(file: string): Promise<{ ok: boolean; error?: string }>

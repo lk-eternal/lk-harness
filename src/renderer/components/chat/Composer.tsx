@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ArrowUp, ImagePlus, Square, X } from "lucide-react"
 import { slashMenuItems, slashQueryOf } from "../../../shared/command-catalog"
 import { composerDrafts } from "./composer-drafts"
+import { formatDroppedPaths, insertAtSelection, partitionDroppedFiles } from "./composer-drop"
 import { ImageLightbox } from "./ImageLightbox"
 
 interface Props {
@@ -31,7 +32,7 @@ const EXT_BY_MIME: Record<string, string> = {
 }
 const MAX_TEXTAREA_PX = 200
 
-/** 输入区：Enter 发送、Shift+Enter 换行；粘贴/拖入/选择图片；`/` 唤起指令菜单 */
+/** 输入区：Enter 发送、Shift+Enter 换行；粘贴/拖入/选择图片，拖入其它文件或文件夹则写入路径；`/` 唤起指令菜单 */
 export default function Composer({ draftKey, disabled, busy, top, footer, below, onSend, onStop, onError }: Props) {
   const getDraft = () => composerDrafts.get(draftKey)
   const { text, images } = useSyncExternalStore(composerDrafts.subscribe, getDraft, getDraft)
@@ -85,6 +86,23 @@ export default function Composer({ draftKey, disabled, busy, top, footer, below,
 
   const removeImage = (path: string) => {
     composerDrafts.update(draftKey, (d) => ({ ...d, images: d.images.filter((i) => i.path !== path) }))
+  }
+
+  /** 拖入的文件 / 文件夹路径写进输入框：光标在输入框里就写在光标处（选中的会被替换），否则接在末尾 */
+  const insertDroppedPaths = (pathsText: string) => {
+    const el = textareaRef.current
+    const current = composerDrafts.get(draftKey).text
+    const focused = !!el && document.activeElement === el
+    const r = insertAtSelection(current, focused ? el.selectionStart : current.length, focused ? el.selectionEnd : current.length, pathsText)
+    composerDrafts.update(draftKey, (d) => ({ ...d, text: r.text }))
+    setMenuClosed(false)
+    // 重新渲染之后再放光标：写完路径可以直接接着打字
+    requestAnimationFrame(() => {
+      const t = textareaRef.current
+      if (!t) return
+      t.focus()
+      t.setSelectionRange(r.caret, r.caret)
+    })
   }
 
   const submit = () => {
@@ -146,7 +164,11 @@ export default function Composer({ draftKey, disabled, busy, top, footer, below,
             setDragging(false)
             if (disabled) return
             const files = Array.from(e.dataTransfer.files)
-            if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addImageFiles(files) }
+            const { images: droppedImages, others } = partitionDroppedFiles(files)
+            // 图片照旧作为图片附件；其它文件 / 文件夹把本地路径写进输入框（没有本地路径的拖入内容读出来是空串，直接忽略）
+            if (droppedImages.length > 0) { e.preventDefault(); void addImageFiles(files) }
+            const pathsText = formatDroppedPaths(others.map((f) => window.electronAPI.getPathForFile(f)))
+            if (pathsText) { e.preventDefault(); insertDroppedPaths(pathsText) }
           }}
           className={`rounded-2xl border bg-page shadow-sm transition ${dragging ? "border-focus" : "border-line focus-within:border-focus"} ${disabled ? "opacity-50" : ""}`}
         >
