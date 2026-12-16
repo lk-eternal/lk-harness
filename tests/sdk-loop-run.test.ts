@@ -141,7 +141,89 @@ describe("回合控制器", () => {
     expect(deps.beginTurn).toHaveBeenCalledTimes(1)
   })
 
-  it("没有空闲上限：一整天没人说话也只是每到单次等待上限让模型再来一次，从不收尾", async () => {
+  describe("空闲收尾（idleEndMs）", () => {
+    /** 每次 poll 过 4 分钟、空返回；单次等待上限 10 分钟 */
+    function quietDeps(over: Partial<LoopRunDeps<string>> = {}) {
+      const st = { t: 0 }
+      const log = vi.fn()
+      const deps = makeDeps({
+        poll: vi.fn(async () => { st.t += 4 * 60_000; return { messages: [], reason: "timeout" as const } }),
+        now: () => st.t,
+        waitCapMs: 10 * 60_000,
+        log,
+        ...over,
+      })
+      return { st, deps, log }
+    }
+
+    it("上一轮收口后够久没有新消息：先照常 timeout 心跳，到点让模型收尾（end），run 因 idle 结束", async () => {
+      const { deps, log } = quietDeps({ idleEndMs: 30 * 60_000 })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+      const sig = new AbortController().signal
+
+      expect(await loop.wait(sig)).toEqual({ kind: "timeout", count: 1, waitedMs: 12 * 60_000 })
+      expect(await loop.wait(sig)).toEqual({ kind: "timeout", count: 2, waitedMs: 24 * 60_000 })
+      expect(loop.exitReason).toBeUndefined()
+      // 第三次等待：28 分钟还没到上限，32 分钟那次 poll 返回后发现已经够久了
+      const r = await loop.wait(sig)
+      expect(r).toMatchObject({ kind: "end", reason: expect.stringContaining("收尾") })
+      expect(loop.exitReason).toBe("idle")
+      expect(deps.poll).toHaveBeenCalledTimes(8) // 12 + 12 + 8 分钟，每 4 分钟一段
+      expect(log).toHaveBeenCalledWith("INFO", expect.stringContaining("32 分钟没有新消息"))
+      expect(deps.beginTurn).not.toHaveBeenCalled()
+    })
+
+    it("收尾之后再来等：照旧返回 end，不会又挂起去 poll", async () => {
+      const { deps } = quietDeps({ idleEndMs: 8 * 60_000 })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("end")
+      const polls = (deps.poll as ReturnType<typeof vi.fn>).mock.calls.length
+      expect((await loop.wait(new AbortController().signal)).kind).toBe("end")
+      expect((deps.poll as ReturnType<typeof vi.fn>).mock.calls.length).toBe(polls)
+    })
+
+    it("没到上限就来了消息：照常开新一轮；这一轮收口后空闲从头计，不是从 run 开始计", async () => {
+      const st = { t: 0 }
+      let polls = 0
+      const deps = makeDeps({
+        // 第 5 次 poll（20 分钟）来消息；之后每次 4 分钟空返回
+        poll: vi.fn(async () => {
+          st.t += 4 * 60_000
+          polls++
+          return polls === 5 ? { messages: [msg("m2")] } : { messages: [], reason: "timeout" as const }
+        }),
+        now: () => st.t,
+        waitCapMs: 60 * 60_000,
+        idleEndMs: 30 * 60_000,
+      })
+      const loop = createLoopRun(deps)
+      loop.begin(firstTurn)
+      const sig = new AbortController().signal
+      expect(await loop.wait(sig)).toMatchObject({ kind: "messages" }) // 20 分钟时来了 m2，没到 30 分钟
+      expect(loop.exitReason).toBeUndefined()
+      // m2 这一轮在 20 分钟时开始、下一次 wait（还是 20 分钟）收口：从这时起再安静 30 分钟才收尾，而不是 run 开始后的第 30 分钟
+      const r = await loop.wait(sig)
+      expect(r.kind).toBe("end")
+      expect(st.t).toBe(52 * 60_000) // 20 + 32：第 8 段 poll 返回后够 30 分钟
+      expect(loop.exitReason).toBe("idle")
+    })
+
+    it("不设 / 设成 0 / 不是数：不限，一直只是 timeout 心跳", async () => {
+      for (const idleEndMs of [undefined, 0, Number.NaN, -5]) {
+        const { deps } = quietDeps({ idleEndMs })
+        const loop = createLoopRun(deps)
+        loop.begin(firstTurn)
+        for (let i = 0; i < 20; i++) {
+          expect(await loop.wait(new AbortController().signal)).toMatchObject({ kind: "timeout" })
+        }
+        expect(loop.exitReason).toBeUndefined()
+      }
+    })
+  })
+
+  it("没配空闲收尾（idleEndMs 不设）：一整天没人说话也只是每到单次等待上限让模型再来一次，不收尾", async () => {
     let t = 0
     const deps = makeDeps({
       poll: vi.fn(async () => { t += 4 * 60_000; return { messages: [], reason: "timeout" as const } }),

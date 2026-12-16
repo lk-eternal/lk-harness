@@ -46,6 +46,7 @@ export const cursorSdkEngine: AgentEngine = {
       keepSession: p.keepSession,
       persistentPoll: p.persistentPoll,
       singleRun: p.singleRun,
+      singleRunIdleMin: p.singleRunIdleMin,
       newSession: p.newSession,
       pendingMessageIds: p.pendingMessageIds,
       includeAdmin: p.includeAdmin,

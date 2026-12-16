@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto"
 import * as path from "node:path"
 import * as os from "node:os"
 import type { AgentResource, MessageChannel } from "../src/shared/channel-types"
-import { APP_CHANNEL_CHAT_ID, channelIdFromSessionKey } from "../src/shared/channel-types"
+import { APP_CHANNEL_CHAT_ID, channelIdFromSessionKey, normalizeSingleRunIdleMin } from "../src/shared/channel-types"
 import { accessDefaultsFor } from "../src/shared/channel-access"
 import { getSessionRecord } from "../src/shared/session-overrides-store.js"
 import { preserveChannelBindings } from "../src/shared/channel-binding.js"
@@ -515,9 +515,11 @@ function withChannelDefaults(c: MessageChannel, cfg: Pick<AppConfig, "allowOther
     streamKeepPerKindMain: c.streamKeepPerKindMain ?? c.streamKeepPerKind ?? 5,
     hideThinkingOnFinishMain: c.hideThinkingOnFinishMain ?? c.hideThinkingOnFinish ?? true,
     singleRunMain: c.singleRunMain ?? false,
+    singleRunIdleMinMain: normalizeSingleRunIdleMin(c.singleRunIdleMinMain),
     keepSessionOthers: c.keepSessionOthers ?? true,
     persistentPollOthers: c.persistentPollOthers ?? false,
     singleRunOthers: c.singleRunOthers ?? false,
+    singleRunIdleMinOthers: normalizeSingleRunIdleMin(c.singleRunIdleMinOthers),
     showThinkingOthers: c.showThinkingOthers ?? false,
     streamKeepPerKindOthers: c.streamKeepPerKindOthers ?? 5,
     hideThinkingOnFinishOthers: c.hideThinkingOnFinishOthers ?? true,

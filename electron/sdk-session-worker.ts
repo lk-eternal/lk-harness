@@ -29,6 +29,7 @@ import { createLoopRun, type LoopRun, type LoopTurn } from "./sdk-loop-run"
 import { registerLoopWait, type LoopWaitRegistration } from "./loop-wait-server"
 import { postStandbyOff } from "./stream-card"
 import { buildLoopProtocolBlock, buildLoopWaitCommand } from "../src/shared/loop-protocol.js"
+import { normalizeSingleRunIdleMin } from "../src/shared/channel-types.js"
 
 export type SdkWorkerPhase = "listening" | "processing" | "stopping"
 
@@ -38,6 +39,8 @@ interface WorkerState {
   persistentPoll: boolean
   /** 单次请求连续对话：一个 run 里连续处理多条消息（需要 persistentPoll） */
   singleRun: boolean
+  /** 连续对话空闲多少分钟没有新消息就收尾；0 = 不限 */
+  singleRunIdleMin: number
   /** 当前 run 的回合控制器；不在连续模式的 run 为 undefined */
   loop?: LoopRun<HostPromptDelivery>
   promptCtx: PromptAssemblyContext
@@ -301,6 +304,8 @@ async function openLoopRun(state: WorkerState): Promise<{ loop: LoopRun<HostProm
       endTurn: (turn) => endLoopTurn(state, turn),
       beginTurn: (fresh) => beginLoopTurn(state, fresh),
       turnEndsWithReply: () => sdkLoopTurnEndsWithReply(session),
+      // 没人说话够久就收尾：不然整夜挂着，服务端每掐一次长连接 SDK 重连一次、就多算一次请求
+      idleEndMs: state.singleRunIdleMin * 60_000,
       log: (level, message) => pushUiLog("SDK", level, `[${sessionKey}] [loop] ${message}`),
     })
     const reg = await registerLoopWait((signal) => loop.wait(signal))
@@ -317,6 +322,8 @@ export function startSdkWorkerLoop(
     persistentPoll: boolean
     /** 单次请求连续对话（默认关；只在 persistentPoll 下有意义） */
     singleRun?: boolean
+    /** 连续对话空闲多少分钟没有新消息就收尾（0 = 不限；没传按默认） */
+    singleRunIdleMin?: number
     promptCtx: PromptAssemblyContext
     taskMessage?: string
     historyTurns?: HistoryTurn[]
@@ -330,6 +337,7 @@ export function startSdkWorkerLoop(
     phase: "listening",
     persistentPoll: opts.persistentPoll,
     singleRun: opts.persistentPoll && opts.singleRun === true,
+    singleRunIdleMin: normalizeSingleRunIdleMin(opts.singleRunIdleMin),
     promptCtx: opts.promptCtx,
     taskMessage: opts.taskMessage,
     historyTurns: opts.historyTurns,

@@ -8,7 +8,7 @@ import { LOOP_WAIT_CAP_MS, type LoopWaitResult } from "../src/shared/loop-protoc
  * 这里不碰任何 Electron / SDK 细节：领消息、收口、开轮都由调用方注入，方便单测。
  */
 
-export type LoopExitReason = "daemon-end" | "poll-failed" | "begin-failed"
+export type LoopExitReason = "daemon-end" | "poll-failed" | "begin-failed" | "idle"
 
 /** 一轮：这一批消息，以及随这一轮交给模型的宿主提示词（收口时用来记指纹） */
 export interface LoopTurn<D = unknown> {
@@ -31,6 +31,12 @@ export interface LoopRunDeps<D = unknown> {
   turnEndsWithReply(): boolean
   now?: () => number
   waitCapMs?: number
+  /**
+   * 空闲收尾：上一轮收口之后这么久没有新消息，就让模型收尾（返回 end）。不设或 0 = 不限。
+   * 不收尾的话，run 一直挂着，Cursor 服务端隔几十分钟掐一次长连接，SDK 每次自动重连都多算一次请求（整夜十几次）；
+   * 收尾之后下一条消息 Resume 新开一个 run，只算一次。检查在每段 poll 返回之后，所以实际会比设定的多等不到一段 poll 的时间
+   */
+  idleEndMs?: number
   /**
    * 等命令的 running 事件落地的上限（毫秒）。命令请求到达时，模型这一轮的正文、思考可能还有几个事件在事件流里没处理完；
    * 先等等命令的 running 事件（它排在这一轮所有输出之后），再收口，不然尾巴会被丢掉。
@@ -80,12 +86,14 @@ const END_TEXT: Record<LoopExitReason, string> = {
   "daemon-end": "后台通知本会话无需继续等待",
   "poll-failed": "",
   "begin-failed": "",
+  idle: "已经很久没有新消息，先收尾（用户下一条消息会自动接上这段对话）",
 }
 
 export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
   const now = deps.now ?? Date.now
   const waitCapMs = deps.waitCapMs ?? LOOP_WAIT_CAP_MS
   const eventDrainMs = deps.eventDrainMs ?? 2000
+  const idleEndMs = deps.idleEndMs !== undefined && Number.isFinite(deps.idleEndMs) && deps.idleEndMs > 0 ? deps.idleEndMs : 0
   const log = deps.log ?? (() => undefined)
 
   /** 这一轮模型已经有过输出；新一轮开始时复位 */
@@ -188,8 +196,13 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
 
       const fresh = polled.messages.length > 0 ? await deps.freshOf(polled.messages) : []
       if (fresh.length === 0) {
-        // 连续模式没有空闲上限：没人说话就一直等（Cursor 那边断了也无所谓，下一条消息用 resume 重开一个 run）。
-        // 只在单次等待到点时让模型再来一次，等于它这边的心跳
+        // 没人说话够久（idleEndMs）：收尾。不能一直挂着——Cursor 服务端隔几十分钟就掐一次长连接，
+        // SDK 每次自动重连都算一次新请求，整夜能多出十几次；收尾后下一条消息用 resume 重开一个 run，只算一次
+        if (idleEndMs > 0 && now() - lastActiveAt >= idleEndMs) {
+          log("INFO", `已经 ${Math.round((now() - lastActiveAt) / 60_000)} 分钟没有新消息（上限 ${Math.round(idleEndMs / 60_000)} 分钟），让模型收尾，不再保活`)
+          return leave("idle")
+        }
+        // 否则只在单次等待到点时让模型再来一次，等于它这边的心跳
         if (now() >= deadline) {
           timeouts++
           return { kind: "timeout", count: timeouts, waitedMs: now() - lastActiveAt }

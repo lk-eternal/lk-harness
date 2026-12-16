@@ -3,7 +3,7 @@ import {
   Plus, Loader2, CheckCircle2, ShieldAlert, Eye, EyeOff, Trash2,
   LogIn, MessageSquare, Bird, FolderOpen, ExternalLink, MonitorSmartphone, X,
 } from "lucide-react"
-import { CHANNEL_TYPE_LABELS, type ChannelType, type GroupPolicy, type VisitorTier } from "../../shared/channel-types"
+import { CHANNEL_TYPE_LABELS, SINGLE_RUN_IDLE_MIN_DEFAULT, SINGLE_RUN_IDLE_MIN_MAX, normalizeSingleRunIdleMin, type ChannelType, type GroupPolicy, type VisitorTier } from "../../shared/channel-types"
 import { GROUP_POLICIES, GROUP_POLICY_LABELS, accessDefaultsFor, anyOthersEnabled, hasOthersScenes } from "../../shared/channel-access"
 import { ruleScopeAppliesTo, type RuleScope } from "../../shared/rule-scope"
 import { holdBackModelEdits, type ChannelModelImpact } from "../../shared/channel-model-impact"
@@ -23,6 +23,7 @@ import { usePanelSave } from "./usePanelSave"
 
 const inputCls = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none transition focus:border-focus"
 const sectionCls = "mt-5 space-y-3 border-t border-line-subtle pt-5 pb-5"
+const IDLE_END_HINT = "连续对话这么久没有新消息，就主动收尾这个请求，之后不再保活。不收尾的话，没人说话的夜里 Cursor 服务端每隔几十分钟掐一次长连接，SDK 每重连一次都多算一次请求。收尾后你下一条消息会自动接上之前的对话，新开一个请求，只算一次。填 0 = 不限，一直保活。实际会在设定值之后几分钟内收尾"
 /** tab 内首个分组：去顶部隔线，保留间隙 */
 const sectionFirstCls = "mt-5 space-y-3 pt-5 pb-5"
 
@@ -758,6 +759,19 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
                 </button>
               </div>
             )}
+            {(draft.keepSessionMain ?? true) && (draft.persistentPollMain ?? true) && (draft.singleRunMain ?? false) && (
+              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-4">
+                <p className="text-xs text-fg-3" title={IDLE_END_HINT}>空闲自动收尾（分钟，0 = 不限）</p>
+                <input
+                  type="number"
+                  min={0}
+                  max={SINGLE_RUN_IDLE_MIN_MAX}
+                  value={draft.singleRunIdleMinMain ?? SINGLE_RUN_IDLE_MIN_DEFAULT}
+                  onChange={(e) => set({ singleRunIdleMinMain: normalizeSingleRunIdleMin(parseInt(e.target.value, 10)) })}
+                  className="w-16 rounded-lg border border-line bg-surface px-2 py-1 text-center text-sm outline-none focus:border-focus"
+                />
+              </div>
+            )}
             {hasStreamCard && (
               <div className="flex items-center justify-between border-t border-line-subtle pt-3">
                 <p className="text-xs text-fg-3">展示思考过程</p>
@@ -953,6 +967,19 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
                   className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.singleRunOthers ?? false) ? "bg-primary" : "bg-stronger"}`}>
                   <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunOthers ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
                 </button>
+              </div>
+            )}
+            {(draft.keepSessionOthers ?? true) && (draft.persistentPollOthers ?? false) && (draft.singleRunOthers ?? false) && (
+              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-4">
+                <p className="text-xs text-fg-3" title={IDLE_END_HINT}>空闲自动收尾（分钟，0 = 不限）</p>
+                <input
+                  type="number"
+                  min={0}
+                  max={SINGLE_RUN_IDLE_MIN_MAX}
+                  value={draft.singleRunIdleMinOthers ?? SINGLE_RUN_IDLE_MIN_DEFAULT}
+                  onChange={(e) => set({ singleRunIdleMinOthers: normalizeSingleRunIdleMin(parseInt(e.target.value, 10)) })}
+                  className="w-16 rounded-lg border border-line bg-surface px-2 py-1 text-center text-sm outline-none focus:border-focus"
+                />
               </div>
             )}
             {draft.type === "feishu" && (

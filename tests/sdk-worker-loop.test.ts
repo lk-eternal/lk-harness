@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { stopLoopWaitServer } from "../electron/loop-wait-server"
-import { LOOP_END_MARK, LOOP_MESSAGES_MARK, LOOP_NO_REPLY_MARK } from "../src/shared/loop-protocol"
+import { LOOP_END_MARK, LOOP_MESSAGES_MARK, LOOP_NO_REPLY_MARK, LOOP_TIMEOUT_MARK } from "../src/shared/loop-protocol"
 
 /**
  * 单次请求连续对话在 worker 里的整条链路：真实的 worker 循环 + 真实的回合控制器 + 真实的本机等待接口，
@@ -83,10 +83,11 @@ function fakeSession(sessionKey: string, cancel?: () => void): FakeSession {
   }
 }
 
-function start(session: FakeSession, opts: { singleRun?: boolean } = {}): void {
+function start(session: FakeSession, opts: { singleRun?: boolean; singleRunIdleMin?: number } = {}): void {
   void startSdkWorkerLoop(session as never, {
     persistentPoll: true,
     singleRun: opts.singleRun ?? true,
+    singleRunIdleMin: opts.singleRunIdleMin,
     promptCtx: {} as never,
     firstTurn: true,
     withMemory: false,
@@ -378,6 +379,74 @@ describe("一个 run 里连续处理多条消息", () => {
     expect(mocks.settle).not.toHaveBeenCalled()
     expect(mocks.log).not.toHaveBeenCalledWith("SDK", "WARN", expect.stringContaining("没有执行等待命令"))
     await stopSdkWorker("s-loop-off")
+  })
+
+  /** 把系统时间当时钟拨：每段 poll 过 4 分钟、空返回（只假装 Date，真的网络请求和 waitFor 照常） */
+  function quietNightPoll(): void {
+    mocks.hostBlockingPoll.mockImplementation(async () => {
+      vi.setSystemTime(Date.now() + 4 * 60_000)
+      return { messages: [], reason: "timeout" }
+    })
+  }
+
+  it("空闲收尾：够久没人说话，等待命令返回 end，run 干净结束，worker 接着按空闲退出（整夜不再保活）", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      firstMessage()
+      quietNightPoll()
+      const outputs: string[] = []
+      mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+        const url = waitUrlOf(prompt)
+        session.loop!.hideCall("c1")
+        outputs.push(await curl(url)) // 24 分钟到点，还没到 30 分钟：心跳
+        session.loop!.hideCall("c2")
+        outputs.push(await curl(url)) // 32 分钟：收尾
+        return { ok: true }
+      })
+      const session = fakeSession("s-loop-idle")
+
+      start(session, { singleRunIdleMin: 30 })
+      await vi.waitFor(() => expect(outputs).toHaveLength(2))
+
+      expect(outputs[0].split("\n")[0]).toBe(LOOP_TIMEOUT_MARK)
+      expect(outputs[1].split("\n")[0]).toBe(LOOP_END_MARK)
+      expect(outputs[1]).toContain("收尾")
+      // 只有一个 run，收尾后 worker 自己按空闲退出（不是出错）：下一条消息 Resume 新开一个 run，只算一次
+      await vi.waitFor(() => expect(isSdkWorkerActive("s-loop-idle")).toBe(false))
+      expect(mocks.executeSdkTurn).toHaveBeenCalledTimes(1)
+      expect(mocks.onSdkWorkerFinished).toHaveBeenCalledWith("s-loop-idle", false, expect.anything())
+      expect(mocks.log).toHaveBeenCalledWith("SDK", "INFO", expect.stringContaining("收尾原因=idle"))
+      expect(mocks.log).toHaveBeenCalledWith("SDK", "INFO", expect.stringContaining("空闲超过 30 分钟，worker 退出"))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("空闲收尾设成 0（不限）：同样安静一整天也只是心跳，run 一直挂着", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      firstMessage()
+      quietNightPoll()
+      const outputs: string[] = []
+      mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+        const url = waitUrlOf(prompt)
+        for (let i = 0; i < 4; i++) {
+          session.loop!.hideCall(`c${i}`)
+          outputs.push(await curl(url)) // 每次 24 分钟：4 次近 100 分钟，远超 30 分钟
+        }
+        return { ok: true }
+      })
+      const session = fakeSession("s-loop-idle-off")
+
+      start(session, { singleRunIdleMin: 0 })
+      await vi.waitFor(() => expect(outputs).toHaveLength(4))
+
+      expect(outputs.map((o) => o.split("\n")[0])).toEqual(Array(4).fill(LOOP_TIMEOUT_MARK))
+      expect(mocks.log).not.toHaveBeenCalledWith("SDK", "INFO", expect.stringContaining("收尾原因=idle"))
+      await stopSdkWorker("s-loop-idle-off")
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

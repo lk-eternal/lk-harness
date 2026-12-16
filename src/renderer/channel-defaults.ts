@@ -1,4 +1,4 @@
-import { APP_CHANNEL_CHAT_ID, type ChannelType } from "../shared/channel-types"
+import { APP_CHANNEL_CHAT_ID, SINGLE_RUN_IDLE_MIN_DEFAULT, type ChannelType } from "../shared/channel-types"
 
 function newLocalChannelId(): string {
   const hex = Array.from(crypto.getRandomValues(new Uint8Array(4))).map((b) => b.toString(16).padStart(2, "0")).join("")
@@ -36,9 +36,11 @@ export function emptyChannel(type: ChannelType, defaultName: string): ChannelCon
     streamKeepPerKindMain: 5,
     hideThinkingOnFinishMain: true,
     singleRunMain: false,
+    singleRunIdleMinMain: SINGLE_RUN_IDLE_MIN_DEFAULT,
     keepSessionOthers: true,
     persistentPollOthers: false,
     singleRunOthers: false,
+    singleRunIdleMinOthers: SINGLE_RUN_IDLE_MIN_DEFAULT,
     showThinkingOthers: false,
     streamKeepPerKindOthers: 5,
     hideThinkingOnFinishOthers: true,

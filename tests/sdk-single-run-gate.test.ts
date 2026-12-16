@@ -52,7 +52,7 @@ vi.mock("../electron/sdk-session-worker", () => ({
 }))
 
 import { launchSdkAgent } from "../electron/agent-sdk"
-import { resolveChannelSessionFlags } from "../src/shared/channel-types"
+import { normalizeSingleRunIdleMin, resolveChannelSessionFlags, SINGLE_RUN_IDLE_MIN_DEFAULT, SINGLE_RUN_IDLE_MIN_MAX } from "../src/shared/channel-types"
 import { resolveVisitorLimits } from "../src/shared/visitor-limits"
 import { initSessionModelStore } from "../src/shared/session-model-store"
 
@@ -74,6 +74,29 @@ describe("通道配置：resolveChannelSessionFlags 的 singleRun", () => {
   it("不影响别的开关", () => {
     const f = resolveChannelSessionFlags({ singleRunMain: true }, "main")
     expect(f).toMatchObject({ keepSession: true, persistentPoll: true, showThinking: true, singleRun: true })
+  })
+})
+
+describe("连续对话的空闲收尾（singleRunIdleMin）", () => {
+  it("规整：没填 / 不是数 / 负数 = 默认 30；0 = 不限；小数取整；超过一天按一天", () => {
+    expect(SINGLE_RUN_IDLE_MIN_DEFAULT).toBe(30)
+    for (const bad of [undefined, null, "", "abc", Number.NaN, Number.POSITIVE_INFINITY, -1, "30"]) {
+      expect(normalizeSingleRunIdleMin(bad)).toBe(30)
+    }
+    expect(normalizeSingleRunIdleMin(0)).toBe(0)
+    expect(normalizeSingleRunIdleMin(45)).toBe(45)
+    expect(normalizeSingleRunIdleMin(12.6)).toBe(13)
+    expect(normalizeSingleRunIdleMin(999_999)).toBe(SINGLE_RUN_IDLE_MIN_MAX)
+  })
+
+  it("通道配置：没配默认 30 分钟；主用户和其他人各管各的；0 保持 0", () => {
+    expect(resolveChannelSessionFlags(undefined, "main").singleRunIdleMin).toBe(30)
+    expect(resolveChannelSessionFlags({}, "others").singleRunIdleMin).toBe(30)
+    expect(resolveChannelSessionFlags({ singleRunIdleMinMain: 10 }, "main").singleRunIdleMin).toBe(10)
+    expect(resolveChannelSessionFlags({ singleRunIdleMinMain: 10 }, "others").singleRunIdleMin).toBe(30)
+    expect(resolveChannelSessionFlags({ singleRunIdleMinOthers: 90 }, "others").singleRunIdleMin).toBe(90)
+    expect(resolveChannelSessionFlags({ singleRunIdleMinOthers: 90 }, "main").singleRunIdleMin).toBe(30)
+    expect(resolveChannelSessionFlags({ singleRunIdleMinMain: 0 }, "main").singleRunIdleMin).toBe(0)
   })
 })
 
@@ -124,6 +147,17 @@ describe("launchSdkAgent：singleRun 交给 worker 之前的兜底", () => {
 
   it("任务会话：关", async () => {
     expect(await launchedWith({ chatType: "task", persistentPoll: true, singleRun: true })).toBe(false)
+  })
+
+  it("空闲收尾分钟数一并交给 worker：没传按 30，传 0 保持 0（不限），传多少给多少", async () => {
+    await launchedWith({ persistentPoll: true, singleRun: true })
+    expect((h.startWorker.mock.calls[0][1] as { singleRunIdleMin?: number }).singleRunIdleMin).toBe(30)
+    h.startWorker.mockClear()
+    await launchedWith({ persistentPoll: true, singleRun: true, singleRunIdleMin: 0 })
+    expect((h.startWorker.mock.calls[0][1] as { singleRunIdleMin?: number }).singleRunIdleMin).toBe(0)
+    h.startWorker.mockClear()
+    await launchedWith({ persistentPoll: true, singleRun: true, singleRunIdleMin: 45 })
+    expect((h.startWorker.mock.calls[0][1] as { singleRunIdleMin?: number }).singleRunIdleMin).toBe(45)
   })
 
   it("访客档（工具受限，不一定有 Shell）：关；同我档（不受限）不受影响", async () => {

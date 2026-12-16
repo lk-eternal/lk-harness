@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { createHash } from "node:crypto"
 import { createRequire } from "node:module"
 import { pushUiLog, broadcastLog, broadcastSessionStatus } from "./ui-logger"
-import { workspaceDirFromSessionKey } from "../src/shared/channel-types.js"
+import { normalizeSingleRunIdleMin, workspaceDirFromSessionKey } from "../src/shared/channel-types.js"
 import type { ChatType, LaunchMeta } from "./agent-session-types"
 import type { TranscriptTurn } from "./agent-engine/types"
 import { resolveSessionChatName } from "./session-chat-name"
@@ -921,6 +921,8 @@ export interface SdkLaunchOptions {
    * 模型回复完不结束回合，执行一条本机等待命令领下一条。需要长连接；任务会话、访客档（工具受限，不一定有 Shell）不适用
    */
   singleRun?: boolean
+  /** 连续对话空闲多少分钟没有新消息就收尾（0 = 不限；没传按默认 30，见 normalizeSingleRunIdleMin） */
+  singleRunIdleMin?: number
   /** 主用户每次新会话：跳过 Resume，直接新建（上下文清零） */
   newSession?: boolean
   /** 调度拉起时队列里已有的 messageId：非空则 worker 首轮先 instant poll 把它们领走 */
@@ -1449,6 +1451,7 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
     void startSdkWorkerLoop(session, {
       persistentPoll,
       singleRun,
+      singleRunIdleMin: normalizeSingleRunIdleMin(opts.singleRunIdleMin),
       promptCtx,
       taskMessage: promptCtx.taskMessage,
       historyTurns: promptCtx.historyTurns,
