@@ -89,7 +89,7 @@ export function clearLogBuffer(): void {
   logBuffer.length = 0
 }
 
-export type SessionSource = "sdk" | "llm"
+export type SessionSource = "sdk" | "llm" | "agy"
 
 type SessionEntry = { sessionKey: string; pid: number; startedAt: number; lastActivityAt: number; chatType: string; chatName?: string; workspaceDir?: string; source?: SessionSource; model?: string; modelParams?: string; resourceId?: string }
 

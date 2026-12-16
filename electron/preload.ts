@@ -273,7 +273,7 @@ const api = {
   mobileResetToken: (): Promise<MobileServerStatus> => ipcRenderer.invoke("mobile:reset-token"),
   startDaemon: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("daemon:start"),
   stopAgent: (): Promise<{ ok: boolean }> => ipcRenderer.invoke("agent:stop"),
-  getSessionAgents: (): Promise<{ sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm"; model?: string; modelParams?: string; resourceId?: string }[]> =>
+  getSessionAgents: (): Promise<{ sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm" | "agy"; model?: string; modelParams?: string; resourceId?: string }[]> =>
     ipcRenderer.invoke("agent:sessions"),
   getSessionDiagnostics: (sessionKey: string): Promise<{ running: boolean; resumeAgentId?: string; resumeUpdatedAt?: number; lastRun?: { status: string; endedAt: number; durationMs?: number; error?: string }; lastReplyAt: number | null }> =>
     ipcRenderer.invoke("diagnostics:session", sessionKey),
@@ -294,7 +294,7 @@ const api = {
       mainTabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; archived?: boolean; boundDir?: string; model?: string; modelParams?: string; resourceId?: string; activatable?: boolean }[]
       activeKey?: string
     }[]
-    running: { sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm"; model?: string; modelParams?: string; resourceId?: string }[]
+    running: { sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm" | "agy"; model?: string; modelParams?: string; resourceId?: string }[]
     error?: string
   }> => ipcRenderer.invoke("session:dashboard-tree"),
   getSessionModels: (sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string }>> =>
@@ -353,7 +353,7 @@ const api = {
   forgetQuickModel: (model: string, modelParams?: string, resourceId?: string): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke("session:forget-quick-model", model, modelParams, resourceId),
   stopAllSessionAgents: (): Promise<{ ok: boolean }> => ipcRenderer.invoke("agent:stop-all-sessions"),
-  onSessionAgents: (cb: (list: { sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm"; model?: string; modelParams?: string; resourceId?: string }[]) => void) => {
+  onSessionAgents: (cb: (list: { sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm" | "agy"; model?: string; modelParams?: string; resourceId?: string }[]) => void) => {
     const handler = (_e: Electron.IpcRendererEvent, list: Parameters<typeof cb>[0]) => cb(list)
     ipcRenderer.on("agent:sessions", handler)
     return () => { ipcRenderer.removeListener("agent:sessions", handler) }

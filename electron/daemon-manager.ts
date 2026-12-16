@@ -125,6 +125,7 @@ import {
 } from "./session-manager"
 import { sendQueuedNowFlow, type SendQueuedNowResult } from "./send-queued-now"
 import { runGroupCommand } from "./group-command"
+import { wakeAgyWorkers } from "./agy-worker-registry"
 import { lookupChatName } from "./session-chat-name"
 export { applyProxyEnv, syncMainProcessProxyEnv, bootstrapProxyEnv } from "./agent-env"
 export { getLogBuffer } from "./ui-logger"
@@ -1006,6 +1007,8 @@ function connectSseQueueEvents(): void {
         try {
           const ev = JSON.parse(line.slice(6))
           if (ev.type === "queue-update") {
+            // 回合进行中的 Antigravity worker 借此立刻领新消息并入当前回合（插话），不用等轮询
+            wakeAgyWorkers()
             if (sseDispatchDebounce) clearTimeout(sseDispatchDebounce)
             sseDispatchDebounce = setTimeout(() => dispatchSessionAgents().catch(() => {}), 300)
           } else if (ev.type === "message-recalled" && ev.sessionKey) {

@@ -7,6 +7,7 @@
 import { app, powerMonitor } from "electron"
 import { agentQuietMs } from "./agent-activity"
 import { getSdkSessionCount } from "./agent-sdk"
+import { listAgyWorkerPhases } from "./agy-worker-registry"
 import { getDaemonStatus } from "./daemon-manager"
 import { listLlmWorkerPhases } from "./llm-session-worker"
 import { hasLaunchesInFlight } from "./session-dispatcher"
@@ -25,6 +26,9 @@ export function agentWorkInFlight(): boolean {
   if (getSdkSessionCount() > 0) return true
   if (listSdkWorkerPhases().some((p) => p !== "listening")) return true
   for (const phase of listLlmWorkerPhases().values()) {
+    if (phase !== "listening") return true
+  }
+  for (const phase of listAgyWorkerPhases().values()) {
     if (phase !== "listening") return true
   }
   return false

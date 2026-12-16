@@ -147,6 +147,15 @@ describe("describeAgentFailure：给用户看的话", () => {
     expect(text).not.toContain("sk-secret-detail")
   })
 
+  it("Antigravity 的认证失败：不假定是座席登录（API Key / Google Cloud 也会走到这里），两条路都给出下一步", () => {
+    const text = describeAgentFailure({ kind: "auth", audience: "main", retry: "resend", engine: "antigravity" })
+    expect(text).toContain("API Key 无效")
+    expect(text).toContain("Google Cloud")
+    expect(text).toContain("设置 → Agent")
+    expect(text).toContain("agy login")
+    expect(text.split("\n")).toHaveLength(2)
+  })
+
   it("别人的会话：只给通用提示，不透出原因、设置路径和原始报错", () => {
     for (const kind of ["auth", "quota", "network", "region", "model", "other"] as const) {
       const auto = describeAgentFailure({ kind, audience: "others", retry: "auto", detail: "internal secret detail" })

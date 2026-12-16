@@ -105,7 +105,7 @@ async function fetchProviderModels(resource: AgentResource): Promise<ProviderMod
 
 /** 供应商的哪些字段变了，已拉过的模型列表就作废（api key、网关地址都会影响列表） */
 const resourceSignature = (resources: AgentResource[]) =>
-  resources.map((r) => [r.id, r.type, r.apiKey ?? "", r.baseUrl ?? "", (r.modelIds ?? []).join(",")].join("\u0001")).join("\u0002")
+  resources.map((r) => [r.id, r.type, r.apiKey ?? "", r.baseUrl ?? "", r.cliPath ?? "", r.authMode ?? "", r.gcpProject ?? "", r.gcpLocation ?? "", (r.modelIds ?? []).join(",")].join("\u0001")).join("\u0002")
 
 /** 「供应商 / 模型」选择：左列供应商，右列该供应商的模型（常用在前，顶部可搜索），点到模型才生效 */
 export default function ModelPicker({

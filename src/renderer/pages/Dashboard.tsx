@@ -177,7 +177,7 @@ export default function Dashboard({ onSettings, onSwitchPage, active }: Props) {
     onToggleFavorite: toggleFavorite,
     onOpen: () => void refreshModels(),
   }), [agentResources, quickModels, favoriteModels, toggleFavorite, refreshModels])
-  const [sessionList, setSessionList] = useState<{ sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm"; model?: string; modelParams?: string; resourceId?: string }[]>([])
+  const [sessionList, setSessionList] = useState<{ sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm" | "agy"; model?: string; modelParams?: string; resourceId?: string }[]>([])
   const [sessionDiag, setSessionDiag] = useState<Record<string, { running: boolean; resumeAgentId?: string; resumeUpdatedAt?: number; lastRun?: { status: string; endedAt: number; durationMs?: number; error?: string }; lastReplyAt: number | null }>>({})
   /** 走 ref 读 sessionList：让 refreshDashboardTree 引用恒定，否则会与 refreshOnboard 的 effect 互相触发成刷新风暴 */
   const sessionListRef = useRef(sessionList)
@@ -347,7 +347,8 @@ export default function Dashboard({ onSettings, onSwitchPage, active }: Props) {
     const channelReady = channels.some((c) => c.enabled && (c.type === "feishu"
       ? !!(c.larkAppId?.trim() && c.larkAppSecret?.trim())
       : !!c.wechatToken?.trim()))
-    const hasSdkKey = (cfg.agentResources ?? []).some((r) => r.type === "sdk" && r.apiKey?.trim())
+    // Antigravity 没有 Key，登录态在本机 agy 里：配了这类资源就算 Agent 已就绪
+    const hasSdkKey = (cfg.agentResources ?? []).some((r) => (r.type === "sdk" && r.apiKey?.trim()) || r.type === "antigravity")
     setOnboard((prev) => ({
       workspaceReady: !!cfg.workspaceDir?.trim(),
       agentReady: hasSdkKey || (prev?.agentReady ?? false),

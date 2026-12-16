@@ -54,6 +54,8 @@ export interface ReportFailureInput {
   retry: AgentFailureRetry
   /** 出事的那条用户消息；没有消息在处理就没有「这条消息没能处理」可说 */
   replyToMessageId?: string
+  /** 出错的引擎（影响说明文案） */
+  engine?: "antigravity"
 }
 
 /**
@@ -63,12 +65,12 @@ export interface ReportFailureInput {
  * 永不抛错：提示发不出去只记日志，不能影响失败后的重试流程。
  */
 export async function reportAgentFailure(sessionKey: string, input: ReportFailureInput): Promise<void> {
-  const { kind, detail, retry, replyToMessageId } = input
+  const { kind, detail, retry, replyToMessageId, engine } = input
   if (!replyToMessageId) return
   if (retry === "auto" && !claimAutoRetryNotice(sessionKey, kind)) return
 
   try {
-    const text = describeAgentFailure({ kind, audience: audienceOf(sessionKey), retry, detail })
+    const text = describeAgentFailure({ kind, audience: audienceOf(sessionKey), retry, detail, engine })
     const lock = readLockFile()
     if (!lock?.port) throw new Error("Daemon 未运行")
     const res = await httpPost(

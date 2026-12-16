@@ -3,12 +3,21 @@
 
 import type { LlmApiProtocol } from "./agent-providers.js"
 
-/** Agent 资源：SDK Key 或大模型供应商实例 */
+/** Agent 资源：SDK Key、大模型供应商实例，或本机 Antigravity（agy）登录态 */
 export interface AgentResource {
-  id: string;            // "sdk_<hex>" | "llm_<hex>"
-  type: "sdk" | "llm-builtin" | "llm-custom";
+  id: string;            // "sdk_<hex>" | "llm_<hex>" | "agy_<hex>"
+  type: "sdk" | "llm-builtin" | "llm-custom" | "antigravity";
   name: string;
-  apiKey?: string;       // SDK / 大模型供应商
+  apiKey?: string;       // SDK / 大模型供应商 / antigravity 的 Gemini API Key 模式
+  /** antigravity：agy 可执行文件的绝对路径；留空走默认安装位置 / PATH */
+  cliPath?: string;
+  /** antigravity 的认证方式：login = 本机 agy 已登录的账号（默认，扣座席额度）；api-key = Gemini API Key（baseUrl 可选，指向兼容网关）；gcp = Google Cloud ADC */
+  authMode?: "login" | "api-key" | "gcp";
+  /** antigravity 的 gcp 模式：Google Cloud 项目 ID / 地区（地区留空用 agy 默认） */
+  gcpProject?: string;
+  gcpLocation?: string;
+  /** antigravity：回合进行中又收到新消息时并入当前回合（插话）。默认开；false = 排队，等这一回合结束再处理 */
+  steerMidTurn?: boolean;
   /** 校验成功后缓存的账号标识（仅展示用） */
   email?: string;
   /** 内置供应商 id（openai / anthropic …） */

@@ -88,7 +88,8 @@ export async function ensureAppChatTitle(sessionKey: string, loadFirstMessage: (
   try {
     const firstMessage = await loadFirstMessage()
     if (!firstMessage) return
-    if (resolveSessionEngine(sessionKey).engine.kind === "cursor-sdk") {
+    const engineKind = resolveSessionEngine(sessionKey).engine.kind
+    if (engineKind === "cursor-sdk" || engineKind === "antigravity") {
       // 不另花一次请求：AI 会在第一轮里自己调 set_session_title；等不到就用第一条消息的开头
       await sleep(SDK_TITLE_FALLBACK_MS)
       if (inflight.get(id) !== token || titles()[id]) return

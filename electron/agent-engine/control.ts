@@ -12,14 +12,18 @@ import { applySessionProviderSwitch, initSessionModelStore } from "../../src/sha
 
 export type ListedAgentSession = AgentSessionInfo & { pid: number; source: AgentSessionInfo["runtimeId"] }
 
-/** 账本身份：LLM 全通用一个账本；SDK 每个供应商（账号）独立账本 */
+/** 账本身份：LLM 全通用一个账本；SDK、Antigravity 每个供应商（账号）独立账本 */
 function ledgerOf(resource: AgentResource): string {
-  return agentEngineKind(resource) === "llm" ? "llm" : `sdk:${resource.id}`
+  const kind = agentEngineKind(resource)
+  if (kind === "llm") return "llm"
+  return kind === "antigravity" ? `agy:${resource.id}` : `sdk:${resource.id}`
 }
 
-/** 老待搬运块兼容：供应商 id 自带前后缀（sdk_<hex> | llm_<hex>） */
+/** 老待搬运块兼容：供应商 id 自带前后缀（sdk_<hex> | llm_<hex> | agy_<hex>） */
 function ledgerKeyOfId(resourceId: string): string {
-  return resourceId.startsWith("sdk_") ? `sdk:${resourceId}` : "llm"
+  if (resourceId.startsWith("sdk_")) return `sdk:${resourceId}`
+  if (resourceId.startsWith("agy_")) return `agy:${resourceId}`
+  return "llm"
 }
 
 /** 合并各引擎会话列表；同 sessionKey 时 LLM 优先（与旧逻辑一致） */

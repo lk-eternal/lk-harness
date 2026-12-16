@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import {
   Plus, Trash2, Loader2, ShieldCheck, ShieldAlert, Eye, EyeOff,
-  KeyRound, Cloud, Globe,
+  KeyRound, Cloud, Globe, Sparkles,
 } from "lucide-react"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
 import { useScrollActiveIntoView } from "./panel-scroll"
@@ -13,21 +13,33 @@ import { usePanelSave } from "./usePanelSave"
 
 const inputCls = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none transition focus:border-focus"
 
-type AddKind = "sdk" | "llm-builtin" | "llm-custom"
+type AddKind = "sdk" | "llm-builtin" | "llm-custom" | "antigravity"
 
 function newResourceId(prefix: string): string {
   const hex = Array.from(crypto.getRandomValues(new Uint8Array(4))).map((b) => b.toString(16).padStart(2, "0")).join("")
   return `${prefix}_${hex}`
 }
 
+const AGY_AUTH_OPTIONS: { mode: "login" | "api-key" | "gcp"; label: string }[] = [
+  { mode: "login", label: "座席登录" },
+  { mode: "api-key", label: "Gemini API Key" },
+  { mode: "gcp", label: "Google Cloud" },
+]
+
 function resourceIcon(r: AgentResource) {
   if (r.type === "sdk") return <KeyRound size={14} className="shrink-0 text-fg-3" />
+  if (r.type === "antigravity") return <Sparkles size={14} className="shrink-0 text-fg-3" />
   if (r.type === "llm-custom") return <Globe size={14} className="shrink-0 text-warning" />
   return <Cloud size={14} className="shrink-0 text-fg-3" />
 }
 
 function resourceSubtitle(r: AgentResource): string {
   if (r.type === "sdk") return r.email || "Cursor SDK"
+  if (r.type === "antigravity") {
+    if (r.authMode === "api-key") return "Antigravity · Gemini API Key"
+    if (r.authMode === "gcp") return "Antigravity · Google Cloud"
+    return "Google Antigravity"
+  }
   if (r.type === "llm-custom") return r.baseUrl || "自定义网关"
   return builtinProviderLabel(r.providerId)
 }
@@ -36,6 +48,9 @@ function emptyResource(kind: AddKind, providerId?: string): AgentResource {
   if (kind === "sdk") {
     const n = 1
     return { id: newResourceId("sdk"), type: "sdk", name: `Cursor SDK ${n}`, apiKey: "" }
+  }
+  if (kind === "antigravity") {
+    return { id: newResourceId("agy"), type: "antigravity", name: "Antigravity", cliPath: "" }
   }
   if (kind === "llm-custom") {
     return {
@@ -61,14 +76,66 @@ function agentDirtyKey(r: AgentResource): string {
   return JSON.stringify(rest)
 }
 
+/**
+ * Antigravity 资源保存 / 验证前的整理：只留当前认证方式用得到的凭据
+ * （切回座席登录后，之前填过的 Key 不该一直留在配置文件里）。
+ */
+function normalizeAgyFields(d: AgentResource): Partial<AgentResource> {
+  const mode = d.authMode === "api-key" || d.authMode === "gcp" ? d.authMode : undefined
+  return {
+    cliPath: d.cliPath?.trim() || undefined,
+    authMode: mode,
+    apiKey: mode === "api-key" ? d.apiKey?.trim() : undefined,
+    baseUrl: mode === "api-key" ? d.baseUrl?.trim() || undefined : undefined,
+    gcpProject: mode === "gcp" ? d.gcpProject?.trim() : undefined,
+    gcpLocation: mode === "gcp" ? d.gcpLocation?.trim() || undefined : undefined,
+    steerMidTurn: d.steerMidTurn === false ? false : undefined,
+  }
+}
+
+/** Antigravity 取模型清单要起 agy 进程（API Key / GCP 下还要联网认证）：输入停顿这么久再拉，不跟着每个按键跑 */
+const AGY_MODELS_DEBOUNCE_MS = 800
+
+/** 影响 Antigravity 模型清单的字段；名称等无关字段变了不必重拉 */
+function agyModelsSignature(r: AgentResource, refreshKey: number): string {
+  return JSON.stringify([r.id, r.authMode, r.cliPath?.trim(), r.apiKey?.trim(), r.baseUrl?.trim(), r.gcpProject?.trim(), r.gcpLocation?.trim(), refreshKey])
+}
+
+/** 这个 Antigravity 配置缺凭据，没法取清单（座席登录不需要凭据） */
+function agyMissingCredentials(r: AgentResource): boolean {
+  if (r.authMode === "api-key") return !r.apiKey?.trim()
+  if (r.authMode === "gcp") return !r.gcpProject?.trim()
+  return false
+}
+
 function AgentModelsList({ draft, refreshKey }: { draft: AgentResource; refreshKey: number }) {
   const [models, setModels] = useState<{ id: string; label: string }[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** 上一次成功取清单时的 Antigravity 配置签名 */
+  const lastAgyLoad = useRef("")
 
   useEffect(() => {
     let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const agySig = draft.type === "antigravity" ? agyModelsSignature(draft, refreshKey) : ""
+    // 换到别的类型后，界面上的清单就不是 Antigravity 的了：再切回来必须重拉
+    if (draft.type !== "antigravity") lastAgyLoad.current = ""
+    if (draft.type === "antigravity") {
+      if (agySig === lastAgyLoad.current) return
+      if (agyMissingCredentials(draft)) {
+        lastAgyLoad.current = ""
+        setModels([])
+        setError(null)
+        setLoading(false)
+        return
+      }
+    }
     const load = async () => {
+      if (draft.type === "antigravity") {
+        await new Promise<void>((resolve) => { timer = setTimeout(resolve, AGY_MODELS_DEBOUNCE_MS) })
+        if (cancelled) return
+      }
       setLoading(true)
       setError(null)
       try {
@@ -82,6 +149,15 @@ function AgentModelsList({ draft, refreshKey }: { draft: AgentResource; refreshK
           if (cancelled) return
           if (!r.ok) { setModels([]); setError(r.error ?? "加载失败"); return }
           setModels(r.models.map((m) => ({ id: m.id, label: m.label || m.id })))
+          return
+        }
+        if (draft.type === "antigravity") {
+          // 模型清单来自本机 agy（要联网，慢的时候给个「加载中」）；认证方式不同清单也不同
+          const r = await window.electronAPI.listLlmModels(draft)
+          if (cancelled) return
+          if (!r.ok) { setModels([]); setError(r.error ?? "加载失败"); return }
+          setModels(r.models.map((m) => ({ id: m.id, label: m.label || m.id })))
+          lastAgyLoad.current = agySig
           return
         }
         if (draft.type === "llm-builtin" || draft.type === "llm-custom") {
@@ -109,7 +185,10 @@ function AgentModelsList({ draft, refreshKey }: { draft: AgentResource; refreshK
       }
     }
     void load()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
   }, [draft, refreshKey])
 
   return (
@@ -227,17 +306,23 @@ export default function AgentPanel() {
   }
 
   const handleVerify = async () => {
-    if (!draft?.apiKey?.trim()) return
+    if (!draft) return
+    const apiKey = draft.apiKey?.trim() ?? ""
+    if (draft.type !== "antigravity" && !apiKey) return
     setVerifying(true)
     setVerifyResult(null)
     try {
-      if (draft.type === "sdk") {
-        const r = await window.electronAPI.checkSdkApiKey(draft.apiKey.trim())
+      if (draft.type === "antigravity") {
+        const r = await window.electronAPI.verifyLlmResource({ ...draft, ...normalizeAgyFields(draft) })
+        setVerifyResult(r)
+        if (r.ok) setModelsRefreshKey((k) => k + 1)
+      } else if (draft.type === "sdk") {
+        const r = await window.electronAPI.checkSdkApiKey(apiKey)
         setVerifyResult(r)
         if (r.ok && r.email) setDraft((d) => d ? { ...d, email: r.email } : d)
         if (r.ok) setModelsRefreshKey((k) => k + 1)
       } else if (draft.type === "llm-builtin" || draft.type === "llm-custom") {
-        const r = await window.electronAPI.verifyLlmResource({ ...draft, apiKey: draft.apiKey.trim() })
+        const r = await window.electronAPI.verifyLlmResource({ ...draft, apiKey })
         setVerifyResult(r)
         if (r.ok && r.email) setDraft((d) => d ? { ...d, email: r.email } : d)
       } else {
@@ -255,6 +340,10 @@ export default function AgentPanel() {
     if (!draft.name.trim()) return "请填写名称"
     if (draft.type === "sdk" && !draft.apiKey?.trim()) return "请填写 API Key"
     if (draft.type === "llm-builtin" && !draft.apiKey?.trim()) return "请填写 API Key"
+    if (draft.type === "antigravity") {
+      if (draft.authMode === "api-key" && !draft.apiKey?.trim()) return "请填写 Gemini API Key"
+      if (draft.authMode === "gcp" && !draft.gcpProject?.trim()) return "请填写 Google Cloud 项目 ID"
+    }
     if (draft.type === "llm-custom") {
       if (!draft.baseUrl?.trim()) return "请填写 Base URL"
       if (!draft.apiKey?.trim()) return "请填写 API Key"
@@ -271,6 +360,7 @@ export default function AgentPanel() {
       name: draft.name.trim(),
       apiKey: draft.apiKey?.trim(),
       baseUrl: draft.baseUrl?.trim(),
+      ...(draft.type === "antigravity" ? normalizeAgyFields(draft) : {}),
     }
     const exists = resources.some((r) => r.id === normalized.id)
     const next = exists ? resources.map((r) => r.id === normalized.id ? normalized : r) : [...resources, normalized]
@@ -310,6 +400,10 @@ export default function AgentPanel() {
                   <Cloud size={12} className="text-fg-3" />{p.label}
                 </button>
               ))}
+              <div className="my-1 border-t border-line-subtle" />
+              <button type="button" onClick={() => openAdd("antigravity")} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-2 hover:bg-raised">
+                <Sparkles size={12} className="text-fg-3" />Google Antigravity
+              </button>
               <div className="my-1 border-t border-line-subtle" />
               <button type="button" onClick={() => openAdd("llm-custom")} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-2 hover:bg-raised">
                 <Globe size={12} className="text-warning" />自定义网关
@@ -373,6 +467,106 @@ export default function AgentPanel() {
                           {verifying ? "验证中..." : "验证"}
                         </button>
                         {verifyResult?.ok && <span className="flex items-center gap-1 text-xs text-success"><ShieldCheck size={13} />有效{verifyResult.email ? ` (${verifyResult.email})` : ""}</span>}
+                        {verifyResult && !verifyResult.ok && <span className="flex items-center gap-1 text-xs text-danger"><ShieldAlert size={13} />{verifyResult.error}</span>}
+                      </div>
+                    </>
+                  )}
+
+                  {draft.type === "antigravity" && (
+                    <>
+                      <p className="text-xs leading-relaxed text-fg-muted">
+                        通过本机的 Antigravity CLI（agy）运行。还没装？前往{" "}
+                        <a href="https://antigravity.google/cli" target="_blank" rel="noreferrer" className="text-link hover:underline">antigravity.google/cli</a>
+                        {" "}安装。
+                      </p>
+                      <div>
+                        <label className="mb-1 block text-xs text-fg-muted">认证方式</label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {AGY_AUTH_OPTIONS.map((o) => {
+                            const active = (draft.authMode ?? "login") === o.mode
+                            return (
+                              <button
+                                key={o.mode}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => { setDraft({ ...draft, authMode: o.mode === "login" ? undefined : o.mode }); setVerifyResult(null) }}
+                                className={`rounded-md border px-3 py-1.5 text-xs transition ${active ? "border-focus bg-raised/60 font-medium text-accent" : "border-line-strong text-fg-3 hover:border-focus hover:text-fg-2"}`}
+                              >
+                                {o.label}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+
+                      {(draft.authMode ?? "login") === "login" && (
+                        <p className="text-xs leading-relaxed text-fg-muted">
+                          使用这台电脑上 agy 已登录的 Google 账号，不需要 Key；消耗的是这个账号的 Antigravity 周额度。
+                          先在终端运行 <span className="font-mono">agy login</span> 登录。
+                        </p>
+                      )}
+
+                      {draft.authMode === "api-key" && (
+                        <>
+                          <p className="text-xs leading-relaxed text-fg-muted">
+                            用 Gemini API Key 按量计费，不占用 Antigravity 座席额度，也不需要在这台电脑上登录 agy。
+                            前往{" "}
+                            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-link hover:underline">Google AI Studio</a>
+                            {" "}创建 Key。
+                          </p>
+                          <div>
+                            <label className="mb-1 block text-xs text-fg-muted">Gemini API Key</label>
+                            <div className="relative">
+                              <input type={showKey ? "text" : "password"} value={draft.apiKey ?? ""} onChange={(e) => { setDraft({ ...draft, apiKey: e.target.value }); setVerifyResult(null) }} placeholder="AIza..." className={inputCls + " pr-9"} />
+                              <button type="button" onClick={() => setShowKey(!showKey)} className="absolute right-2 top-1/2 -translate-y-1/2 text-fg-muted hover:text-fg-2">{showKey ? <EyeOff size={14} /> : <Eye size={14} />}</button>
+                            </div>
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs text-fg-muted">网关地址（可选）</label>
+                            <input type="text" value={draft.baseUrl ?? ""} onChange={(e) => { setDraft({ ...draft, baseUrl: e.target.value }); setVerifyResult(null) }} placeholder="留空直连 Google；公司有 Gemini 网关时填它的地址" className={inputCls} />
+                          </div>
+                        </>
+                      )}
+
+                      {draft.authMode === "gcp" && (
+                        <>
+                          <p className="text-xs leading-relaxed text-fg-muted">
+                            走 Google Cloud（Vertex AI）计费，使用这台电脑上的应用默认凭据。
+                            先在终端运行 <span className="font-mono">gcloud auth application-default login</span>，或设置 <span className="font-mono">GOOGLE_APPLICATION_CREDENTIALS</span>。
+                          </p>
+                          <div>
+                            <label className="mb-1 block text-xs text-fg-muted">项目 ID</label>
+                            <input type="text" value={draft.gcpProject ?? ""} onChange={(e) => { setDraft({ ...draft, gcpProject: e.target.value }); setVerifyResult(null) }} placeholder="my-gcp-project" className={inputCls} />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-xs text-fg-muted">区域（可选）</label>
+                            <input type="text" value={draft.gcpLocation ?? ""} onChange={(e) => { setDraft({ ...draft, gcpLocation: e.target.value }); setVerifyResult(null) }} placeholder="留空用 agy 默认区域，例如 us-central1" className={inputCls} />
+                          </div>
+                        </>
+                      )}
+
+                      <div>
+                        <label className="mb-1 block text-xs text-fg-muted">agy 路径（可选）</label>
+                        <input type="text" value={draft.cliPath ?? ""} onChange={(e) => { setDraft({ ...draft, cliPath: e.target.value }); setVerifyResult(null) }} placeholder="留空自动查找（PATH 与官方默认安装目录）" className={inputCls} />
+                      </div>
+                      <label className="flex cursor-pointer items-start gap-2 text-xs text-fg-2">
+                        <input
+                          type="checkbox"
+                          checked={draft.steerMidTurn !== false}
+                          onChange={(e) => setDraft({ ...draft, steerMidTurn: e.target.checked ? undefined : false })}
+                          className="mt-0.5"
+                        />
+                        <span>
+                          回合进行中收到新消息：并入当前回合（插话）
+                          <span className="mt-0.5 block text-fg-muted">AI 做完手头这一步就会看到并照办；关闭后新消息排队，等这一轮做完再处理。</span>
+                        </span>
+                      </label>
+                      <div className="flex items-center gap-3">
+                        <button type="button" onClick={() => void handleVerify()} disabled={verifying || agyMissingCredentials(draft)} className="flex items-center gap-1 rounded-md border border-line-strong px-3 py-1.5 text-xs text-fg-2 transition hover:border-focus hover:text-accent disabled:opacity-50">
+                          {verifying ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />}
+                          {verifying ? "验证中..." : "验证"}
+                        </button>
+                        {verifyResult?.ok && <span className="flex items-center gap-1 text-xs text-success"><ShieldCheck size={13} />可用{verifyResult.email ? ` (${verifyResult.email})` : ""}</span>}
                         {verifyResult && !verifyResult.ok && <span className="flex items-center gap-1 text-xs text-danger"><ShieldAlert size={13} />{verifyResult.error}</span>}
                       </div>
                     </>

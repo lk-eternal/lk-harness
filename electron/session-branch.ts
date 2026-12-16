@@ -53,8 +53,14 @@ function resolveDir(sessionKey: string): ResolvedDir {
  */
 async function isInTurn(sessionKey: string): Promise<boolean> {
   try {
-    const [sdk, llm] = await Promise.all([import("./sdk-session-worker.js"), import("./llm-session-worker.js")])
-    return sdk.getSdkWorkerPhase(sessionKey) === "processing" || llm.getLlmWorkerPhase(sessionKey) === "processing"
+    const [sdk, llm, agy] = await Promise.all([
+      import("./sdk-session-worker.js"),
+      import("./llm-session-worker.js"),
+      import("./agy-worker-registry.js"),
+    ])
+    return sdk.getSdkWorkerPhase(sessionKey) === "processing"
+      || llm.getLlmWorkerPhase(sessionKey) === "processing"
+      || agy.getAgyWorkerPhase(sessionKey) === "processing"
   } catch {
     return false
   }

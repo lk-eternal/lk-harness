@@ -2,9 +2,9 @@ import type { AgentResource, MessageChannel } from "../../src/shared/channel-typ
 import type { PollPhaseEventPayload } from "../stream-card"
 
 /** 引擎实现标识；与 UI SessionSource 一致，新增 Agent 在此扩展 */
-export type AgentRuntimeId = "sdk" | "llm"
+export type AgentRuntimeId = "sdk" | "llm" | "agy"
 
-export type AgentEngineKind = "cursor-sdk" | "llm"
+export type AgentEngineKind = "cursor-sdk" | "llm" | "antigravity"
 
 export interface ListedModel {
   id: string

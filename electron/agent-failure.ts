@@ -86,6 +86,16 @@ const FAILURE_COPY: Record<AgentFailureKind, { cause: string; action: string }> 
   other: { cause: "Agent 处理出错了", action: "如果反复出现，请到桌面端日志页导出诊断包" },
 }
 
+/** Antigravity 的登录态在本机 agy 里、额度是周额度，通用文案里的「Key」「账户额度」对它不适用 */
+const AGY_FAILURE_COPY: Partial<Record<AgentFailureKind, { cause: string; action: string }>> = {
+  auth: {
+    cause: "Antigravity 认证失败（座席登录失效、API Key 无效，或 Google Cloud 凭据不可用）",
+    action: "请到「设置 → Agent」检查认证方式；座席登录的话，在运行 LK Harness 的电脑上打开终端执行 agy login 重新登录",
+  },
+  quota: { cause: "Antigravity 的周额度用完了，或请求太频繁被限流", action: "请在终端执行 agy usage 查看额度和重置时间，或先换用其他 Agent" },
+  network: { cause: "连不上 Google 服务（网络问题）", action: "请检查网络，或到「设置 → 网络」看看代理配置（Antigravity 的流量同样要能访问 Google）" },
+}
+
 const DETAIL_MAX_CHARS = 120
 
 function summarizeDetail(detail: string): string {
@@ -100,6 +110,8 @@ export interface DescribeFailureInput {
   retry: AgentFailureRetry
   /** 原始报错；只在 kind=other 时作为原因摘要给主用户看 */
   detail?: string
+  /** 出错的引擎；Antigravity 的登录 / 额度 / 网络说明和别家不同 */
+  engine?: "antigravity"
 }
 
 /** 给用户看的失败说明：出了什么事 + 该做什么 + 这条消息会不会自动继续 */
@@ -110,7 +122,7 @@ export function describeAgentFailure(input: DescribeFailureInput): string {
       ? "⚠️ 这条消息暂时没能处理，系统会自动重试，请稍候。"
       : "⚠️ 这条消息暂时没能处理，请稍后重新发送。"
   }
-  const copy = FAILURE_COPY[kind]
+  const copy = (input.engine === "antigravity" ? AGY_FAILURE_COPY[kind] : undefined) ?? FAILURE_COPY[kind]
   const summary = kind === "other" && detail?.trim() ? summarizeDetail(detail) : ""
   const cause = summary ? `${copy.cause}（${summary}）` : copy.cause
   const follow = retry === "auto"

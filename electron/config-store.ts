@@ -486,6 +486,7 @@ function pickDefaultAgentResource(resources: AgentResource[]): AgentResource | u
   return resources.find((r) => (r.type === "llm-builtin" || r.type === "llm-custom") && r.apiKey?.trim())
     ?? resources.find((r) => r.type === "llm-builtin" || r.type === "llm-custom")
     ?? resources.find((r) => r.type === "sdk")
+    ?? resources.find((r) => r.type === "antigravity")
 }
 
 export function newChannelId(): string {

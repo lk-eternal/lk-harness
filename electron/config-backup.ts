@@ -434,7 +434,7 @@ function buildManifest(sections?: ConfigSection[]): Partial<ConfigExportManifest
   initProjectStore(app.getPath("userData"))
   const cfg = getConfig()
   const selected = normalizeSections(sections)
-  const sdkResources = (cfg.agentResources ?? []).filter((r) => r.type === "sdk" || r.type === "llm-builtin" || r.type === "llm-custom")
+  const sdkResources = (cfg.agentResources ?? []).filter((r) => r.type === "sdk" || r.type === "llm-builtin" || r.type === "llm-custom" || r.type === "antigravity")
   const base = {
     kind: CONFIG_EXPORT_KIND as typeof CONFIG_EXPORT_KIND,
     version: CONFIG_EXPORT_VERSION as typeof CONFIG_EXPORT_VERSION,

@@ -131,6 +131,7 @@ function providerTypeLabel(t: string): string {
   if (t === "sdk") return "SDK"
   if (t === "llm-builtin") return "内置"
   if (t === "llm-custom") return "网关"
+  if (t === "antigravity") return "Antigravity"
   return t || "未知"
 }
 

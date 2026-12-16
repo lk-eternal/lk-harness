@@ -30,6 +30,8 @@ export interface SessionOverrideRecord {
   boundDir?: string
   /** SDK 会话：这个账本里 AI 已经拿到的宿主提示词（协议、规则、Skill 名单）的指纹（变了才补发） */
   protocolHash?: string
+  /** Antigravity 会话：agy 自己的 session id（ACP session/resume 用；和 SDK 的 agentId 分开，换引擎时互不串） */
+  agySessionId?: string
   streamCardId?: string
   updatedAt: number
 }
@@ -215,6 +217,7 @@ function isRecordEmpty(r: SessionOverrideRecord): boolean {
     && !r.workspaceDir
     && !r.boundDir
     && !r.protocolHash
+    && !r.agySessionId
     && !r.streamCardId
   )
 }
