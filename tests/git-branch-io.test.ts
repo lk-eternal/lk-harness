@@ -14,8 +14,12 @@ import { sameChatDir } from "../src/shared/app-chat-types"
 
 const REPO_NAME = "my repo 中文"
 
+// 关掉自动维护：git 在 commit/fetch 之后会起后台进程，在 .git/objects 里短暂建 maintenance.lock，
+// 正好撞上用例复制模板（cpSync 列到锁文件、复制时它已被删），mac 上偶发 ENOENT
+const NO_AUTO_MAINTENANCE = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+
 function git(cwd: string, args: string[]): string {
-  const r = spawnSync("git", args, { cwd, encoding: "utf-8", windowsHide: true })
+  const r = spawnSync("git", [...NO_AUTO_MAINTENANCE, ...args], { cwd, encoding: "utf-8", windowsHide: true })
   if (r.status !== 0) throw new Error(r.stderr || r.stdout || `git ${args.join(" ")} failed`)
   return (r.stdout || "").trim()
 }
