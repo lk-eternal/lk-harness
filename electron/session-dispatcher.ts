@@ -763,14 +763,11 @@ async function launchAgent(p: LaunchAgentParams): Promise<{ ok: boolean; error?:
     return { ok: false, error: `通道「${channel.name}」其他人资源与主用户不同，请先为其他人选择模型` }
   }
 
-  // 会话模式：按人群取三开关；task 长连接强制关（执行完即结束），仅保留会话跟主用户
+  // 会话模式：保留会话、保持长连接对所有人群固定开（没有设置项）；task 执行完即结束，长连接强制关
   const { resolveChannelSessionFlags } = await import("../src/shared/channel-types.js")
   const sessionFlags = resolveChannelSessionFlags(channel, audience)
-  const keepSession = sessionFlags.keepSession
-  let persistentPoll = keepSession && sessionFlags.persistentPoll
-  if (chatType === "task") {
-    persistentPoll = false
-  }
+  const keepSession = true
+  const persistentPoll = chatType !== "task"
   // 独立群即使入站 chatType=group，出站/提示词也按 project 语义（禁数字身份）
   const launchChatType: ChatType = projectOwned ? "project" : chatType
   const launchMeta = { ...meta, chatType: launchChatType }
@@ -829,7 +826,7 @@ async function launchAgent(p: LaunchAgentParams): Promise<{ ok: boolean; error?:
     modelParams,
     keepSession,
     persistentPoll,
-    // 单次请求连续对话是长连接的子模式；任务会话（persistentPoll 已强制关）和访客档由 launchSdkAgent 再兜一道
+    // 单次请求连续对话只在常驻会话里有意义：任务会话（persistentPoll 已强制关）和访客档由 launchSdkAgent 再兜一道
     singleRun: persistentPoll && sessionFlags.singleRun,
     singleRunIdleMin: sessionFlags.singleRunIdleMin,
     newSession,

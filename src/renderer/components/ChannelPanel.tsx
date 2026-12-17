@@ -737,38 +737,20 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
           {/* ── 会话保活模式（主用户 / 其他人独立配置） ── */}
           {activeTab === "main" && (
           <section className={sectionCls}>
-            <div className="flex items-center justify-between">
-              <p className="text-xs text-fg-3">保留会话</p>
-              <button onClick={() => set({ keepSessionMain: !(draft.keepSessionMain ?? true) })}
-                className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.keepSessionMain ?? true) ? "bg-primary" : "bg-stronger"}`}>
-                <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.keepSessionMain ?? true) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等你的下一条">单次请求连续对话</p>
+                <p className={`mt-0.5 text-[11px] leading-snug ${mainSingleRunIssue ? "text-warning" : "text-fg-muted"}`}>{mainSingleRunIssue ?? SINGLE_RUN_ENGINE_NOTE}</p>
+              </div>
+              {/* 不生效的资源上不让新开；之前已经开着的还能关掉 */}
+              <button onClick={() => set({ singleRunMain: !(draft.singleRunMain ?? false) })}
+                disabled={mainSingleRunIssue !== null && !(draft.singleRunMain ?? false)}
+                className={`relative h-5 w-9 shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${(draft.singleRunMain ?? false) ? "bg-primary" : "bg-stronger"}`}>
+                <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunMain ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
               </button>
             </div>
-            {(draft.keepSessionMain ?? true) && (
-              <div className="flex items-center justify-between border-t border-line-subtle pt-3">
-                <p className="text-xs text-fg-3">保持长连接</p>
-                <button onClick={() => set({ persistentPollMain: !(draft.persistentPollMain ?? true) })}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.persistentPollMain ?? true) ? "bg-primary" : "bg-stronger"}`}>
-                  <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.persistentPollMain ?? true) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
-                </button>
-              </div>
-            )}
-            {(draft.keepSessionMain ?? true) && (draft.persistentPollMain ?? true) && (
-              <div className="flex items-center justify-between gap-3 border-t border-line-subtle pt-3 pl-2">
-                <div>
-                  <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等你的下一条">单次请求连续对话</p>
-                  <p className={`mt-0.5 text-[11px] leading-snug ${mainSingleRunIssue ? "text-warning" : "text-fg-muted"}`}>{mainSingleRunIssue ?? SINGLE_RUN_ENGINE_NOTE}</p>
-                </div>
-                {/* 不生效的资源上不让新开；之前已经开着的还能关掉 */}
-                <button onClick={() => set({ singleRunMain: !(draft.singleRunMain ?? false) })}
-                  disabled={mainSingleRunIssue !== null && !(draft.singleRunMain ?? false)}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${(draft.singleRunMain ?? false) ? "bg-primary" : "bg-stronger"}`}>
-                  <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunMain ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
-                </button>
-              </div>
-            )}
-            {(draft.keepSessionMain ?? true) && (draft.persistentPollMain ?? true) && (draft.singleRunMain ?? false) && (
-              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-4">
+            {(draft.singleRunMain ?? false) && (
+              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-2">
                 <p className="text-xs text-fg-3" title={IDLE_END_HINT}>空闲自动收尾（分钟，0 = 不限）</p>
                 <input
                   type="number"
@@ -952,38 +934,20 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
 
           {activeTab === "others" && othersOpen && (
           <section className={sectionCls}>
-            <div className="flex items-center justify-between">
-              <p className="text-xs text-fg-3">保留会话</p>
-              <button onClick={() => set({ keepSessionOthers: !(draft.keepSessionOthers ?? true) })}
-                className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.keepSessionOthers ?? true) ? "bg-primary" : "bg-stronger"}`}>
-                <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.keepSessionOthers ?? true) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等对方的下一条。访客档的会话不适用（工具受限，不一定有命令行）">单次请求连续对话</p>
+                <p className={`mt-0.5 text-[11px] leading-snug ${othersSingleRunIssue ? "text-warning" : "text-fg-muted"}`}>{othersSingleRunIssue ?? SINGLE_RUN_ENGINE_NOTE}</p>
+              </div>
+              {/* 不生效的资源上不让新开；之前已经开着的还能关掉 */}
+              <button onClick={() => set({ singleRunOthers: !(draft.singleRunOthers ?? false) })}
+                disabled={othersSingleRunIssue !== null && !(draft.singleRunOthers ?? false)}
+                className={`relative h-5 w-9 shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${(draft.singleRunOthers ?? false) ? "bg-primary" : "bg-stronger"}`}>
+                <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunOthers ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
               </button>
             </div>
-            {(draft.keepSessionOthers ?? true) && (
-              <div className="flex items-center justify-between border-t border-line-subtle pt-3">
-                <p className="text-xs text-fg-3">保持长连接</p>
-                <button onClick={() => set({ persistentPollOthers: !(draft.persistentPollOthers ?? false) })}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.persistentPollOthers ?? false) ? "bg-primary" : "bg-stronger"}`}>
-                  <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.persistentPollOthers ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
-                </button>
-              </div>
-            )}
-            {(draft.keepSessionOthers ?? true) && (draft.persistentPollOthers ?? false) && (
-              <div className="flex items-center justify-between gap-3 border-t border-line-subtle pt-3 pl-2">
-                <div>
-                  <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等对方的下一条。访客档的会话不适用（工具受限，不一定有命令行）">单次请求连续对话</p>
-                  <p className={`mt-0.5 text-[11px] leading-snug ${othersSingleRunIssue ? "text-warning" : "text-fg-muted"}`}>{othersSingleRunIssue ?? SINGLE_RUN_ENGINE_NOTE}</p>
-                </div>
-                {/* 不生效的资源上不让新开；之前已经开着的还能关掉 */}
-                <button onClick={() => set({ singleRunOthers: !(draft.singleRunOthers ?? false) })}
-                  disabled={othersSingleRunIssue !== null && !(draft.singleRunOthers ?? false)}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${(draft.singleRunOthers ?? false) ? "bg-primary" : "bg-stronger"}`}>
-                  <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunOthers ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
-                </button>
-              </div>
-            )}
-            {(draft.keepSessionOthers ?? true) && (draft.persistentPollOthers ?? false) && (draft.singleRunOthers ?? false) && (
-              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-4">
+            {(draft.singleRunOthers ?? false) && (
+              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-2">
                 <p className="text-xs text-fg-3" title={IDLE_END_HINT}>空闲自动收尾（分钟，0 = 不限）</p>
                 <input
                   type="number"

@@ -46,16 +46,25 @@ describe("resolveChannelResourceId", () => {
 
 describe("resolveChannelSessionFlags", () => {
   it("主用户回退旧通道级字段", () => {
-    expect(resolveChannelSessionFlags({ keepSession: false } as never, "main").keepSession).toBe(false)
+    expect(resolveChannelSessionFlags({ showThinking: false } as never, "main").showThinking).toBe(false)
   })
-  it("其他人不回退旧字段，走独立默认值（保留开/长连接关/思考关）", () => {
-    const f = resolveChannelSessionFlags({ keepSession: false, persistentPoll: true, showThinking: true } as never, "others")
-    expect(f.keepSession).toBe(true)
-    expect(f.persistentPoll).toBe(false)
+  it("其他人不回退旧字段，走独立默认值（思考关）", () => {
+    const f = resolveChannelSessionFlags({ showThinking: true } as never, "others")
     expect(f.showThinking).toBe(false)
   })
-  it("daemon 其他人保活默认关", () => {
-    expect(resolveDaemonSessionFlags({ keepAlive: true } as never, "others").keepAlive).toBe(false)
+  it("保留会话、保持长连接已没有设置项：老配置里残留的值不进结果，谁也改不了", () => {
+    const old = { keepSession: false, persistentPoll: false, keepSessionMain: false, persistentPollMain: false, keepSessionOthers: false, persistentPollOthers: false }
+    for (const audience of ["main", "others"] as const) {
+      const f = resolveChannelSessionFlags(old as never, audience)
+      expect(f).not.toHaveProperty("keepSession")
+      expect(f).not.toHaveProperty("persistentPoll")
+    }
+  })
+  it("daemon 保活：所有人群默认开，其他人不回退通道级字段；daemon 热更新显式关才会关（测试按需唤醒用）", () => {
+    expect(resolveDaemonSessionFlags(undefined, "main").keepAlive).toBe(true)
+    expect(resolveDaemonSessionFlags(undefined, "others").keepAlive).toBe(true)
+    expect(resolveDaemonSessionFlags({ keepAlive: false } as never, "others").keepAlive).toBe(true)
+    expect(resolveDaemonSessionFlags({ keepAliveOthers: false } as never, "others").keepAlive).toBe(false)
   })
 })
 

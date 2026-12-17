@@ -73,7 +73,7 @@ describe("通道配置：resolveChannelSessionFlags 的 singleRun", () => {
 
   it("不影响别的开关", () => {
     const f = resolveChannelSessionFlags({ singleRunMain: true }, "main")
-    expect(f).toMatchObject({ keepSession: true, persistentPoll: true, showThinking: true, singleRun: true })
+    expect(f).toMatchObject({ showThinking: true, singleRun: true })
   })
 })
 

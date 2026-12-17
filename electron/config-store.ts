@@ -499,7 +499,8 @@ export function newSdkResourceId(): string {
 
 /**
  * 旧版本迁移出的通道可能缺少通道级字段，用旧全局值兜底；
- * 主/其他三开关：存量老值归主用户，其他人走独立默认值（保留开/长连接关/思考关）
+ * 主/其他开关：存量老值归主用户，其他人走独立默认值（思考关）。
+ * 老配置里残留的 keepSession / persistentPoll 系列字段已没有设置项，读出来不再理会。
  */
 function withChannelDefaults(c: MessageChannel, cfg: Pick<AppConfig, "allowOthers" | "digitalIdentity">): MessageChannel {
   return {
@@ -510,15 +511,11 @@ function withChannelDefaults(c: MessageChannel, cfg: Pick<AppConfig, "allowOther
     ...accessDefaultsFor(c, cfg.allowOthers),
     digitalIdentity: c.digitalIdentity ?? cfg.digitalIdentity ?? "",
     othersAgentResourceId: c.othersAgentResourceId ?? "",
-    keepSessionMain: c.keepSessionMain ?? c.keepSession ?? true,
-    persistentPollMain: c.persistentPollMain ?? c.persistentPoll ?? true,
     showThinkingMain: c.showThinkingMain ?? c.showThinking ?? true,
     streamKeepPerKindMain: c.streamKeepPerKindMain ?? c.streamKeepPerKind ?? 5,
     hideThinkingOnFinishMain: c.hideThinkingOnFinishMain ?? c.hideThinkingOnFinish ?? true,
     singleRunMain: c.singleRunMain ?? false,
     singleRunIdleMinMain: normalizeSingleRunIdleMin(c.singleRunIdleMinMain),
-    keepSessionOthers: c.keepSessionOthers ?? true,
-    persistentPollOthers: c.persistentPollOthers ?? false,
     singleRunOthers: c.singleRunOthers ?? false,
     singleRunIdleMinOthers: normalizeSingleRunIdleMin(c.singleRunIdleMinOthers),
     showThinkingOthers: c.showThinkingOthers ?? false,

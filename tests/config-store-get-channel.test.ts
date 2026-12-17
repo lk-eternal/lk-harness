@@ -40,7 +40,7 @@ describe("getChannel", () => {
     }
     expect(getChannel("ch_app")).toMatchObject({ mainUserEnabled: true })
     // 缺省字段补齐
-    expect(getChannel("ch_a")).toMatchObject({ keepSessionMain: true, persistentPollOthers: false, streamKeepPerKindOthers: 5 })
+    expect(getChannel("ch_a")).toMatchObject({ showThinkingMain: true, singleRunOthers: false, streamKeepPerKindOthers: 5 })
   })
 
   it("没有 id / 没有这个通道：undefined", () => {

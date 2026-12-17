@@ -31,6 +31,13 @@ export function formatWorkspaceSwitchText(dir: string): string {
   ].filter(Boolean).join("\n")
 }
 
+/**
+ * 保留会话 / 保持长连接没有设置项，所有人群固定常驻，下发给 daemon 的开关恒为开。
+ * 显式下发而不是不传：daemon 的热更新只认布尔值，不传就不会把旧进程里残留的「关」改回来。
+ * daemon 里这个开关只剩定时任务（执行完即结束，daemon 自己判断）和测试在用。
+ */
+const DAEMON_KEEP_ALIVE = true
+
 function channelRuntimePayload(channels: MessageChannel[]) {
   return channels.filter(channelReady).map((c) => {
     const main = resolveChannelSessionFlags(c, "main")
@@ -41,15 +48,15 @@ function channelRuntimePayload(channels: MessageChannel[]) {
       othersDm: access.dm,
       groupPolicy: access.groupPolicy,
       allowedGroups: access.groups,
-      keepAlive: main.keepSession && main.persistentPoll,
+      keepAlive: DAEMON_KEEP_ALIVE,
       showThinking: main.showThinking,
       streamKeepPerKind: main.streamKeepPerKind,
       hideThinkingOnFinish: main.hideThinkingOnFinish,
-      keepAliveMain: main.keepSession && main.persistentPoll,
+      keepAliveMain: DAEMON_KEEP_ALIVE,
       showThinkingMain: main.showThinking,
       streamKeepPerKindMain: main.streamKeepPerKind,
       hideThinkingOnFinishMain: main.hideThinkingOnFinish,
-      keepAliveOthers: others.keepSession && others.persistentPoll,
+      keepAliveOthers: DAEMON_KEEP_ALIVE,
       showThinkingOthers: others.showThinking,
       streamKeepPerKindOthers: others.streamKeepPerKind,
       hideThinkingOnFinishOthers: others.hideThinkingOnFinish,
@@ -133,15 +140,15 @@ export function buildDaemonChannelConfig(c: MessageChannel): DaemonChannelConfig
     agentResourceId: c.agentResourceId?.trim() || undefined,
     workspaceDir: c.workspaceDir?.trim() ?? "",
     favoriteWorkspaces: getChannelFavoriteWorkspaces(c),
-    keepAlive: main.keepSession && main.persistentPoll,
+    keepAlive: DAEMON_KEEP_ALIVE,
     showThinking: main.showThinking,
     streamKeepPerKind: main.streamKeepPerKind,
     hideThinkingOnFinish: main.hideThinkingOnFinish,
-    keepAliveMain: main.keepSession && main.persistentPoll,
+    keepAliveMain: DAEMON_KEEP_ALIVE,
     showThinkingMain: main.showThinking,
     streamKeepPerKindMain: main.streamKeepPerKind,
     hideThinkingOnFinishMain: main.hideThinkingOnFinish,
-    keepAliveOthers: others.keepSession && others.persistentPoll,
+    keepAliveOthers: DAEMON_KEEP_ALIVE,
     showThinkingOthers: others.showThinking,
     streamKeepPerKindOthers: others.streamKeepPerKind,
     hideThinkingOnFinishOthers: others.hideThinkingOnFinish,

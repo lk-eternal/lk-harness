@@ -131,27 +131,28 @@ describe("daemon 侧人群判定（无 chatType）与主侧一致", () => {
     expect(daemonAudience("ch_aaa|oc_group::project_p1", "ch_aaa")).toBe("main")
     expect(daemonAudience("temp_abc")).toBe("main")
   })
-  it("他人群体的保活/思考取 others 默认（关）", () => {
-    const f = resolveDaemonSessionFlags({ keepAlive: true, showThinking: true }, "others")
-    expect(f.keepAlive).toBe(false)
+  it("他人群体的保活/思考取 others 默认（保活开、思考关），不回退通道级字段", () => {
+    const f = resolveDaemonSessionFlags({ keepAlive: false, showThinking: true }, "others")
+    expect(f.keepAlive).toBe(true)
     expect(f.showThinking).toBe(false)
   })
 })
 
 describe("资源与开关按人群", () => {
-  const legacy = { agentResourceId: "sdk_1", keepSession: false, persistentPoll: true, showThinking: true }
+  // keepSession / persistentPoll 是已经去掉设置项的老字段：老配置里还可能留着，读的时候不理会
+  const legacy = { agentResourceId: "sdk_1", keepSession: false, persistentPoll: false, showThinking: true }
   it("主：回退旧通道级字段", () => {
     expect(resolveChannelResourceId(legacy, "main")).toBe("sdk_1")
     const f = resolveChannelSessionFlags(legacy as never, "main")
-    expect(f.keepSession).toBe(false)
-    expect(f.persistentPoll).toBe(true) // 返回原始值；keep&&poll 合成在调用方（发射层/下发层） 
+    expect(f).not.toHaveProperty("keepSession")
+    expect(f).not.toHaveProperty("persistentPoll")
     expect(f.showThinking).toBe(true)
   })
   it("其他：不回退旧字段，跟随/独立默认", () => {
     expect(resolveChannelResourceId({ ...legacy, othersAgentResourceId: "" }, "others")).toBe("sdk_1")
     expect(resolveChannelResourceId({ ...legacy, othersAgentResourceId: "llm_9" }, "others")).toBe("llm_9")
     const f = resolveChannelSessionFlags(legacy as never, "others")
-    expect([f.keepSession, f.persistentPoll, f.showThinking]).toEqual([true, false, false])
+    expect(f.showThinking).toBe(false)
   })
 })
 

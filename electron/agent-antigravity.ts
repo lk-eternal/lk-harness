@@ -76,9 +76,6 @@ import {
 
 const TAG = "AGY"
 
-/** 一个 agy 进程约 200MB：同时在线的会话数封顶，免得一群人同时来把内存吃光 */
-export const MAX_AGY_SESSIONS = 8
-
 /** 回合里无任何动静（更新、权限请求）超过它才判超时；有活动则一直等 */
 export const AGY_TURN_NO_ACTIVITY_MS = 30 * 60_000
 
@@ -855,9 +852,6 @@ export async function switchAgySessionModel(
 export async function launchAgyAgent(opts: AgyLaunchOptions): Promise<{ ok: boolean; error?: string }> {
   const { sessionKey, resource } = opts
   if (isAgySessionRunning(sessionKey)) return { ok: true }
-  if (agySessions.size + pendingLaunches.size >= MAX_AGY_SESSIONS) {
-    return { ok: false, error: `Antigravity 同时在线的会话已达上限（${MAX_AGY_SESSIONS} 个，每个约占 200MB 内存），请稍后再试或先结束一个会话` }
-  }
 
   pendingLaunches.add(sessionKey)
   let session: AgySession | undefined

@@ -130,12 +130,6 @@ export interface MessageChannel {
   workspaceDir: string;
   /** 该通道的常用目录（可切换会话来源）；undefined = 未迁移，回退全局 favoriteWorkspaces（应用内通道除外：没有就是空） */
   favoriteWorkspaces?: string[];
-  /** 保留会话：run 结束后保留上下文（记录 agentId），新消息 Resume 延续对话（默认 true）
-   * @deprecated 通道级旧字段，仅作主用户值回退；新代码按人群读 resolveChannelSessionFlags */
-  keepSession?: boolean;
-  /** 保持长连接：无限 poll 保活（默认 true；false = 回答完收回合按需唤醒）
-   * @deprecated 同上 */
-  persistentPoll?: boolean;
   /** 是否展示流式进度卡（默认 true；关闭后仅推送最终回复消息）
    * @deprecated 同上 */
   showThinking?: boolean;
@@ -145,14 +139,12 @@ export interface MessageChannel {
   /** 完整回复后隐藏思考/工具/todos 折叠块，仅保留正文（默认 true）
    * @deprecated 同上 */
   hideThinkingOnFinish?: boolean;
-  /** 主用户三开关（undefined = 回退旧通道级字段；存量迁移后落盘为显式值） */
-  keepSessionMain?: boolean;
-  persistentPollMain?: boolean;
+  /** 主用户开关（undefined = 回退旧通道级字段；存量迁移后落盘为显式值） */
   showThinkingMain?: boolean;
   streamKeepPerKindMain?: number;
   hideThinkingOnFinishMain?: boolean;
   /**
-   * 单次请求连续对话（长连接的子模式，默认关；仅 Cursor SDK 引擎、且开了长连接才生效）：
+   * 单次请求连续对话（默认关；仅 Cursor SDK 引擎生效，定时任务不适用）：
    * 一个 Cursor 请求里连续处理多条消息，只算一次请求。见 electron/sdk-loop-run.ts
    */
   singleRunMain?: boolean;
@@ -161,9 +153,7 @@ export interface MessageChannel {
    * 不收尾的话，没人说话的整夜里 Cursor 服务端每隔几十分钟掐一次长连接、SDK 每次自动重连都多算一次请求
    */
   singleRunIdleMinMain?: number;
-  /** 其他人三开关（默认值：保留开/长连接关/思考关；不回退旧通道级字段） */
-  keepSessionOthers?: boolean;
-  persistentPollOthers?: boolean;
+  /** 其他人开关（默认值：思考关；不回退旧通道级字段） */
   showThinkingOthers?: boolean;
   streamKeepPerKindOthers?: number;
   hideThinkingOnFinishOthers?: boolean;
@@ -193,7 +183,7 @@ export const SINGLE_RUN_ENGINE_NOTE = "仅 Cursor SDK 引擎生效（Antigravity
  */
 export function singleRunUnsupportedReason(resource: Pick<AgentResource, "type"> | undefined): string | null {
   if (!resource || resource.type === "sdk") return null;
-  if (resource.type === "antigravity") return "当前 Agent 是 Antigravity，这个开关不生效：开着「保持长连接」它就会一直保活，回合进行中发新消息会并入当前回合。";
+  if (resource.type === "antigravity") return "当前 Agent 是 Antigravity，这个开关不生效：Antigravity 会话本来就一直保活（空闲 30 分钟才释放），回合进行中发新消息会并入当前回合。";
   return "当前 Agent 是大模型，这个开关不生效。";
 }
 
@@ -375,11 +365,12 @@ export function resolveChannelResourceId(
   return channel?.agentResourceId || ""
 }
 
-/** 按人群读取通道三开关（含流式卡子项）；task 的长连接/思考强制关由调用方处理 */
+/**
+ * 按人群读取通道开关（含流式卡子项）；task 的思考强制关由调用方处理。
+ * 保留会话、保持长连接没有设置项：所有人群固定开（定时任务另有「执行完即结束」，由调用方处理）。
+ */
 export interface ChannelSessionFlags {
-  keepSession: boolean;
-  persistentPoll: boolean;
-  /** 单次请求连续对话（长连接的子模式）；调用方还要叠加 persistentPoll、引擎类型、会话类型的限制 */
+  /** 单次请求连续对话；调用方还要叠加引擎类型、会话类型（任务、访客档）的限制 */
   singleRun: boolean;
   /** 连续对话空闲多少分钟后收尾；0 = 不限（已规整，见 normalizeSingleRunIdleMin） */
   singleRunIdleMin: number;
@@ -390,16 +381,14 @@ export interface ChannelSessionFlags {
 
 export function resolveChannelSessionFlags(
   channel: Pick<MessageChannel,
-    "keepSession" | "persistentPoll" | "showThinking" | "streamKeepPerKind" | "hideThinkingOnFinish" |
-    "keepSessionMain" | "persistentPollMain" | "showThinkingMain" | "streamKeepPerKindMain" | "hideThinkingOnFinishMain" | "singleRunMain" | "singleRunIdleMinMain" |
-    "keepSessionOthers" | "persistentPollOthers" | "showThinkingOthers" | "streamKeepPerKindOthers" | "hideThinkingOnFinishOthers" | "singleRunOthers" | "singleRunIdleMinOthers"
+    "showThinking" | "streamKeepPerKind" | "hideThinkingOnFinish" |
+    "showThinkingMain" | "streamKeepPerKindMain" | "hideThinkingOnFinishMain" | "singleRunMain" | "singleRunIdleMinMain" |
+    "showThinkingOthers" | "streamKeepPerKindOthers" | "hideThinkingOnFinishOthers" | "singleRunOthers" | "singleRunIdleMinOthers"
   > | undefined,
   audience: ChannelAudience,
 ): ChannelSessionFlags {
   if (audience === "main") {
     return {
-      keepSession: channel?.keepSessionMain ?? channel?.keepSession ?? true,
-      persistentPoll: channel?.persistentPollMain ?? channel?.persistentPoll ?? true,
       singleRun: channel?.singleRunMain ?? false,
       singleRunIdleMin: normalizeSingleRunIdleMin(channel?.singleRunIdleMinMain),
       showThinking: channel?.showThinkingMain ?? channel?.showThinking ?? true,
@@ -408,8 +397,6 @@ export function resolveChannelSessionFlags(
     };
   }
   return {
-    keepSession: channel?.keepSessionOthers ?? true,
-    persistentPoll: channel?.persistentPollOthers ?? false,
     singleRun: channel?.singleRunOthers ?? false,
     singleRunIdleMin: normalizeSingleRunIdleMin(channel?.singleRunIdleMinOthers),
     showThinking: channel?.showThinkingOthers ?? false,
@@ -418,7 +405,7 @@ export function resolveChannelSessionFlags(
   };
 }
 
-/** 按人群读取 Daemon 运行时开关；others 不回退旧通道级字段（默认值 保活关/思考关） */
+/** 按人群读取 Daemon 运行时开关；others 不回退旧通道级字段（默认值 思考关）。keepAlive 对所有人群默认开，应用不再下发它 */
 export function resolveDaemonSessionFlags(
   cfg: Pick<DaemonChannelConfig,
     "keepAlive" | "showThinking" | "streamKeepPerKind" | "hideThinkingOnFinish" |
@@ -436,7 +423,7 @@ export function resolveDaemonSessionFlags(
     };
   }
   return {
-    keepAlive: cfg?.keepAliveOthers ?? false,
+    keepAlive: cfg?.keepAliveOthers ?? true,
     showThinking: cfg?.showThinkingOthers ?? false,
     streamKeepPerKind: cfg?.streamKeepPerKindOthers ?? 5,
     hideThinkingOnFinish: cfg?.hideThinkingOnFinishOthers ?? true,

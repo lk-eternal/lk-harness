@@ -83,9 +83,9 @@ export interface SdkSessionAgent extends StreamCardHost {
   /** 通道级数字身份 */
   digitalIdentityOverride?: string
   abortController: AbortController
-  /** 通道开关：是否保留会话上下文（run 结束后记录 agentId，新消息 Resume 续上） */
+  /** 是否保留会话上下文（run 结束后记录 agentId，新消息 Resume 续上）。调度器恒传 true，已没有设置项 */
   keepSession: boolean
-  /** 通道开关：是否长连接（无限 poll 保活）；false = 回答完即收回合，按需唤醒 */
+  /** 是否长连接（无限 poll 保活）；false = 回答完即收回合，按需唤醒。调度器只对定时任务传 false，已没有设置项 */
   persistentPoll: boolean
   /** 实际使用的模型 id（空/"auto" 时已解析为默认 composer-2） */
   model: string
@@ -912,9 +912,9 @@ export interface SdkLaunchOptions {
   /** 调用方解析好的模型（空 = composer-2） */
   model?: string
   modelParams?: string
-  /** 通道开关：保留会话上下文（默认 true；false = 每条消息全新会话） */
+  /** 保留会话上下文（默认 true；false = 每条消息全新会话）。调度器恒传 true，已没有设置项 */
   keepSession?: boolean
-  /** 通道开关：长连接无限 poll 保活（默认 true；false = 回答完收回合按需唤醒） */
+  /** 长连接无限 poll 保活（默认 true；false = 回答完收回合按需唤醒）。调度器只对定时任务传 false，已没有设置项 */
   persistentPoll?: boolean
   /**
    * 通道开关：单次请求连续对话（长连接的子模式，默认关）。一个 Cursor run 里连续处理多条消息，只算一次请求：

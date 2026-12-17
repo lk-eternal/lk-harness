@@ -7,11 +7,11 @@ describe("singleRunUnsupportedReason：「单次请求连续对话」只有 Curs
     expect(singleRunUnsupportedReason(undefined)).toBeNull()
   })
 
-  it("Antigravity：说清楚不生效，并告诉用户它本来就有长连接和插话", () => {
+  it("Antigravity：说清楚不生效，并告诉用户它本来就保活、支持插话", () => {
     const reason = singleRunUnsupportedReason({ type: "antigravity" })
     expect(reason).toContain("Antigravity")
     expect(reason).toContain("不生效")
-    expect(reason).toContain("长连接")
+    expect(reason).toContain("保活")
     expect(reason).toContain("并入当前回合")
   })
 
