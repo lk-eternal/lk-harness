@@ -373,7 +373,7 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
 
       pushUiLog("AGY", "INFO", `[${sessionKey}] worker 处理 ${fresh.length} 条消息`)
 
-      const pump = state.persistentPoll && session.resource.steerMidTurn !== false ? startSteerPump(state, batch) : null
+      const pump = state.persistentPoll ? startSteerPump(state, batch) : null
       let turnResult: AgyTurnResult
       try {
         turnResult = await raceAgyTurnWithIdleTimeout(session, prompt, abort.signal)

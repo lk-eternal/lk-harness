@@ -58,11 +58,11 @@ function hangUntilAbort(signal: AbortSignal): Promise<never> {
 }
 
 let seq = 0
-function start(over: { steerMidTurn?: boolean; persistentPoll?: boolean } = {}) {
+function start(over: { persistentPoll?: boolean } = {}) {
   const key = `ch_t|oc_steer${++seq}::D:/ws`
   const session = {
     sessionKey: key,
-    resource: { id: "agy_test", type: "antigravity", name: "Antigravity", ...(over.steerMidTurn === undefined ? {} : { steerMidTurn: over.steerMidTurn }) },
+    resource: { id: "agy_test", type: "antigravity", name: "Antigravity" },
     abort: new AbortController(),
     seenMessageIds: new Set<string>(),
     processedMessageIds: new Set<string>(),
@@ -237,20 +237,6 @@ describe("不能插的时候", () => {
     expect(last).toEqual(["internal_task_9_123"])
     turns.finishNext()
     await vi.waitFor(() => expect(m.markMessagesProcessed).toHaveBeenCalledTimes(2))
-    await stop(s)
-  })
-
-  it("资源里关了「回合中并入」：不领，新消息排在后面等下一轮", async () => {
-    firstBatch("m1")
-    const turns = manualTurns()
-    const s = start({ steerMidTurn: false })
-    await vi.waitFor(() => expect(m.executeAgyTurn).toHaveBeenCalledTimes(1))
-    m.hostNonBlockingPoll.mockResolvedValue(batch("m1", "m2"))
-    wakeAgyWorkers()
-    await new Promise((r) => setTimeout(r, 30))
-    expect(m.hostNonBlockingPoll).not.toHaveBeenCalled()
-    turns.finishNext()
-    await vi.waitFor(() => expect(m.markMessagesProcessed).toHaveBeenCalledTimes(1))
     await stop(s)
   })
 

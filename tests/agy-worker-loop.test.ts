@@ -57,11 +57,11 @@ function hangUntilAbort(signal: AbortSignal): Promise<never> {
 }
 
 let seq = 0
-function start(over: { firstTurn?: boolean; steerMidTurn?: boolean } = {}) {
+function start(over: { firstTurn?: boolean } = {}) {
   const key = `ch_t|oc_agy${++seq}::D:/ws`
   const session = {
     sessionKey: key,
-    resource: { id: "agy_test", type: "antigravity", name: "Antigravity", ...(over.steerMidTurn === undefined ? {} : { steerMidTurn: over.steerMidTurn }) },
+    resource: { id: "agy_test", type: "antigravity", name: "Antigravity" },
     abort: new AbortController(),
     seenMessageIds: new Set<string>(),
     processedMessageIds: new Set<string>(),

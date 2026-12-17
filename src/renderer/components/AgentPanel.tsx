@@ -91,7 +91,6 @@ function normalizeAgyFields(d: AgentResource): Partial<AgentResource> {
     baseUrl: mode === "api-key" ? d.baseUrl?.trim() || undefined : undefined,
     gcpProject: mode === "gcp" ? d.gcpProject?.trim() : undefined,
     gcpLocation: mode === "gcp" ? d.gcpLocation?.trim() || undefined : undefined,
-    steerMidTurn: d.steerMidTurn === false ? false : undefined,
   }
 }
 
@@ -551,18 +550,6 @@ export default function AgentPanel() {
                         <label className="mb-1 block text-xs text-fg-muted">agy 路径（可选）</label>
                         <input type="text" value={draft.cliPath ?? ""} onChange={(e) => { setDraft({ ...draft, cliPath: e.target.value }); setVerifyResult(null) }} placeholder="留空自动查找（PATH 与官方默认安装目录）" className={inputCls} />
                       </div>
-                      <label className="flex cursor-pointer items-start gap-2 text-xs text-fg-2">
-                        <input
-                          type="checkbox"
-                          checked={draft.steerMidTurn !== false}
-                          onChange={(e) => setDraft({ ...draft, steerMidTurn: e.target.checked ? undefined : false })}
-                          className="mt-0.5"
-                        />
-                        <span>
-                          回合进行中收到新消息：并入当前回合（插话）
-                          <span className="mt-0.5 block text-fg-muted">AI 做完手头这一步就会看到并照办；关闭后新消息排队，等这一轮做完再处理。</span>
-                        </span>
-                      </label>
                       <div className="flex items-center gap-3">
                         <button type="button" onClick={() => void handleVerify()} disabled={verifying || agyMissingCredentials(draft)} className="flex items-center gap-1 rounded-md border border-line-strong px-3 py-1.5 text-xs text-fg-2 transition hover:border-focus hover:text-accent disabled:opacity-50">
                           {verifying ? <Loader2 size={12} className="animate-spin" /> : <ShieldCheck size={12} />}

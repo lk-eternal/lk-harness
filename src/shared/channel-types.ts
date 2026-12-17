@@ -16,8 +16,6 @@ export interface AgentResource {
   /** antigravity 的 gcp 模式：Google Cloud 项目 ID / 地区（地区留空用 agy 默认） */
   gcpProject?: string;
   gcpLocation?: string;
-  /** antigravity：回合进行中又收到新消息时并入当前回合（插话）。默认开；false = 排队，等这一回合结束再处理 */
-  steerMidTurn?: boolean;
   /** 校验成功后缓存的账号标识（仅展示用） */
   email?: string;
   /** 内置供应商 id（openai / anthropic …） */
@@ -195,7 +193,7 @@ export const SINGLE_RUN_ENGINE_NOTE = "仅 Cursor SDK 引擎生效（Antigravity
  */
 export function singleRunUnsupportedReason(resource: Pick<AgentResource, "type"> | undefined): string | null {
   if (!resource || resource.type === "sdk") return null;
-  if (resource.type === "antigravity") return "当前 Agent 是 Antigravity，这个开关不生效：Antigravity 本身就保持长连接，回合进行中发新消息会并入当前回合。";
+  if (resource.type === "antigravity") return "当前 Agent 是 Antigravity，这个开关不生效：开着「保持长连接」它就会一直保活，回合进行中发新消息会并入当前回合。";
   return "当前 Agent 是大模型，这个开关不生效。";
 }
 
