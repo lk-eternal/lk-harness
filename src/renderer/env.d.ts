@@ -1,4 +1,4 @@
-import type { AgentResource as AgentResourceType, MessageChannel, ChannelStatusInfo as ChannelStatusInfoType } from "../shared/channel-types"
+import type { AgentCredentialCheck, AgentResource as AgentResourceType, MessageChannel, ChannelStatusInfo as ChannelStatusInfoType } from "../shared/channel-types"
 import type { RuleScope as RuleScopeType } from "../shared/rule-scope"
 import type { ScheduledTask as ScheduledTaskType } from "../shared/scheduled-task"
 import type {
@@ -382,7 +382,14 @@ declare global {
     clearQueueMessages(): Promise<number>
     listModels(): Promise<{ ok: boolean; models: { id: string; label: string; current: boolean }[]; error?: string }>
     checkSdkApiKey(apiKey: string): Promise<{ ok: boolean; email?: string; error?: string }>
-    verifyLlmResource(resource: AgentResource): Promise<{ ok: boolean; email?: string; error?: string }>
+    verifyLlmResource(resource: AgentResource): Promise<AgentCredentialCheck>
+    /** 验证返回 fix = "install" 时的一键补救：下载官方脚本安装 agy */
+    installAgentCli(resource: AgentResource): Promise<{ ok: boolean; version?: string; error?: string }>
+    /** 验证返回 fix = "login" 时的一键补救：跑 agy login，等用户在浏览器里完成授权 */
+    loginAgentCli(resource: AgentResource): Promise<{ ok: boolean; error?: string }>
+    cancelAgentLogin(resource: AgentResource): Promise<void>
+    /** 登录等待期间拿到登录网址（浏览器没自动弹出时给用户手动打开） */
+    onAgentLoginUrl(cb: (url: string) => void): () => void
     listLlmModels(resource: AgentResource, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; current?: boolean }[]; error?: string }>
     listSdkModels(apiKey: string, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; params: string; current: boolean }[]; error?: string }>
     getScheduledTasks(): Promise<ScheduledTask[]>

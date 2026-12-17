@@ -13,7 +13,7 @@ import {
   type AgyAuthPlan, type AgyQuotaBucket,
 } from "./agy-acp-map"
 import { AcpClient, AcpProcessError, AcpRpcError } from "./acp-client"
-import type { AgentResource } from "../src/shared/channel-types"
+import type { AgentResource, AgyCliFix } from "../src/shared/channel-types"
 
 export interface AgyRunResult {
   code: number | null
@@ -103,6 +103,8 @@ export interface AgyCheckResult {
   /** 展示在设置页账号位的一句话 */
   info?: string
   error?: string
+  /** 失败时应用能替用户补的那一步（装 agy / 登录），界面据此显示一键按钮 */
+  fix?: AgyCliFix
 }
 
 /**
@@ -116,12 +118,14 @@ export async function checkAgy(customPath: string | undefined, env?: NodeJS.Proc
   return checkAgyLogin(found.bin, found.version, env)
 }
 
-type LocatedAgy = { ok: true; bin: string; version: string } | { ok: false; error: string }
+type LocatedAgy = { ok: true; bin: string; version: string } | { ok: false; error: string; fix?: AgyCliFix }
 
-async function locateAgy(customPath: string | undefined, env?: NodeJS.ProcessEnv): Promise<LocatedAgy> {
+export async function locateAgy(customPath: string | undefined, env?: NodeJS.ProcessEnv): Promise<LocatedAgy> {
   const bin = findAgyBinary(customPath)
   if (!bin) {
-    return { ok: false, error: customPath?.trim() ? `找不到 agy：${customPath.trim()}` : "没有找到 agy。请先安装 Antigravity CLI（antigravity.google/cli），或在这里填它的完整路径" }
+    // 用户自己填的路径不对不归应用装：只有「留空找默认位置」找不到时才给一键安装
+    if (customPath?.trim()) return { ok: false, error: `找不到 agy：${customPath.trim()}` }
+    return { ok: false, error: "没有找到 agy（Antigravity CLI）", fix: "install" }
   }
   const version = await agyVersion(bin, env)
   if (!version) return { ok: false, error: `${bin} 无法运行（agy --version 失败）` }
@@ -244,5 +248,5 @@ async function checkAgyLogin(bin: string, version: string, env?: NodeJS.ProcessE
   if (/\bEOF\b|dial tcp|timeout|no such host|ECONN|TLS/i.test(text)) {
     return { ok: false, error: "连不上 Google 服务，没法确认登录状态。请检查网络和代理（设置 → 网络）后再验证" }
   }
-  return { ok: false, error: "agy 还没有登录或登录已失效。请在终端运行 agy login 完成登录后再验证" }
+  return { ok: false, error: "agy 还没有登录或登录已失效", fix: "login" }
 }

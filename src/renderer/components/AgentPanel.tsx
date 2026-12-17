@@ -10,6 +10,8 @@ import PanelAddMenu from "./PanelAddMenu"
 import { BUILTIN_LLM_PROVIDERS, builtinProviderLabel } from "../../shared/agent-providers"
 import useInlineModal from "./useInlineModal"
 import { usePanelSave } from "./usePanelSave"
+import AgyFixAction from "./AgyFixAction"
+import type { AgentCredentialCheck } from "../../shared/channel-types"
 
 const inputCls = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none transition focus:border-focus"
 
@@ -227,7 +229,7 @@ export default function AgentPanel() {
   const [showAddMenu, setShowAddMenu] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [verifying, setVerifying] = useState(false)
-  const [verifyResult, setVerifyResult] = useState<{ ok: boolean; email?: string; error?: string } | null>(null)
+  const [verifyResult, setVerifyResult] = useState<AgentCredentialCheck | null>(null)
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0)
   const addMenuRef = useRef<HTMLDivElement>(null)
   const { showAlert, showConfirm, showUnsavedChoice, ModalPortal } = useInlineModal()
@@ -475,7 +477,7 @@ export default function AgentPanel() {
                   {draft.type === "antigravity" && (
                     <>
                       <p className="text-xs leading-relaxed text-fg-muted">
-                        通过本机的 Antigravity CLI（agy）运行。还没装？前往{" "}
+                        通过本机的 Antigravity CLI（agy）运行。还没装也没关系，点「验证」后可以一键安装；也可以自己到{" "}
                         <a href="https://antigravity.google/cli" target="_blank" rel="noreferrer" className="text-link hover:underline">antigravity.google/cli</a>
                         {" "}安装。
                       </p>
@@ -502,7 +504,7 @@ export default function AgentPanel() {
                       {(draft.authMode ?? "login") === "login" && (
                         <p className="text-xs leading-relaxed text-fg-muted">
                           使用这台电脑上 agy 已登录的 Google 账号，不需要 Key；消耗的是这个账号的 Antigravity 周额度。
-                          先在终端运行 <span className="font-mono">agy login</span> 登录。
+                          还没登录也没关系，点「验证」后可以一键登录。
                         </p>
                       )}
 
@@ -569,6 +571,9 @@ export default function AgentPanel() {
                         {verifyResult?.ok && <span className="flex items-center gap-1 text-xs text-success"><ShieldCheck size={13} />可用{verifyResult.email ? ` (${verifyResult.email})` : ""}</span>}
                         {verifyResult && !verifyResult.ok && <span className="flex items-center gap-1 text-xs text-danger"><ShieldAlert size={13} />{verifyResult.error}</span>}
                       </div>
+                      {verifyResult && !verifyResult.ok && verifyResult.fix && (
+                        <AgyFixAction fix={verifyResult.fix} cliPath={draft.cliPath} onDone={() => void handleVerify()} />
+                      )}
                     </>
                   )}
 

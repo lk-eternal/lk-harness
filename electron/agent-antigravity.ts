@@ -18,7 +18,7 @@ import { failureBackoffMs, nextFailCount, type AgentFailureKind } from "./agent-
 import { clearAllFailureNotices, clearFailureNotices, reportAgentFailure } from "./agent-failure-notice"
 import { broadcastLog, pushUiLog, broadcastSessionStatus } from "./ui-logger"
 import type { ChatType, LaunchMeta } from "./agent-session-types"
-import type { AgentResource } from "../src/shared/channel-types"
+import type { AgentCredentialCheck, AgentResource } from "../src/shared/channel-types"
 import { workspaceDirFromSessionKey } from "../src/shared/channel-types"
 import type { VisitorLimits } from "../src/shared/visitor-limits"
 import { CLAW_MCP_KEY, buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
@@ -35,6 +35,7 @@ import type { TranscriptTurn } from "./agent-engine/types"
 import { buildHostPrompt, resolveDaemonPortForPrompt, type HostPrompt } from "./prompt-assembler"
 import { syncMainProcessProxyEnv } from "./agent-env"
 import { agyModels, checkAgyResource, findAgyBinary, probeAgyAuth } from "./agy-cli"
+import { installAgyCli, loginAgyCli, type AgyInstallResult, type AgyLoginResult } from "./agy-installer"
 import { createProxyFetch } from "./llm-proxy"
 import {
   agyAuthLabel, applyAgyAuthEnv, chunkText, classifyAgyFailure, decideAgyPermission, deniedFallbackText, isAgyInBandError, mapAgyToolUpdate,
@@ -1020,10 +1021,22 @@ export async function launchAgyAgent(opts: AgyLaunchOptions): Promise<{ ok: bool
 
 // ── 设置页：验证 / 模型清单 ─────────────────────────────
 
-export async function verifyAgyResource(resource: AgentResource): Promise<{ ok: boolean; email?: string; error?: string }> {
+export async function verifyAgyResource(resource: AgentResource): Promise<AgentCredentialCheck> {
   syncMainProcessProxyEnv(getConfig())
   const r = await checkAgyResource(resource, process.env, { fetchImpl: createProxyFetch() })
-  return r.ok ? { ok: true, email: r.info } : { ok: false, error: r.error }
+  return r.ok ? { ok: true, email: r.info } : { ok: false, error: r.error, ...(r.fix ? { fix: r.fix } : {}) }
+}
+
+/** 设置页 / 首次引导的「一键安装」：下载官方脚本（走应用配置的代理）装 agy */
+export async function installAgyCliForSettings(): Promise<AgyInstallResult> {
+  syncMainProcessProxyEnv(getConfig())
+  return installAgyCli(process.env, { fetchImpl: createProxyFetch() })
+}
+
+/** 设置页 / 首次引导的「登录」：跑 agy login，等用户在浏览器里完成授权 */
+export async function loginAgyForSettings(resource: AgentResource, onUrl: (url: string) => void): Promise<AgyLoginResult> {
+  syncMainProcessProxyEnv(getConfig())
+  return loginAgyCli(resource.cliPath, process.env, { onUrl })
 }
 
 export async function listAgyModels(

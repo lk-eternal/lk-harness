@@ -1,4 +1,4 @@
-import type { AgentResource, MessageChannel } from "../../src/shared/channel-types"
+import type { AgentCredentialCheck, AgentResource, MessageChannel } from "../../src/shared/channel-types"
 import type { PollPhaseEventPayload } from "../stream-card"
 
 /** 引擎实现标识；与 UI SessionSource 一致，新增 Agent 在此扩展 */
@@ -159,7 +159,13 @@ export interface AgentEngine {
     effModel?: string,
     effParams?: string,
   ): Promise<{ ok: boolean; models?: ListedModel[]; error?: string }>
-  checkCredentials?(resource: AgentResource): Promise<{ ok: boolean; email?: string; error?: string }>
+  checkCredentials?(resource: AgentResource): Promise<AgentCredentialCheck>
+  /** 一键安装本机命令行（仅 Antigravity：装 agy）；设置页在 checkCredentials 返回 fix = "install" 时给出入口 */
+  installCli?(): Promise<{ ok: boolean; version?: string; error?: string }>
+  /** 一键登录（仅 Antigravity：跑 agy login）；onUrl 在拿到登录网址时回调，浏览器没弹出时给用户手动打开。checkCredentials 返回 fix = "login" 时给出入口 */
+  loginCli?(resource: AgentResource, onUrl: (url: string) => void): Promise<{ ok: boolean; error?: string }>
+  /** 取消正在等待的登录 */
+  cancelLogin?(): void
   /** 一次性文本补全：不进任何会话、不带工具（会话标题等轻量生成用） */
   complete?(p: CompleteParams): Promise<{ ok: boolean; text?: string; error?: string }>
   getSessionDiagnostics?(sessionKey: string): AgentSessionDiagnostics

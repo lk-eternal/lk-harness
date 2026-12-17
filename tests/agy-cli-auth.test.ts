@@ -146,3 +146,18 @@ describe("checkAgyResource：配置缺东西时不用找 agy 就能说清楚", (
     expect(!r.ok && r.error).toContain("项目")
   })
 })
+
+describe("checkAgyResource：失败时标出应用能替用户补的那一步（fix）", () => {
+  it("用户手填的路径找不到：是填错了，不给一键安装", async () => {
+    const r = await checkAgyResource({ cliPath: path.join(os.tmpdir(), "agy-no-such-dir", "agy.exe") })
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.error).toContain("找不到 agy")
+    expect(r).not.toHaveProperty("fix")
+  })
+
+  it("agy 能运行但没登录：fix = login", async () => {
+    // 用 node 顶替 agy：node --version 有版本号，而 usage --json / login --status 对它都会失败，效果等同「没登录」
+    const r = await checkAgyResource({ cliPath: process.execPath })
+    expect(r).toMatchObject({ ok: false, fix: "login" })
+  })
+})

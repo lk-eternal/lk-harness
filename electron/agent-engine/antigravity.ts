@@ -8,6 +8,8 @@ import {
   interruptAgyTurn,
   listAgyModels,
   verifyAgyResource,
+  installAgyCliForSettings,
+  loginAgyForSettings,
   getAgySessionList,
   getAgySessionCount,
   switchAgySessionModel,
@@ -20,6 +22,7 @@ import {
   clearAllAgyFailStreaks,
   hasPersistedAgySession,
 } from "../agent-antigravity"
+import { cancelAgyLogin } from "../agy-installer"
 
 /**
  * Antigravity（本机 agy，ACP）引擎。登录态在 agy 自己的目录里，没有 API Key；
@@ -98,4 +101,8 @@ export const antigravityEngine: AgentEngine = {
   async checkCredentials(resource: AgentResource) {
     return verifyAgyResource(resource)
   },
+
+  installCli: installAgyCliForSettings,
+  loginCli: loginAgyForSettings,
+  cancelLogin: cancelAgyLogin,
 }

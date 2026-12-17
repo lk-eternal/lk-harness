@@ -28,6 +28,17 @@ export interface AgentResource {
   modelIds?: string[];
 }
 
+/** antigravity 验证没过时，应用能替用户补的那一步：install = 装 agy 命令行；login = 登录 Google 账号 */
+export type AgyCliFix = "install" | "login";
+
+/** 设置页 / 首次引导里「验证」的结果；fix 只在能由应用一键补上的失败里出现 */
+export interface AgentCredentialCheck {
+  ok: boolean;
+  email?: string;
+  error?: string;
+  fix?: AgyCliFix;
+}
+
 /** 会话人群：主用户私聊（+ task/project/temp 系统会话归主） vs 其他人/群聊 */
 export type ChannelAudience = "main" | "others";
 

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron"
-import type { AgentResource, MessageChannel, ChannelStatusInfo } from "../src/shared/channel-types"
+import type { AgentCredentialCheck, AgentResource, MessageChannel, ChannelStatusInfo } from "../src/shared/channel-types"
 import type { AppChatEvent, AppChatResult, AppChatSendPayload } from "../src/shared/app-chat-types"
 import type { HistoryQuery } from "../src/shared/app-chat-history-page"
 import type { PinPlacement } from "../src/shared/app-chat-pins"
@@ -366,7 +366,15 @@ const api = {
   clearQueueMessages: (): Promise<number> => ipcRenderer.invoke("daemon:queue-clear"),
   listModels: (): Promise<{ ok: boolean; models: { id: string; label: string; current: boolean }[]; error?: string }> => ipcRenderer.invoke("models:list"),
   checkSdkApiKey: (apiKey: string): Promise<{ ok: boolean; email?: string; error?: string }> => ipcRenderer.invoke("sdk:check-api-key", apiKey),
-  verifyLlmResource: (resource: AgentResource): Promise<{ ok: boolean; email?: string; error?: string }> => ipcRenderer.invoke("llm:verify-resource", resource),
+  verifyLlmResource: (resource: AgentResource): Promise<AgentCredentialCheck> => ipcRenderer.invoke("llm:verify-resource", resource),
+  installAgentCli: (resource: AgentResource): Promise<{ ok: boolean; version?: string; error?: string }> => ipcRenderer.invoke("agent:install-cli", resource),
+  loginAgentCli: (resource: AgentResource): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("agent:login-cli", resource),
+  cancelAgentLogin: (resource: AgentResource): Promise<void> => ipcRenderer.invoke("agent:login-cancel", resource),
+  onAgentLoginUrl: (cb: (url: string) => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, url: string) => cb(url)
+    ipcRenderer.on("agent:login-url", handler)
+    return () => { ipcRenderer.removeListener("agent:login-url", handler) }
+  },
   listLlmModels: (resource: AgentResource, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; current?: boolean }[]; error?: string }> => ipcRenderer.invoke("llm:list-models", resource, currentModel, currentParams),
   listSdkModels: (apiKey: string, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; params: string; current: boolean }[]; error?: string }> => ipcRenderer.invoke("sdk:list-models", apiKey, currentModel, currentParams),
   getScheduledTasks: (): Promise<ScheduledTask[]> => ipcRenderer.invoke("scheduled-tasks:get"),

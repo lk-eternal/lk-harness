@@ -7,7 +7,9 @@ import {
 import ChannelStep from "./ChannelStep"
 import ConfigMigratePanel from "./ConfigMigratePanel"
 import useInlineModal from "./useInlineModal"
+import AgyFixAction from "./AgyFixAction"
 import { BUILTIN_LLM_PROVIDERS, builtinProviderLabel } from "../../shared/agent-providers"
+import type { AgyCliFix } from "../../shared/channel-types"
 
 const inputCls = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none transition focus:border-focus"
 
@@ -51,6 +53,8 @@ export default function SetupWizard({ open, onClose }: Props) {
   const [llmBaseUrl, setLlmBaseUrl] = useState("")
   const [verifying, setVerifying] = useState(false)
   const [verifyErr, setVerifyErr] = useState("")
+  /** 验证没过时应用能替用户补的那一步（Antigravity：装 agy / 登录）；只在 verifyErr 还在时显示 */
+  const [verifyFix, setVerifyFix] = useState<AgyCliFix | undefined>()
   const [sdkSaved, setSdkSaved] = useState(false)
   const [channelsDone, setChannelsDone] = useState(false)
   const [toolStatus, setToolStatus] = useState<{ larkCli: { installed: boolean }; meegle: { installed: boolean }; nodeOk?: boolean; nodeVersion?: string } | null>(null)
@@ -118,6 +122,7 @@ export default function SetupWizard({ open, onClose }: Props) {
   const verifyAndSaveAgent = async () => {
     setVerifying(true)
     setVerifyErr("")
+    setVerifyFix(undefined)
     try {
       const cfg = await window.electronAPI.getConfig()
       const existing = cfg.agentResources ?? []
@@ -134,7 +139,7 @@ export default function SetupWizard({ open, onClose }: Props) {
           ...(agyAuth === "gcp" ? { authMode: "gcp" as const, gcpProject: gcpProject.trim(), ...(gcpLocation.trim() ? { gcpLocation: gcpLocation.trim() } : {}) } : {}),
         }
         const r = await window.electronAPI.verifyLlmResource(draft)
-        if (!r.ok) { setVerifyErr(r.error ?? "验证失败"); return }
+        if (!r.ok) { setVerifyErr(r.error ?? "验证失败"); setVerifyFix(r.fix); return }
         await saveAgentResources([...keepOthers, draft])
         setAgentResourceId(draft.id)
         setAgentConfigured(true)
@@ -288,7 +293,7 @@ export default function SetupWizard({ open, onClose }: Props) {
             {agentMode === "antigravity" && (
               <div className="mt-4 space-y-2">
                 <p className="text-xs leading-relaxed text-fg-muted">
-                  通过本机的 Antigravity CLI（agy）运行。还没装？前往{" "}
+                  通过本机的 Antigravity CLI（agy）运行。还没装也没关系，点「验证并继续」后可以一键安装；也可以自己到{" "}
                   <a href="https://antigravity.google/cli" target="_blank" rel="noreferrer" className="text-link hover:underline">antigravity.google/cli</a>
                   {" "}安装。
                 </p>
@@ -311,7 +316,7 @@ export default function SetupWizard({ open, onClose }: Props) {
                 {agyAuth === "login" && (
                   <p className="text-xs leading-relaxed text-fg-muted">
                     使用这台电脑上 agy 已登录的 Google 账号，不需要 Key；消耗的是这个账号的 Antigravity 周额度。
-                    先在终端运行 <span className="font-mono">agy login</span> 登录。
+                    还没登录也没关系，点「验证并继续」后可以一键登录。
                   </p>
                 )}
                 {agyAuth === "api-key" && (
@@ -347,6 +352,11 @@ export default function SetupWizard({ open, onClose }: Props) {
               {agentConfigured && <span className="flex items-center gap-1 text-xs text-success"><CheckCircle2 size={13} />已保存</span>}
               {verifyErr && <span className="flex items-center gap-1 text-xs text-danger"><ShieldAlert size={13} />{verifyErr}</span>}
             </div>
+            {agentMode === "antigravity" && verifyErr && verifyFix && (
+              <div className="mt-3">
+                <AgyFixAction fix={verifyFix} onDone={() => void verifyAndSaveAgent()} />
+              </div>
+            )}
             {agentConfigured && (
               <button onClick={() => goto(1)} className="mt-6 flex items-center gap-1 text-sm text-accent hover:text-accent-soft">
                 下一步 <ArrowRight size={14} />

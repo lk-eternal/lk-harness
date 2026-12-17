@@ -468,6 +468,18 @@ function registerIpcHandlers(): void {
   ipcMain.handle("llm:verify-resource", (_, resource: AgentResource) => {
     return getAgentEngine(resource).checkCredentials?.(resource) ?? Promise.resolve({ ok: false, error: "不支持" })
   })
+  // 验证没过时界面给的一键补救：装命令行 / 登录（只有 Antigravity 引擎实现）
+  ipcMain.handle("agent:install-cli", (_, resource: AgentResource) => {
+    return getAgentEngine(resource).installCli?.() ?? Promise.resolve({ ok: false, error: "不支持" })
+  })
+  ipcMain.handle("agent:login-cli", (event, resource: AgentResource) => {
+    return getAgentEngine(resource).loginCli?.(resource, (url) => {
+      if (!event.sender.isDestroyed()) event.sender.send("agent:login-url", url)
+    }) ?? Promise.resolve({ ok: false, error: "不支持" })
+  })
+  ipcMain.handle("agent:login-cancel", (_, resource: AgentResource) => {
+    getAgentEngine(resource).cancelLogin?.()
+  })
   ipcMain.handle("llm:list-models", (_, resource: AgentResource, currentModel?: string, currentParams?: string) => {
     const engine = getAgentEngine(resource)
     return engine.listModels?.(resource, undefined, currentModel, currentParams)
