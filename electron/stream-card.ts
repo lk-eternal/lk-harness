@@ -738,6 +738,24 @@ export function endStreamRound(host: StreamCardHost): void {
 }
 
 /**
+ * 回合中途换卡：收口当前卡，后续输出另开新卡。返回是否真的收口了一张已建好的卡。
+ * 新队列排在旧卡 finish 之后才发请求，并在那时重定出生：daemon 收口时记下 sealAt，
+ * 出生早于它的队列首个 ensure 会被当旧回合作废（丢头）。
+ */
+export function rotateStreamCard(host: StreamCardHost): boolean {
+  const sealed = host.streamAgg
+  const hadCard = !!sealed && !sealed.finished && !!sealed.cardId
+  endStreamRound(host)
+  const next = host.streamAgg
+  if (!sealed || !next) return hadCard
+  const realign = (): void => {
+    if (host.streamAgg === next) rebaseUnensuredQueue(host)
+  }
+  next.inflight = sealed.inflight.then(realign, realign)
+  return hadCard
+}
+
+/**
  * 终端收口是否需要补一次无 cardId 的 finish。
  * daemon 侧可能经 MCP 合并（send_text/send_question）持有本会话的卡，而 Electron 侧
  * 无 agg（定时任务 UUID 会话恒如此）或 agg 从未建卡——常规 finish 发不出去。

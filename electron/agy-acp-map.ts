@@ -428,6 +428,6 @@ export function parseAgyUsage(stdout: string): AgyQuotaBucket[] {
 export function formatAgyQuota(buckets: readonly AgyQuotaBucket[]): string {
   if (buckets.length === 0) return ""
   return buckets
-    .map((b) => `${b.group || "额度"}剩 ${Math.round(b.remainingFraction * 100)}%`)
+    .map((b) => `${b.group || "额度"} 剩 ${Math.round(b.remainingFraction * 100)}%`)
     .join("，")
 }

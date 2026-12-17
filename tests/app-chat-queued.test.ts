@@ -154,6 +154,29 @@ describe("回合卡的位置", () => {
     expect(order()).toEqual(["u1", cardId()])
   })
 
+  it("回合中途插话（引擎把插话前的卡收口、再开新卡）：聊天流是 回复 → 插话 → 回复，最后一条是回复卡", async () => {
+    chat.addUser(SESSION, "p", "第一问")
+    await new Promise((r) => setTimeout(r, 5))
+    chat.streamCard(SESSION, "ensure", [{ type: "reply", text: "插话前" }], {})
+    const first = cardId()
+    await new Promise((r) => setTimeout(r, 5))
+    chat.addUser(SESSION, "u2", "插话", undefined, true)
+    chat.markDelivered(SESSION, ["u2"])
+    await new Promise((r) => setTimeout(r, 5))
+
+    chat.streamCard(SESSION, "finish", [{ type: "reply", text: "插话前" }], { cardId: first })
+    expect(chat.hasLiveTurn(SESSION)).toBe(false)
+    await new Promise((r) => setTimeout(r, 5))
+    chat.streamCard(SESSION, "ensure", [{ type: "reply", text: "插话后" }], {})
+
+    const items = chat.list(SESSION)
+    expect(items.map((i) => i.kind)).toEqual(["user", "assistant", "user", "assistant"])
+    expect(items[1].id).toBe(first)
+    expect(items[1].kind === "assistant" && items[1].finished).toBe(true)
+    expect(items[3].kind === "assistant" && items[3].finished).toBe(false)
+    expect(chat.hasLiveTurn(SESSION)).toBe(true)
+  })
+
   it("只看末尾连续的排队消息：更早的、已经被回合隔开的残留标记不会把新卡顶上去", async () => {
     chat.addUser(SESSION, "stale", "残留的排队标记", undefined, true)
     await new Promise((r) => setTimeout(r, 5))

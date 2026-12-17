@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react"
 import {
   KeyRound, MessageSquare, Wrench, CheckCircle2, Circle,
   Loader2, ExternalLink, ShieldCheck, ShieldAlert, Download, ArrowRight,
-  Cloud, Globe,
+  Cloud, Globe, Sparkles,
 } from "lucide-react"
 import ChannelStep from "./ChannelStep"
 import ConfigMigratePanel from "./ConfigMigratePanel"
@@ -22,6 +22,12 @@ interface Props {
   onClose: (completed: boolean) => void
 }
 
+const AGY_AUTH_OPTIONS: { mode: "login" | "api-key" | "gcp"; label: string }[] = [
+  { mode: "login", label: "座席登录" },
+  { mode: "api-key", label: "Gemini API Key" },
+  { mode: "gcp", label: "Google Cloud" },
+]
+
 const STEPS = [
   { icon: KeyRound, label: "接入 AI" },
   { icon: MessageSquare, label: "消息通道" },
@@ -33,8 +39,11 @@ export default function SetupWizard({ open, onClose }: Props) {
   const [step, setStep] = useState(0)
   const [maxStep, setMaxStep] = useState(0)
 
-  type AgentMode = "sdk" | "llm-builtin" | "llm-custom"
+  type AgentMode = "sdk" | "llm-builtin" | "llm-custom" | "antigravity"
   const [agentMode, setAgentMode] = useState<AgentMode>("sdk")
+  const [agyAuth, setAgyAuth] = useState<"login" | "api-key" | "gcp">("login")
+  const [gcpProject, setGcpProject] = useState("")
+  const [gcpLocation, setGcpLocation] = useState("")
   const [agentResourceId, setAgentResourceId] = useState("")
   const [agentConfigured, setAgentConfigured] = useState(false)
   const [apiKey, setApiKey] = useState("")
@@ -64,6 +73,8 @@ export default function SetupWizard({ open, onClose }: Props) {
       setChannelsDone((cfg.channels ?? []).length > 0)
       const sdk = (cfg.agentResources ?? []).find((r) => r.type === "sdk" && r.apiKey?.trim())
       const llm = (cfg.agentResources ?? []).find((r) => (r.type === "llm-builtin" || r.type === "llm-custom") && r.apiKey?.trim())
+      const agy = (cfg.agentResources ?? []).find((r) => r.type === "antigravity"
+        && (r.authMode === "api-key" ? !!r.apiKey?.trim() : r.authMode === "gcp" ? !!r.gcpProject?.trim() : true))
       if (llm) {
         setAgentMode(llm.type === "llm-custom" ? "llm-custom" : "llm-builtin")
         setAgentResourceId(llm.id)
@@ -76,6 +87,14 @@ export default function SetupWizard({ open, onClose }: Props) {
         setAgentResourceId(sdk.id)
         setApiKey(sdk.apiKey ?? "")
         setSdkSaved(true)
+        setAgentConfigured(true)
+      } else if (agy) {
+        setAgentMode("antigravity")
+        setAgentResourceId(agy.id)
+        setAgyAuth(agy.authMode ?? "login")
+        setApiKey(agy.apiKey ?? "")
+        setGcpProject(agy.gcpProject ?? "")
+        setGcpLocation(agy.gcpLocation ?? "")
         setAgentConfigured(true)
       } else {
         setAgentMode("sdk")
@@ -102,7 +121,26 @@ export default function SetupWizard({ open, onClose }: Props) {
     try {
       const cfg = await window.electronAPI.getConfig()
       const existing = cfg.agentResources ?? []
-      const keepOthers = existing.filter((r) => r.type === "sdk" || r.type === "llm-builtin" || r.type === "llm-custom")
+      const keepOthers = existing.filter((r) => r.type === "sdk" || r.type === "llm-builtin" || r.type === "llm-custom" || r.type === "antigravity")
+
+      if (agentMode === "antigravity") {
+        if (agyAuth === "api-key" && !apiKey.trim()) { setVerifyErr("请填写 Gemini API Key"); return }
+        if (agyAuth === "gcp" && !gcpProject.trim()) { setVerifyErr("请填写 Google Cloud 项目 ID"); return }
+        const draft: AgentResource = {
+          id: newId("agy"),
+          type: "antigravity",
+          name: "Antigravity",
+          ...(agyAuth === "api-key" ? { authMode: "api-key" as const, apiKey: apiKey.trim() } : {}),
+          ...(agyAuth === "gcp" ? { authMode: "gcp" as const, gcpProject: gcpProject.trim(), ...(gcpLocation.trim() ? { gcpLocation: gcpLocation.trim() } : {}) } : {}),
+        }
+        const r = await window.electronAPI.verifyLlmResource(draft)
+        if (!r.ok) { setVerifyErr(r.error ?? "验证失败"); return }
+        await saveAgentResources([...keepOthers, draft])
+        setAgentResourceId(draft.id)
+        setAgentConfigured(true)
+        autoNext(1)
+        return
+      }
 
       if (agentMode === "sdk") {
         if (!apiKey.trim()) return
@@ -214,6 +252,7 @@ export default function SetupWizard({ open, onClose }: Props) {
                 { id: "sdk" as const, icon: KeyRound, title: "Cursor SDK", desc: "Cursor API Key（推荐）" },
                 { id: "llm-builtin" as const, icon: Cloud, title: "大模型 API", desc: "DeepSeek / OpenAI 等" },
                 { id: "llm-custom" as const, icon: Globe, title: "自定义网关", desc: "OpenAI 兼容 Base URL" },
+                { id: "antigravity" as const, icon: Sparkles, title: "Google Antigravity", desc: "本机 agy，座席登录 / Key" },
               ]).map((opt) => (
                 <button key={opt.id} type="button"
                   onClick={() => { setAgentMode(opt.id); setVerifyErr(""); setAgentConfigured(false); setSdkSaved(false) }}
@@ -243,6 +282,59 @@ export default function SetupWizard({ open, onClose }: Props) {
               <div className="mt-4 space-y-2">
                 <input type="text" value={llmBaseUrl} onChange={(e) => setLlmBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" className={inputCls} />
                 <input type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setVerifyErr("") }} placeholder="API Key" className={inputCls} />
+              </div>
+            )}
+
+            {agentMode === "antigravity" && (
+              <div className="mt-4 space-y-2">
+                <p className="text-xs leading-relaxed text-fg-muted">
+                  通过本机的 Antigravity CLI（agy）运行。还没装？前往{" "}
+                  <a href="https://antigravity.google/cli" target="_blank" rel="noreferrer" className="text-link hover:underline">antigravity.google/cli</a>
+                  {" "}安装。
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {AGY_AUTH_OPTIONS.map((o) => {
+                    const active = agyAuth === o.mode
+                    return (
+                      <button
+                        key={o.mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => { setAgyAuth(o.mode); setVerifyErr(""); setAgentConfigured(false) }}
+                        className={`rounded-md border px-3 py-1.5 text-xs transition ${active ? "border-focus bg-raised/60 font-medium text-accent" : "border-line-strong text-fg-3 hover:border-focus hover:text-fg-2"}`}
+                      >
+                        {o.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                {agyAuth === "login" && (
+                  <p className="text-xs leading-relaxed text-fg-muted">
+                    使用这台电脑上 agy 已登录的 Google 账号，不需要 Key；消耗的是这个账号的 Antigravity 周额度。
+                    先在终端运行 <span className="font-mono">agy login</span> 登录。
+                  </p>
+                )}
+                {agyAuth === "api-key" && (
+                  <>
+                    <p className="text-xs leading-relaxed text-fg-muted">
+                      用 Gemini API Key 按量计费，不占用 Antigravity 座席额度，也不需要在这台电脑上登录 agy。
+                      前往{" "}
+                      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-link hover:underline">Google AI Studio</a>
+                      {" "}创建 Key。
+                    </p>
+                    <input type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setVerifyErr(""); setAgentConfigured(false) }} placeholder="AIza..." className={inputCls} />
+                  </>
+                )}
+                {agyAuth === "gcp" && (
+                  <>
+                    <p className="text-xs leading-relaxed text-fg-muted">
+                      走 Google Cloud（Vertex AI）计费，使用这台电脑上的应用默认凭据。
+                      先在终端运行 <span className="font-mono">gcloud auth application-default login</span>，或设置 <span className="font-mono">GOOGLE_APPLICATION_CREDENTIALS</span>。
+                    </p>
+                    <input type="text" value={gcpProject} onChange={(e) => { setGcpProject(e.target.value); setVerifyErr(""); setAgentConfigured(false) }} placeholder="项目 ID，例如 my-gcp-project" className={inputCls} />
+                    <input type="text" value={gcpLocation} onChange={(e) => { setGcpLocation(e.target.value); setVerifyErr(""); setAgentConfigured(false) }} placeholder="区域（可选），例如 us-central1" className={inputCls} />
+                  </>
+                )}
               </div>
             )}
 

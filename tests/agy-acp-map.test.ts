@@ -284,7 +284,7 @@ describe("agy 命令行输出解析（样本取自真 agy 1.5.32）", () => {
   it("agy usage --json：取各组额度桶", () => {
     const buckets = parseAgyUsage(`${usageJson}\n`)
     expect(buckets).toEqual([{ group: "Gemini Models", name: "Weekly Limit Remaining", remainingFraction: 0.7798343896865845, resetTime: "2026-12-23T07:45:40Z" }])
-    expect(formatAgyQuota(buckets)).toBe("Gemini Models剩 78%")
+    expect(formatAgyQuota(buckets)).toBe("Gemini Models 剩 78%")
   })
 
   it("usage 输出残缺：返回空，不抛错", () => {

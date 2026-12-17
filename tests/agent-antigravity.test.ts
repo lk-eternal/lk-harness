@@ -16,6 +16,9 @@ const h = vi.hoisted(() => ({
   workerStarts: [] as { session: unknown; opts: unknown }[],
   report: vi.fn(async () => undefined),
   notifyLaunched: vi.fn(async () => undefined),
+  /** 设了就按这个通道走流式卡（默认无通道，不建卡） */
+  channel: undefined as Record<string, unknown> | undefined,
+  streamPosts: [] as Record<string, unknown>[],
   checkAgyResource: vi.fn(async (..._a: unknown[]) => ({ ok: true, info: "agy 1.5.32" })),
   probeAgyAuth: vi.fn(async (..._a: unknown[]) => ({ ok: true, models: [{ id: "gemini-3.1-pro-low", label: "Gemini 3.1 Pro (Low)" }] })),
 }))
@@ -30,15 +33,19 @@ vi.mock("../electron/ui-logger", () => ({
   broadcastSessionStatus: () => {},
 }))
 vi.mock("../electron/daemon-client", () => ({
-  readLockFile: () => null,
-  httpPost: async () => ({}),
+  readLockFile: () => (h.channel ? { port: 1 } : null),
+  httpPost: async (_url: string, body: Record<string, unknown>) => {
+    if (!h.channel) return {}
+    h.streamPosts.push(body)
+    return { ok: true, cardId: (body.card_id as string | undefined) ?? `card-${h.streamPosts.length}` }
+  },
   notifySessionLaunched: h.notifyLaunched,
 }))
 vi.mock("../electron/agent-env", () => ({ syncMainProcessProxyEnv: () => {} }))
 vi.mock("../electron/config-store", async (orig) => ({
   ...(await orig<typeof import("../electron/config-store")>()),
   getChannel: () => undefined,
-  resolveChannelForSession: () => undefined,
+  resolveChannelForSession: () => h.channel,
   resolveChannelModel: () => ({ model: "", modelParams: "" }),
   getConfig: () => ({ agentResources: [] }),
 }))
@@ -475,6 +482,67 @@ describe("回合中插话", () => {
     } finally {
       unregisterAgyWorker(OWNER_KEY, worker)
     }
+  })
+
+  describe("流式卡随插话换卡", () => {
+    beforeEach(() => {
+      h.channel = { id: "ch_t", type: "app", mainUserEnabled: false, showThinkingOthers: true }
+      h.streamPosts = []
+    })
+    afterEach(() => {
+      h.channel = undefined
+    })
+
+    it("插话前的卡收口，插话后的输出开新卡；回合不算空，正文不 plain 重发", async () => {
+      const s = await launch()
+      const { turn } = await startSlowTurn(s)
+      await vi.waitFor(() => expect(s.streamAgg?.cardId).toBeTruthy())
+      const firstCard = s.streamAgg!.cardId
+
+      expect(steerAgyTurn(s, "改成这样 [finish]")).toBe(true)
+      const r = await turn
+      expect(r).toMatchObject({ ok: true })
+      expect(r.empty).toBeUndefined()
+      expect(r.replyText).toBeUndefined()
+
+      const replyOf = (p: Record<string, unknown>): string =>
+        (p.segments as { type: string; text?: string }[]).filter((x) => x.type === "reply").map((x) => x.text).join("")
+      const finishes = h.streamPosts.filter((p) => p.action === "finish")
+      expect(finishes).toHaveLength(2)
+      expect(finishes[0].card_id).toBe(firstCard)
+      expect(replyOf(finishes[0])).toContain("working")
+      expect(replyOf(finishes[0])).not.toContain("steered")
+      expect(finishes[1].card_id).not.toBe(firstCard)
+      expect(replyOf(finishes[1])).toContain("steered:改成这样")
+      // 先收口旧卡，新卡才建
+      const order = h.streamPosts.map((p) => `${p.action}:${p.card_id ?? ""}`)
+      const secondEnsure = h.streamPosts.findIndex((p, i) => p.action === "ensure" && i > h.streamPosts.indexOf(finishes[0]))
+      expect(h.streamPosts.indexOf(finishes[0]), order.join(" ")).toBeLessThan(secondEnsure)
+    })
+
+    it("插话之后 agy 没再出声：新队列是空的，但插话前那张卡已经出过站，回合不算空", async () => {
+      const s = await launch()
+      const { turn } = await startSlowTurn(s)
+      await vi.waitFor(() => expect(s.streamAgg?.cardId).toBeTruthy())
+
+      expect(steerAgyTurn(s, "[quiet] [finish]")).toBe(true)
+      const r = await turn
+      expect(r).toMatchObject({ ok: true })
+      expect(r.empty).toBeUndefined()
+      expect(h.streamPosts.filter((p) => p.action === "finish")).toHaveLength(1)
+    })
+
+    it("思考关闭（卡不带过程）：插话前的卡已承载正文，不再 plain 重发", async () => {
+      h.channel = { id: "ch_t", type: "app", mainUserEnabled: false, showThinkingOthers: false }
+      const s = await launch()
+      const { turn } = await startSlowTurn(s)
+      await vi.waitFor(() => expect(s.streamAgg?.cardId).toBeTruthy())
+
+      expect(steerAgyTurn(s, "[quiet] [finish]")).toBe(true)
+      const r = await turn
+      expect(r).toMatchObject({ ok: true, assistantText: "working" })
+      expect(r.replyText).toBeUndefined()
+    })
   })
 
   it("没有回合在跑：不能插", async () => {

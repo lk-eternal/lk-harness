@@ -21,7 +21,7 @@
  *   [steps]         发 update_steps（任务清单）
  *   [slow]          一直不结束，直到收到 session/cancel（以 cancelled 收尾）或一条带 [finish] 的插话（以 end_turn 收尾）。
  *                   回合进行中再来一个 session/prompt = 插话（真 agy 的实测语义）：上一个 prompt 立刻以 end_turn 返回，
- *                   回合继续，由最后一个 prompt 收尾；插话的正文回成 "steered:<原文>"
+ *                   回合继续，由最后一个 prompt 收尾；插话的正文回成 "steered:<原文>"，插话里带 [quiet] 则不回任何文字
  *   [fail-exec]     回 agent executor error（API Key 无效时真 agy 的表现：带内文本、end_turn）
  *   [crash]         回合中途进程崩溃（退出码 3）
  *   [silent]        回合立刻 end_turn，一个字也不回
@@ -255,7 +255,9 @@ function handle(msg) {
         if (text.includes("[crash]")) process.exit(3)
         respond(holding.lastId, { stopReason: "end_turn", usage: USAGE })
         holding.lastId = id
-        update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `steered:${text.replace(/\s+/g, " ").trim().slice(0, 200)}` } })
+        if (!text.includes("[quiet]")) {
+          update(params.sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `steered:${text.replace(/\s+/g, " ").trim().slice(0, 200)}` } })
+        }
         if (text.includes("[finish]")) {
           respond(id, { stopReason: "end_turn", usage: USAGE })
           holding = null

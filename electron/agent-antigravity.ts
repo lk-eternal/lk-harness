@@ -66,6 +66,7 @@ import {
   isToolStreamSilenced,
   newStreamAgg,
   postStreamCard,
+  rotateStreamCard,
   scheduleFlushStreamCard,
   sealAllThinking,
   sealRunningTools,
@@ -120,6 +121,8 @@ interface AgyTurnState {
   cancelRequested: boolean
   /** 本回合并入的插话数（见 steerAgyTurn） */
   steered: number
+  /** 插话时已收口的卡数：回合的输出分在几张卡上，最后一张卡为空不等于回合没有输出 */
+  sealedCards: number
   /** 还没返回的插话 prompt。agy 的行为：回合进行中再发 session/prompt = 插话，上一个 prompt 立刻以 end_turn 返回，回合由最后一个 prompt 收尾 */
   steerInflight: Set<Promise<void>>
   steerError?: unknown
@@ -555,12 +558,14 @@ async function settleSteers(turn: AgyTurnState): Promise<void> {
 /**
  * 回合进行中插话：把新消息作为又一个 session/prompt 发给 agy，它会并入当前回合（实测：agy 在下一个推理步骤读到它；
  * 第一个 prompt 立刻以 end_turn 返回，回合由最后一个 prompt 收尾）。
+ * 插话前已经流出的卡就此收口，之后的输出开新卡：聊天流里是「回复 → 插话 → 回复」，插话不会排在还没收口的回合卡之后。
  * 返回 false = 此刻不能插（没有回合在跑、回合已在收尾、已被打断、进程没了）：调用方要把这些消息留给下一回合。
  */
 export function steerAgyTurn(session: AgySession, text: string): boolean {
   const turn = session.turn
   if (!turn || turn.closing || turn.cancelRequested || session.client.isClosed || session.abort.signal.aborted) return false
   turn.steered += 1
+  if (rotateStreamCard(session)) turn.sealedCards += 1
   session.lastActivityAt = Date.now()
   log("INFO", session.sessionKey, `回合进行中收到新消息，作为插话并入当前回合（第 ${turn.steered} 条）:\n${text}`)
   const task: Promise<void> = session.client.prompt(session.agySessionId, text).then(
@@ -588,7 +593,7 @@ async function runAgyTurn(session: AgySession, prompt: string): Promise<AgyTurnR
 
   const turn: AgyTurnState = {
     startedAt: Date.now(), text: "", denied: [], toolCalls: 0, cancelRequested: false,
-    steered: 0, steerInflight: new Set(), closing: false, cancelled: false,
+    steered: 0, sealedCards: 0, steerInflight: new Set(), closing: false, cancelled: false,
   }
   session.turn = turn
   let result: AgyTurnResult
@@ -648,9 +653,8 @@ async function runAgyTurn(session: AgySession, prompt: string): Promise<AgyTurnR
   }
   // 流式通道：未建卡 = 零出站（ensure 要求非空 payload），Daemon 会判黑洞，必须显式标空
   const agg = session.streamAgg
-  if (!agg || (!agg.ensured && !agg.cardId && isPayloadEmpty(buildStreamPayload(agg, session.sessionKey), session.sessionKey))) {
-    return { ok: true, empty: true }
-  }
+  const emptyOutbound = !agg || (!agg.ensured && !agg.cardId && isPayloadEmpty(buildStreamPayload(agg, session.sessionKey), session.sessionKey))
+  if (turn.sealedCards === 0 && emptyOutbound) return { ok: true, empty: true }
   return { ok: true, assistantText }
 }
 
