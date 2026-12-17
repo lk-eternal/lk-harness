@@ -3,7 +3,7 @@ import {
   Plus, Loader2, CheckCircle2, ShieldAlert, Eye, EyeOff, Trash2,
   LogIn, MessageSquare, Bird, FolderOpen, ExternalLink, MonitorSmartphone, X,
 } from "lucide-react"
-import { CHANNEL_TYPE_LABELS, SINGLE_RUN_IDLE_MIN_DEFAULT, SINGLE_RUN_IDLE_MIN_MAX, normalizeSingleRunIdleMin, type ChannelType, type GroupPolicy, type VisitorTier } from "../../shared/channel-types"
+import { CHANNEL_TYPE_LABELS, SINGLE_RUN_ENGINE_NOTE, SINGLE_RUN_IDLE_MIN_DEFAULT, SINGLE_RUN_IDLE_MIN_MAX, normalizeSingleRunIdleMin, singleRunUnsupportedReason, type ChannelType, type GroupPolicy, type VisitorTier } from "../../shared/channel-types"
 import { GROUP_POLICIES, GROUP_POLICY_LABELS, accessDefaultsFor, anyOthersEnabled, hasOthersScenes } from "../../shared/channel-access"
 import { ruleScopeAppliesTo, type RuleScope } from "../../shared/rule-scope"
 import { holdBackModelEdits, type ChannelModelImpact } from "../../shared/channel-model-impact"
@@ -351,6 +351,9 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
   const othersResourceId = draft.othersAgentResourceId?.trim() || draft.agentResourceId
   /** 其他人模型"跟随"仅同源时成立 */
   const sameResource = othersResourceId === draft.agentResourceId
+  /** 「单次请求连续对话」只有 Cursor SDK 引擎认：两种人群当前选的资源上它不生效的原因（null = 生效或还没选资源） */
+  const mainSingleRunIssue = singleRunUnsupportedReason(resources.find((r) => r.id === draft.agentResourceId))
+  const othersSingleRunIssue = singleRunUnsupportedReason(resources.find((r) => r.id === othersResourceId))
   const { quickModels, favorites, refresh: refreshModels, toggleFavorite } = useModelFavorites()
 
   // 其他人的能力档位：访客（默认）只能对话 / 联网 / 点选提问；同我 = 和主人一样
@@ -751,10 +754,15 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
               </div>
             )}
             {(draft.keepSessionMain ?? true) && (draft.persistentPollMain ?? true) && (
-              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-2">
-                <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等你的下一条。仅 Cursor SDK 引擎生效（大模型资源不消耗 Cursor 请求）">单次请求连续对话</p>
+              <div className="flex items-center justify-between gap-3 border-t border-line-subtle pt-3 pl-2">
+                <div>
+                  <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等你的下一条">单次请求连续对话</p>
+                  <p className={`mt-0.5 text-[11px] leading-snug ${mainSingleRunIssue ? "text-warning" : "text-fg-muted"}`}>{mainSingleRunIssue ?? SINGLE_RUN_ENGINE_NOTE}</p>
+                </div>
+                {/* 不生效的资源上不让新开；之前已经开着的还能关掉 */}
                 <button onClick={() => set({ singleRunMain: !(draft.singleRunMain ?? false) })}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.singleRunMain ?? false) ? "bg-primary" : "bg-stronger"}`}>
+                  disabled={mainSingleRunIssue !== null && !(draft.singleRunMain ?? false)}
+                  className={`relative h-5 w-9 shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${(draft.singleRunMain ?? false) ? "bg-primary" : "bg-stronger"}`}>
                   <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunMain ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
                 </button>
               </div>
@@ -961,10 +969,15 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
               </div>
             )}
             {(draft.keepSessionOthers ?? true) && (draft.persistentPollOthers ?? false) && (
-              <div className="flex items-center justify-between border-t border-line-subtle pt-3 pl-2">
-                <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等对方的下一条。仅 Cursor SDK 引擎生效；访客档的会话不适用（工具受限，不一定有命令行）">单次请求连续对话</p>
+              <div className="flex items-center justify-between gap-3 border-t border-line-subtle pt-3 pl-2">
+                <div>
+                  <p className="text-xs text-fg-3" title="一个 Cursor 请求里连续处理多条消息，只算一次请求；回复完不结束，等对方的下一条。访客档的会话不适用（工具受限，不一定有命令行）">单次请求连续对话</p>
+                  <p className={`mt-0.5 text-[11px] leading-snug ${othersSingleRunIssue ? "text-warning" : "text-fg-muted"}`}>{othersSingleRunIssue ?? SINGLE_RUN_ENGINE_NOTE}</p>
+                </div>
+                {/* 不生效的资源上不让新开；之前已经开着的还能关掉 */}
                 <button onClick={() => set({ singleRunOthers: !(draft.singleRunOthers ?? false) })}
-                  className={`relative h-5 w-9 shrink-0 rounded-full transition ${(draft.singleRunOthers ?? false) ? "bg-primary" : "bg-stronger"}`}>
+                  disabled={othersSingleRunIssue !== null && !(draft.singleRunOthers ?? false)}
+                  className={`relative h-5 w-9 shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${(draft.singleRunOthers ?? false) ? "bg-primary" : "bg-stronger"}`}>
                   <span className={`absolute top-0.5 h-4 w-4 rounded-full transition ${(draft.singleRunOthers ?? false) ? "left-[18px] bg-on-primary" : "left-0.5 bg-white"}`} />
                 </button>
               </div>

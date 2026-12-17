@@ -31,6 +31,12 @@ export interface AgentResource {
 /** antigravity 验证没过时，应用能替用户补的那一步：install = 装 agy 命令行；login = 登录 Google 账号 */
 export type AgyCliFix = "install" | "login";
 
+/**
+ * Antigravity CLI 的官方安装说明页（给人看的网页）。
+ * 注意不是 antigravity.google/cli：那个地址就是安装脚本本身（application/x-sh），浏览器打开只会下载一个叫 cli 的文件。
+ */
+export const AGY_INSTALL_DOC_URL = "https://antigravity.google/docs/cli/installation";
+
 /** 设置页 / 首次引导里「验证」的结果；fix 只在能由应用一键补上的失败里出现 */
 export interface AgentCredentialCheck {
   ok: boolean;
@@ -178,6 +184,19 @@ export const SINGLE_RUN_IDLE_MIN_MAX = 24 * 60;
 export function normalizeSingleRunIdleMin(v: unknown): number {
   if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return SINGLE_RUN_IDLE_MIN_DEFAULT;
   return Math.min(SINGLE_RUN_IDLE_MIN_MAX, Math.round(v));
+}
+
+/** 「单次请求连续对话」始终显示的适用范围说明（只有 Cursor SDK 引擎认这个参数，见 AgentLaunchParams.singleRun） */
+export const SINGLE_RUN_ENGINE_NOTE = "仅 Cursor SDK 引擎生效（Antigravity、大模型不适用）";
+
+/**
+ * 当前选的 Agent 资源上，「单次请求连续对话」为什么不生效；会生效（Cursor SDK）或还没选资源时返回 null。
+ * 不生效时提示词里没有连续对话协议、AI 回复完就正常结束回合——这是引擎不支持，不是出错了。
+ */
+export function singleRunUnsupportedReason(resource: Pick<AgentResource, "type"> | undefined): string | null {
+  if (!resource || resource.type === "sdk") return null;
+  if (resource.type === "antigravity") return "当前 Agent 是 Antigravity，这个开关不生效：Antigravity 本身就保持长连接，回合进行中发新消息会并入当前回合。";
+  return "当前 Agent 是大模型，这个开关不生效。";
 }
 
 /** 下发给 Daemon 的通道配置（含运行所需的全部字段） */

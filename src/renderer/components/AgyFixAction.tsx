@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Download, Loader2, LogIn, ShieldAlert } from "lucide-react"
-import type { AgentResource, AgyCliFix } from "../../shared/channel-types"
+import { AGY_INSTALL_DOC_URL, type AgentResource, type AgyCliFix } from "../../shared/channel-types"
 
 interface Props {
   fix: AgyCliFix
@@ -83,7 +83,7 @@ export default function AgyFixAction({ fix, cliPath, onDone }: Props) {
           <p className="flex items-start gap-1 text-xs leading-relaxed text-danger"><ShieldAlert size={13} className="mt-0.5 shrink-0" /><span className="whitespace-pre-wrap">{error}</span></p>
           <p className="text-xs leading-relaxed text-fg-muted">
             {fix === "install" ? (
-              <>也可以自己到 <a href="https://antigravity.google/cli" target="_blank" rel="noreferrer" className="text-link hover:underline">antigravity.google/cli</a> 安装，装好后再点「验证」。</>
+              <>也可以自己按 <a href={AGY_INSTALL_DOC_URL} target="_blank" rel="noreferrer" className="text-link hover:underline">官方安装说明</a> 安装，装好后再点「验证」。</>
             ) : (
               <>也可以在终端运行 <span className="font-mono">agy login</span> 手动登录，登录好后再点「验证」。</>
             )}

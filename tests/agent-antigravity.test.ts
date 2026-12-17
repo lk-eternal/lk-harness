@@ -90,7 +90,7 @@ import {
 import { registerAgyWorker, unregisterAgyWorker, type AgyWorkerHandle } from "../electron/agy-worker-registry"
 import { CLAW_MCP_KEY } from "../src/shared/harness-mcp-store"
 import type { VisitorLimits } from "../src/shared/visitor-limits"
-import type { AgentResource } from "../src/shared/channel-types"
+import { AGY_INSTALL_DOC_URL, type AgentResource } from "../src/shared/channel-types"
 
 const RESOURCE: AgentResource = { id: "agy_test", type: "antigravity", name: "Antigravity" }
 const OWNER_KEY = "ch_t|oc_owner::D:/ws"
@@ -178,7 +178,7 @@ describe("拉起", () => {
     h.binary = undefined
     const r = await launchAgyAgent(launchOpts())
     expect(r.ok).toBe(false)
-    expect(r.error).toContain("antigravity.google/cli")
+    expect(r.error).toContain(AGY_INSTALL_DOC_URL)
     expect(getAgySessionCount()).toBe(0)
   })
 

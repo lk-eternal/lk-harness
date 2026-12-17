@@ -19,7 +19,7 @@ import { clearAllFailureNotices, clearFailureNotices, reportAgentFailure } from 
 import { broadcastLog, pushUiLog, broadcastSessionStatus } from "./ui-logger"
 import type { ChatType, LaunchMeta } from "./agent-session-types"
 import type { AgentCredentialCheck, AgentResource } from "../src/shared/channel-types"
-import { workspaceDirFromSessionKey } from "../src/shared/channel-types"
+import { AGY_INSTALL_DOC_URL, workspaceDirFromSessionKey } from "../src/shared/channel-types"
 import type { VisitorLimits } from "../src/shared/visitor-limits"
 import { CLAW_MCP_KEY, buildSdkMcpServers, type HarnessMcpEndpoint } from "../src/shared/harness-mcp-store.js"
 import { getChannel, resolveChannelModel, getConfig } from "./config-store"
@@ -868,7 +868,7 @@ export async function launchAgyAgent(opts: AgyLaunchOptions): Promise<{ ok: bool
     if (!bin) {
       return { ok: false, error: resource.cliPath?.trim()
         ? `找不到 agy：${resource.cliPath.trim()}（设置 → Agent）`
-        : "没有找到 agy。请先安装 Antigravity CLI（antigravity.google/cli），或在设置 → Agent 里填它的完整路径" }
+        : `没有找到 agy。请先安装 Antigravity CLI（${AGY_INSTALL_DOC_URL}），或在设置 → Agent 里填它的完整路径` }
     }
 
     const authPlan = planAgyAuth(resource)

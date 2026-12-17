@@ -9,7 +9,7 @@ import ConfigMigratePanel from "./ConfigMigratePanel"
 import useInlineModal from "./useInlineModal"
 import AgyFixAction from "./AgyFixAction"
 import { BUILTIN_LLM_PROVIDERS, builtinProviderLabel } from "../../shared/agent-providers"
-import type { AgyCliFix } from "../../shared/channel-types"
+import { AGY_INSTALL_DOC_URL, type AgyCliFix } from "../../shared/channel-types"
 
 const inputCls = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none transition focus:border-focus"
 
@@ -293,8 +293,8 @@ export default function SetupWizard({ open, onClose }: Props) {
             {agentMode === "antigravity" && (
               <div className="mt-4 space-y-2">
                 <p className="text-xs leading-relaxed text-fg-muted">
-                  通过本机的 Antigravity CLI（agy）运行。还没装也没关系，点「验证并继续」后可以一键安装；也可以自己到{" "}
-                  <a href="https://antigravity.google/cli" target="_blank" rel="noreferrer" className="text-link hover:underline">antigravity.google/cli</a>
+                  通过本机的 Antigravity CLI（agy）运行。还没装也没关系，点「验证并继续」后可以一键安装；也可以自己按{" "}
+                  <a href={AGY_INSTALL_DOC_URL} target="_blank" rel="noreferrer" className="text-link hover:underline">官方安装说明</a>
                   {" "}安装。
                 </p>
                 <div className="flex flex-wrap gap-1.5">

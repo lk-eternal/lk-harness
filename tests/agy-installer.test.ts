@@ -30,6 +30,7 @@ import {
   installAgyCli,
   loginAgyCli,
 } from "../electron/agy-installer"
+import { AGY_INSTALL_DOC_URL } from "../src/shared/channel-types"
 
 const SCRIPT = `# fake agy installer\n${"echo agy\n".repeat(40)}`
 
@@ -96,6 +97,21 @@ describe("explainAgyInstallFailure：官方脚本的英文报错翻成能照着�
   it("认不出来：原样给末尾几行；一行都没有也有话说", () => {
     expect(explainAgyInstallFailure("a\nb\nc\nd\ne\nf", undefined, "linux")).toBe("安装没有完成：c\nd\ne\nf")
     expect(explainAgyInstallFailure("  \n", undefined, "linux")).toContain("脚本没有输出")
+  })
+
+  it("让用户手动装的提示都指向安装说明网页：antigravity.google/cli 本身是安装脚本，浏览器打开只会下载一个叫 cli 的文件", () => {
+    const manual = [
+      explainAgyInstallFailure("", "spawn powershell.exe ENOENT", "win32"),
+      explainAgyInstallFailure("", "spawn bash ENOENT", "linux"),
+      explainAgyInstallFailure("Write Error: Permission denied", undefined, "linux"),
+      explainAgyInstallFailure("running scripts is disabled", undefined, "win32"),
+      explainAgyInstallFailure("", undefined, "win32"),
+    ]
+    for (const msg of manual) {
+      expect(msg).toContain(AGY_INSTALL_DOC_URL)
+      expect(msg).not.toContain("antigravity.google/cli")
+    }
+    expect(AGY_INSTALL_DOC_URL).toContain("/docs/")
   })
 })
 

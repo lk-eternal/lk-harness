@@ -11,6 +11,7 @@ import { spawn, type ChildProcess } from "node:child_process"
 import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
+import { AGY_INSTALL_DOC_URL } from "../src/shared/channel-types"
 import { AGY_MIN_VERSION, compareVersions } from "./agy-acp-map"
 import { agyVersion, findAgyBinary, locateAgy, runAgy } from "./agy-cli"
 
@@ -81,6 +82,7 @@ export function buildAgyInstallCommand(platform: NodeJS.Platform, scriptPath: st
 }
 
 const NETWORK_HINT = "请检查网络和代理（设置 → 网络）后重试"
+const MANUAL_INSTALL_HINT = `请按官方安装说明手动安装：${AGY_INSTALL_DOC_URL}`
 
 /** 把官方脚本的英文报错翻成能照着做的一句话；认不出来的原样给末尾几行 */
 export function explainAgyInstallFailure(output: string, spawnError: string | undefined, platform: NodeJS.Platform): string {
@@ -89,18 +91,18 @@ export function explainAgyInstallFailure(output: string, spawnError: string | un
     if (/执行超时/.test(spawnError)) return `安装超过 ${AGY_INSTALL_TIMEOUT_MS / 60_000} 分钟还没完成，已中止。安装包约 300 MB，${NETWORK_HINT}`
     if (/ENOENT/.test(spawnError)) {
       return platform === "win32"
-        ? "找不到 PowerShell（powershell.exe），没法运行安装脚本。请到 antigravity.google/cli 手动安装"
-        : "找不到 bash，没法运行安装脚本。请到 antigravity.google/cli 手动安装"
+        ? `找不到 PowerShell（powershell.exe），没法运行安装脚本。${MANUAL_INSTALL_HINT}`
+        : `找不到 bash，没法运行安装脚本。${MANUAL_INSTALL_HINT}`
     }
     return `没能运行安装脚本：${spawnError}`
   }
   if (/Failed to download|Could not connect to the release server|Network or DNS/i.test(text)) return `连不上 Google 的下载服务器，没法下载 agy。${NETWORK_HINT}`
   if (/Checksum|Security Halt/i.test(text)) return "下载下来的 agy 没通过校验，已中止安装（文件可能在传输中损坏）。请重试"
-  if (/Permission denied|Write Error|Failed to create staging/i.test(text)) return "没有权限写入 agy 的安装目录。请检查用户目录的写入权限，或到 antigravity.google/cli 手动安装"
-  if (/running scripts is disabled|ExecutionPolicy|PSSecurityException|UnauthorizedAccess/i.test(text)) return "系统策略（PowerShell 执行策略 / 安全软件）拦住了安装脚本。请到 antigravity.google/cli 手动安装"
+  if (/Permission denied|Write Error|Failed to create staging/i.test(text)) return `没有权限写入 agy 的安装目录。请检查用户目录的写入权限，或${MANUAL_INSTALL_HINT}`
+  if (/running scripts is disabled|ExecutionPolicy|PSSecurityException|UnauthorizedAccess/i.test(text)) return `系统策略（PowerShell 执行策略 / 安全软件）拦住了安装脚本。${MANUAL_INSTALL_HINT}`
   if (/Unsupported (CPU architecture|operating system|architecture)/i.test(text)) return "这台电脑的系统或 CPU 不在 Antigravity CLI 的支持范围内"
   const tail = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-4).join("\n")
-  return tail ? `安装没有完成：${tail}` : "安装没有完成（脚本没有输出）。请到 antigravity.google/cli 手动安装"
+  return tail ? `安装没有完成：${tail}` : `安装没有完成（脚本没有输出）。${MANUAL_INSTALL_HINT}`
 }
 
 let installing: Promise<AgyInstallResult> | undefined
