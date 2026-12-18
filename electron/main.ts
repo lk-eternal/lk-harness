@@ -62,6 +62,7 @@ import { initAppChat } from "./app-chat"
 import { initAppChatNotify } from "./app-chat-notify"
 import { initFilePreview, registerPreviewScheme } from "./file-preview"
 import { initPreviewBrowser } from "./preview-browser"
+import { installWindowContextMenu } from "./window-context-menu"
 import { initMobileServer, stopMobileServer } from "./mobile-server"
 import { broadcastLog, broadcastLogFileOnly } from "./ui-logger"
 import { installHttp2Diag } from "./net-diag"
@@ -256,6 +257,7 @@ function createWindow(): void {
     shell.openExternal(url)
     return { action: "deny" }
   })
+  installWindowContextMenu(mainWindow)
 
   if (process.env.ELECTRON_RENDERER_URL) {
     mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
