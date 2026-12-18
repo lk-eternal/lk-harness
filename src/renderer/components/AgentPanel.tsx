@@ -124,12 +124,24 @@ function normalizeAgyFields(d: AgentResource): Partial<AgentResource> {
   }
 }
 
-/** Antigravity 取模型清单要起 agy 进程（API Key / GCP 下还要联网认证）：输入停顿这么久再拉，不跟着每个按键跑 */
-const AGY_MODELS_DEBOUNCE_MS = 800
+/** 取模型清单要联网（Antigravity 还要起 agy 进程）：凭据输入停顿这么久再拉，不跟着每个按键跑 */
+const MODELS_DEBOUNCE_MS = 800
 
-/** 影响 Antigravity 模型清单的字段；名称等无关字段变了不必重拉 */
-function agyModelsSignature(r: AgentResource, refreshKey: number): string {
-  return JSON.stringify([r.id, r.authMode, r.cliPath?.trim(), r.apiKey?.trim(), r.baseUrl?.trim(), r.gcpProject?.trim(), r.gcpLocation?.trim(), refreshKey])
+/**
+ * 「可用模型」清单只由这些字段决定，名称等其他字段变了不重拉。
+ * 要和主进程取清单时读到的字段一致：那边多读了新字段，这里也要加。
+ */
+function modelsRequestKey(r: AgentResource, refreshKey: number): string {
+  switch (r.type) {
+    case "sdk":
+      return JSON.stringify([r.id, r.type, r.apiKey?.trim(), refreshKey])
+    case "llm-builtin":
+      return JSON.stringify([r.id, r.type, r.providerId, refreshKey])
+    case "llm-custom":
+      return JSON.stringify([r.id, r.type, r.baseUrl?.trim(), r.apiKey?.trim(), refreshKey])
+    case "antigravity":
+      return JSON.stringify([r.id, r.type, r.authMode, r.cliPath?.trim(), r.apiKey?.trim(), r.baseUrl?.trim(), r.gcpProject?.trim(), r.gcpLocation?.trim(), refreshKey])
+  }
 }
 
 /** 这个 Antigravity 配置缺凭据，没法取清单（座席登录不需要凭据） */
@@ -139,44 +151,46 @@ function agyMissingCredentials(r: AgentResource): boolean {
   return false
 }
 
+/** 缺凭据，没法取清单（内置大模型不需要 Key 也列得出清单） */
+function modelsCredentialsMissing(r: AgentResource): boolean {
+  switch (r.type) {
+    case "sdk":
+      return !r.apiKey?.trim()
+    case "llm-custom":
+      return !r.apiKey?.trim() || !r.baseUrl?.trim()
+    case "antigravity":
+      return agyMissingCredentials(r)
+    case "llm-builtin":
+      return false
+  }
+}
+
 function AgentModelsList({ draft, refreshKey }: { draft: AgentResource; refreshKey: number }) {
   const [models, setModels] = useState<{ id: string; label: string }[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** 上一次成功取清单时的 Antigravity 配置签名 */
-  const lastAgyLoad = useRef("")
+  const requestKey = modelsRequestKey(draft, refreshKey)
 
+  // 只在 requestKey 变了才重拉：下面读到的 draft 字段都已编码在 requestKey 里
   useEffect(() => {
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
-    const agySig = draft.type === "antigravity" ? agyModelsSignature(draft, refreshKey) : ""
-    // 换到别的类型后，界面上的清单就不是 Antigravity 的了：再切回来必须重拉
-    if (draft.type !== "antigravity") lastAgyLoad.current = ""
-    if (draft.type === "antigravity") {
-      if (agySig === lastAgyLoad.current) return
-      if (agyMissingCredentials(draft)) {
-        lastAgyLoad.current = ""
-        setModels([])
-        setError(null)
-        setLoading(false)
-        return
-      }
+    if (modelsCredentialsMissing(draft)) {
+      setModels([])
+      setError(null)
+      setLoading(false)
+      return
     }
     const load = async () => {
-      if (draft.type === "antigravity") {
-        await new Promise<void>((resolve) => { timer = setTimeout(resolve, AGY_MODELS_DEBOUNCE_MS) })
-        if (cancelled) return
-      }
       setLoading(true)
       setError(null)
       try {
+        if (draft.type !== "llm-builtin") {
+          await new Promise<void>((resolve) => { timer = setTimeout(resolve, MODELS_DEBOUNCE_MS) })
+          if (cancelled) return
+        }
         if (draft.type === "sdk") {
-          if (!draft.apiKey?.trim()) {
-            setModels([])
-            setError(null)
-            return
-          }
-          const r = await window.electronAPI.listSdkModels(draft.apiKey.trim())
+          const r = await window.electronAPI.listSdkModels(draft.apiKey?.trim() ?? "")
           if (cancelled) return
           if (!r.ok) { setModels([]); setError(r.error ?? "加载失败"); return }
           setModels(r.models.map((m) => ({ id: m.id, label: m.label || m.id })))
@@ -188,15 +202,9 @@ function AgentModelsList({ draft, refreshKey }: { draft: AgentResource; refreshK
           if (cancelled) return
           if (!r.ok) { setModels([]); setError(r.error ?? "加载失败"); return }
           setModels(r.models.map((m) => ({ id: m.id, label: m.label || m.id })))
-          lastAgyLoad.current = agySig
           return
         }
         if (draft.type === "llm-builtin" || draft.type === "llm-custom") {
-          if (draft.type === "llm-custom" && (!draft.apiKey?.trim() || !draft.baseUrl?.trim())) {
-            setModels([])
-            setError(null)
-            return
-          }
           if (draft.type === "llm-builtin" && !draft.apiKey?.trim()) {
             const r = await window.electronAPI.listLlmModels({ ...draft, apiKey: "" })
             if (cancelled) return
@@ -220,7 +228,7 @@ function AgentModelsList({ draft, refreshKey }: { draft: AgentResource; refreshK
       cancelled = true
       if (timer) clearTimeout(timer)
     }
-  }, [draft, refreshKey])
+  }, [requestKey])
 
   return (
     <div>
