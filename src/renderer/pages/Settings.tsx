@@ -107,8 +107,8 @@ export default function Settings({ onBack, initialTab, onTabConsumed, onReenterW
 
   const [saved, setSaved] = useState(false)
 
-  const loaded = useRef(false)
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /** 网络页代理设置最近一次读出来 / 存进去的值（已去空白）：和它一样就不存 */
+  const savedProxy = useRef<{ proxy: string; noProxy: string } | null>(null)
 
   useEffect(() => {
     void window.electronAPI.getAppVersion().then(setAppVersion)
@@ -198,13 +198,15 @@ export default function Settings({ onBack, initialTab, onTabConsumed, onReenterW
 
   useEffect(() => {
     if (tab === "general" || tab === "setup") window.electronAPI.getConfig().then((config) => {
-      setProxy(config.httpProxy || config.httpsProxy || "")
-      setNoProxy(config.noProxy || "localhost,127.0.0.1,feishu.cn,weixin.qq.com")
+      const loadedProxy = config.httpProxy || config.httpsProxy || ""
+      const loadedNoProxy = config.noProxy || "localhost,127.0.0.1,feishu.cn,weixin.qq.com"
+      setProxy(loadedProxy)
+      setNoProxy(loadedNoProxy)
+      savedProxy.current = { proxy: loadedProxy.trim(), noProxy: loadedNoProxy.trim() }
       setCloseWindowAction(config.closeWindowAction ?? "ask")
       setAutoLaunch(config.autoStart ?? false)
       setTheme(config.theme)
       setFirstFeishuAppId(config.channels?.find((c) => c.type === "feishu")?.larkAppId ?? config.larkAppId ?? "")
-      loaded.current = true
     })
     if (tab === "about") {
       window.electronAPI.getConfig().then((config) => {
@@ -215,19 +217,26 @@ export default function Settings({ onBack, initialTab, onTabConsumed, onReenterW
     }
   }, [tab])
 
-  const autoSave = useCallback(() => {
-    if (!loaded.current) return
-    if (saveTimer.current) clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(async () => {
-      await window.electronAPI.saveConfig({
-        httpProxy: proxy.trim(), httpsProxy: proxy.trim(), noProxy: noProxy.trim(),
-        closeWindowAction,
-      })
-      setSaved(true); setTimeout(() => setSaved(false), 1500)
-    }, 500)
-  }, [proxy, noProxy, closeWindowAction])
+  const flashSaved = () => {
+    setSaved(true)
+    setTimeout(() => setSaved(false), 1500)
+  }
 
-  useEffect(() => { autoSave() }, [autoSave])
+  /** 代理输入框失焦时存；没改过（和读出来 / 上次存的一样）就不动 */
+  const saveProxy = async () => {
+    const last = savedProxy.current
+    const next = { proxy: proxy.trim(), noProxy: noProxy.trim() }
+    if (!last || (last.proxy === next.proxy && last.noProxy === next.noProxy)) return
+    await window.electronAPI.saveConfig({ httpProxy: next.proxy, httpsProxy: next.proxy, noProxy: next.noProxy })
+    savedProxy.current = next
+    flashSaved()
+  }
+
+  const changeCloseWindowAction = async (next: CloseWindowAction) => {
+    setCloseWindowAction(next)
+    await window.electronAPI.saveConfig({ closeWindowAction: next })
+    flashSaved()
+  }
 
   const handleCheckUpdate = async () => {
     setUpdateBusy(true)
@@ -398,7 +407,7 @@ export default function Settings({ onBack, initialTab, onTabConsumed, onReenterW
                         type="radio"
                         name="closeWindowAction"
                         checked={closeWindowAction === opt.v}
-                        onChange={() => setCloseWindowAction(opt.v)}
+                        onChange={() => void changeCloseWindowAction(opt.v)}
                         className="mt-1 rounded-full border-line-strong"
                       />
                       <div>
@@ -431,11 +440,11 @@ export default function Settings({ onBack, initialTab, onTabConsumed, onReenterW
                 <h3 className="text-sm font-medium text-fg-2">代理设置</h3>
                 <div>
                   <label className="mb-1 block text-xs text-fg-muted">HTTP / HTTPS 代理</label>
-                  <input type="text" value={proxy} onChange={(e) => setProxy(e.target.value)} placeholder="http://127.0.0.1:1080" className={inputCls} />
+                  <input type="text" value={proxy} onChange={(e) => setProxy(e.target.value)} onBlur={() => void saveProxy()} placeholder="http://127.0.0.1:1080" className={inputCls} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs text-fg-muted">NO_PROXY</label>
-                  <input type="text" value={noProxy} onChange={(e) => setNoProxy(e.target.value)} placeholder="localhost,127.0.0.1,feishu.cn,weixin.qq.com" className={inputCls} />
+                  <input type="text" value={noProxy} onChange={(e) => setNoProxy(e.target.value)} onBlur={() => void saveProxy()} placeholder="localhost,127.0.0.1,feishu.cn,weixin.qq.com" className={inputCls} />
                 </div>
               </section>
             </>)}
