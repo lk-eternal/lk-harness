@@ -3,6 +3,8 @@ import { Plus, Loader2, Play, Trash2 } from "lucide-react"
 import ModelPicker from "./chat/ModelPicker"
 import useInlineModal from "./useInlineModal"
 import { usePanelSave } from "./usePanelSave"
+import { useAutoSave } from "./useAutoSave"
+import { SaveStatus } from "./project/project-ui"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
 import { useScrollActiveIntoView } from "./panel-scroll"
 import { useOpenFirstOnce } from "./panel-default"
@@ -35,7 +37,7 @@ function emptyTask(channels: ChannelConfig[]): ScheduledTask {
 }
 
 export default function TaskPanel() {
-  const { showConfirm, showUnsavedChoice, ModalPortal } = useInlineModal()
+  const { showConfirm, ModalPortal } = useInlineModal()
   const { justSaved, markSaved } = usePanelSave()
   const { quickModels, favorites, refresh: refreshModels, toggleFavorite } = useModelFavorites()
   const [tasks, setTasks] = useState<ScheduledTask[]>([])
@@ -50,7 +52,6 @@ export default function TaskPanel() {
   const [savedSnapshot, setSavedSnapshot] = useState("")
   const [isNew, setIsNew] = useState(false)
   const [taskCronValid, setTaskCronValid] = useState(true)
-  const [saveError, setSaveError] = useState<string | null>(null)
   const [actionNote, setActionNote] = useState<{ ok: boolean; text: string } | null>(null)
   const [cronPreviewRuns, setCronPreviewRuns] = useState<string[] | null>(null)
   const [cronPreviewErr, setCronPreviewErr] = useState<string | null>(null)
@@ -107,16 +108,11 @@ export default function TaskPanel() {
     setSavedSnapshot(JSON.stringify(t))
     setIsNew(asNew)
     setTaskCronValid(true)
-    setSaveError(null)
     setActionNote(null)
   }
 
   const selectTask = async (t: ScheduledTask) => {
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前任务有未保存的修改，怎么办？", { save: "保存并切换" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
+    if (!(await autoSave.leave())) return
     openDraft(t, false)
   }
 
@@ -173,41 +169,38 @@ export default function TaskPanel() {
     return () => clearTimeout(t)
   }, [draft?.cron, draft?.id])
 
+  // 用户建的任务只有一种交付方式：独立运行 + 通知我。旧版的交付方式（非独立 / 不通知 / 通知 AI / 绑项目）在落库时转过来，
+  // 通道落成实际用的那个（旧任务没选通道时，保存后不再随「第一个通道」变）；再检查模型和结果送不送得到
+  const normalizedDraft = draft ? withEffectiveChannel(toUserNotifyTask(draft)) : null
+  const deliveryProblem = normalizedDraft ? taskModelProblem(normalizedDraft, agentResources) ?? validateTaskDelivery(normalizedDraft, checkEnv) ?? null : null
+  const problem = !draft ? null
+    : !draft.name.trim() ? "任务名称不能为空"
+      : !draft.cron.trim() ? "Cron 表达式不能为空"
+        : deliveryProblem
+
   const handleSave = async () => {
-    if (!draft || !draft.name.trim() || !draft.cron.trim()) return false
+    if (!draft || !normalizedDraft || problem) return false
     const valid = await window.electronAPI.validateCron(draft.cron.trim())
     setTaskCronValid(valid)
     if (!valid) return false
-    // 用户建的任务只有一种交付方式：独立运行 + 通知我。旧版的交付方式（非独立 / 不通知 / 通知 AI / 绑项目）在这里转过来，
-    // 通道落成实际用的那个（旧任务没选通道时，保存后不再随「第一个通道」变）；再检查模型和结果送不送得到
-    const normalized = withEffectiveChannel(toUserNotifyTask(draft))
-    const problem = taskModelProblem(normalized, agentResources) ?? validateTaskDelivery(normalized, checkEnv)
-    setSaveError(problem ?? null)
-    if (problem) return false
-    const exists = tasks.find((t) => t.id === normalized.id)
-    const updated = exists ? tasks.map((t) => t.id === normalized.id ? normalized : t) : [...tasks, normalized]
+    const saving = draft
+    const exists = tasks.find((t) => t.id === normalizedDraft.id)
+    const updated = exists ? tasks.map((t) => t.id === normalizedDraft.id ? normalizedDraft : t) : [...tasks, normalizedDraft]
     await window.electronAPI.saveScheduledTasks(updated)
     setTasks(updated)
-    setDraft(normalized)
-    setSavedSnapshot(JSON.stringify(normalized))
+    // 存的过程中又改了的话留着新改的，下一轮自动保存会带上
+    setDraft((cur) => (cur === saving ? normalizedDraft : cur))
+    setSavedSnapshot(JSON.stringify(normalizedDraft))
     setIsNew(false)
     markSaved()
     return true
   }
 
-  const handleCancel = async () => {
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前任务有未保存的修改，怎么办？", { save: "保存", discard: "放弃" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
-    if (isNew) {
-      setSelectedId(null)
-      setDraft(null)
-    } else {
-      setDraft(JSON.parse(savedSnapshot) as ScheduledTask)
-      setSaveError(null)
-    }
+  const autoSave = useAutoSave({ dirty: isDirty, form: draft, isNew, problem, save: handleSave, confirm: showConfirm, subject: "任务" })
+
+  const cancelNew = () => {
+    setSelectedId(null)
+    setDraft(null)
   }
 
   const handleDelete = async () => {
@@ -253,11 +246,7 @@ export default function TaskPanel() {
   }
 
   const openAdd = async () => {
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前任务有未保存的修改，怎么办？", { save: "保存并继续" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
+    if (!(await autoSave.leave())) return
     openDraft(emptyTask(taskChannels), true)
   }
 
@@ -306,7 +295,7 @@ export default function TaskPanel() {
           </div>
         </aside>
 
-        <div className={PANEL_MAIN}>
+        <div className={PANEL_MAIN} onBlur={autoSave.onBlur}>
           {draft ? (
             <>
               <div className={PANEL_SCROLL}>
@@ -419,7 +408,7 @@ export default function TaskPanel() {
                         )}
                       </div>
 
-                      {saveError && <p className="text-xs text-danger">{saveError}</p>}
+                      {isDirty && deliveryProblem && <p className="text-xs text-danger">{deliveryProblem}</p>}
                     </div>
                   </>
                 )}
@@ -441,12 +430,17 @@ export default function TaskPanel() {
                   {actionNote && <span className={`text-xs ${actionNote.ok ? "text-success" : "text-danger"}`}>{actionNote.text}</span>}
                 </div>
                 {!ai && (
-                  <div className="flex items-center gap-2">
-                    <button onClick={() => void handleCancel()} className="rounded-md px-4 py-1.5 text-xs text-fg-3 hover:bg-raised hover:text-fg">取消</button>
-                    <button onClick={() => void handleSave()} disabled={!draft.name.trim() || !draft.cron.trim()}
-                      className={`rounded-md px-4 py-1.5 text-xs font-medium transition disabled:opacity-40 ${justSaved ? "bg-success-solid text-white" : "bg-primary text-on-primary hover:bg-primary-hover"}`}>
-                      {justSaved ? "已保存" : "保存"}
-                    </button>
+                  <div className="flex min-w-0 items-center gap-2">
+                    {isNew ? (
+                      <>
+                        {problem && <span className="min-w-0 truncate text-xs text-warning" title={problem}>{problem}</span>}
+                        <button type="button" onClick={cancelNew} className="rounded-md px-4 py-1.5 text-xs text-fg-3 hover:bg-raised hover:text-fg">取消</button>
+                        <button type="button" onClick={() => void handleSave()} disabled={!!problem}
+                          className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-on-primary transition hover:bg-primary-hover disabled:opacity-40">创建</button>
+                      </>
+                    ) : (
+                      <SaveStatus dirty={isDirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={problem} onRetry={autoSave.retry} />
+                    )}
                   </div>
                 )}
               </div>

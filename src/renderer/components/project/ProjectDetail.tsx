@@ -7,10 +7,11 @@ import {
 } from "../../../shared/project-detail-form"
 import { appendTasksNote } from "../../../shared/session-schedule"
 import { usePanelSave } from "../usePanelSave"
+import { useAutoSave } from "../useAutoSave"
 import ProjectBindings from "./ProjectBindings"
 import type { Group } from "./template-data"
 import {
-  EditorFrame, FieldLabel, SaveButtons, Section, dangerBtn, dashedBtn, inputBase, inputCls, linkBtn, useRegisterGuard,
+  EditorFrame, FieldLabel, SaveStatus, Section, dangerBtn, dashedBtn, inputBase, inputCls, linkBtn, useRegisterGuard,
   type RegisterGuard,
 } from "./project-ui"
 
@@ -75,53 +76,53 @@ export default function ProjectDetail({ item, groups, ui, onChanged, onDeleted, 
   const { justSaved, markSaved } = usePanelSave()
   const [draft, setDraft] = useState<Draft>(() => draftOf(item))
   const [base, setBase] = useState(() => snapshotOf(draftOf(item)))
-  const [busy, setBusy] = useState(false)
+  /** 刚交给主进程保存的那份内容的快照：保存后读回来的资料据此认出「这是我刚存的」 */
+  const submitted = useRef("")
 
-  // 资料在别处变了（保存后重新读回来、同步了模板）：编辑区跟着换成最新的
+  // 资料在别处变了（保存后重新读回来、同步了模板）：编辑区跟着换成最新的。
+  // 编辑区里是没动过的、或刚存下去的那份才换；存的过程中又敲了字就留着，下一轮自动保存会带上
   const itemKey = JSON.stringify(item)
   const lastKey = useRef(itemKey)
   useEffect(() => {
     if (lastKey.current === itemKey) return
     lastKey.current = itemKey
     const d = draftOf(item)
-    setDraft(d)
     setBase(snapshotOf(d))
+    setDraft((cur) => {
+      const key = snapshotOf(cur)
+      return key === base || key === submitted.current ? d : cur
+    })
   }, [itemKey, item])
 
   const dirty = snapshotOf(draft) !== base
   const fields = useMemo(() => fieldsForSelection(item, draft.groupIds, groups), [item, draft.groupIds, groups])
   const shownLinks = useMemo(() => linkFieldsShown(item), [item])
-  const canSave = !!draft.name.trim() && dirty
+  const composed = composeMetadata(fields, draft.info)
+  const problem = !draft.name.trim() ? "项目名称不能为空" : composed.ok ? null : composed.error
 
   const save = async (): Promise<boolean> => {
-    const name = draft.name.trim()
-    if (!name) { await ui.showAlert("还不能保存", "项目名称不能为空"); return false }
-    const composed = composeMetadata(fields, draft.info)
-    if (!composed.ok) { await ui.showAlert("还不能保存", composed.error); return false }
+    if (problem || !composed.ok) return false
+    const saving = draft
     const patch: Parameters<typeof window.electronAPI.updateProject>[0] = {
       id: item.id,
-      name,
-      goal: draft.goal.trim(),
+      name: saving.name.trim(),
+      goal: saving.goal.trim(),
       metadata: composed.metadata,
     }
-    for (const k of shownLinks) patch[k] = draft.links[k].trim()
+    for (const k of shownLinks) patch[k] = saving.links[k].trim()
     // 模板没换就别传：传了会让主进程重新复制项目的快捷操作
-    if (!sameIdList(draft.groupIds, item.groupIds)) patch.groupIds = draft.groupIds
-    setBusy(true)
-    try {
-      const r = await window.electronAPI.updateProject(patch)
-      if (!r.ok) { await ui.showAlert("保存失败", r.error ?? "保存失败"); return false }
-      await onChanged()
-      markSaved()
-      return true
-    } finally {
-      setBusy(false)
-    }
+    if (!sameIdList(saving.groupIds, item.groupIds)) patch.groupIds = saving.groupIds
+    const r = await window.electronAPI.updateProject(patch)
+    if (!r.ok) { await ui.showAlert("保存失败", r.error ?? "保存失败"); return false }
+    submitted.current = snapshotOf(saving)
+    setBase(submitted.current)
+    await onChanged()
+    markSaved()
+    return true
   }
 
-  useRegisterGuard(registerGuard, dirty, save)
-
-  const revert = () => setDraft(draftOf(item))
+  const autoSave = useAutoSave({ dirty, form: draft, isNew: false, problem, save, confirm: ui.showConfirm, subject: "项目" })
+  useRegisterGuard(registerGuard, autoSave.leave)
 
   const toggleGroup = (id: string) => {
     const has = draft.groupIds.includes(id)
@@ -146,7 +147,7 @@ export default function ProjectDetail({ item, groups, ui, onChanged, onDeleted, 
   /** 归档 / 取消归档：不用确认，随时能取消。有没保存的修改先存下来，不然重新读回资料时会把它们冲掉 */
   const toggleArchive = async () => {
     const next = !item.archived
-    if (dirty && !(await save())) return
+    if (!(await autoSave.leave())) return
     const r = await window.electronAPI.setProjectArchived(item.id, next)
     if (!r.ok) { void ui.showAlert(next ? "归档失败" : "取消归档失败", r.error ?? "操作失败"); return }
     await onChanged()
@@ -160,6 +161,7 @@ export default function ProjectDetail({ item, groups, ui, onChanged, onDeleted, 
 
   return (
     <EditorFrame
+      onBlur={autoSave.onBlur}
       header={(
         <div className="space-y-2">
           <div className="flex items-center gap-3">
@@ -189,7 +191,7 @@ export default function ProjectDetail({ item, groups, ui, onChanged, onDeleted, 
               className={linkBtn}
             >{item.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}{item.archived ? "取消归档" : "归档"}</button>
           </div>
-          <SaveButtons dirty={dirty} canSave={canSave} justSaved={justSaved} busy={busy} onSave={() => void save()} onRevert={revert} />
+          <SaveStatus dirty={dirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={problem} onRetry={autoSave.retry} />
         </>
       )}
     >

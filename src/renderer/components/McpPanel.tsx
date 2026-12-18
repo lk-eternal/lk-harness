@@ -2,13 +2,35 @@ import { useState, useEffect, useCallback, useRef } from "react"
 import { Plus, Trash2, Loader2, LogIn, LogOut, Terminal, Wrench } from "lucide-react"
 import useInlineModal from "./useInlineModal"
 import { usePanelSave } from "./usePanelSave"
+import { useAutoSave } from "./useAutoSave"
+import { SaveStatus } from "./project/project-ui"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
 import { useScrollActiveIntoView } from "./panel-scroll"
 
 const inputCls = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none transition focus:border-focus"
 const MCP_TEMPLATE = JSON.stringify({ "my-mcp-server": { command: "npx", args: ["-y", "@some/mcp-server"] } }, null, 2)
 
-interface McpEditForm { json: string; jsonError?: string }
+interface McpEditForm { json: string }
+
+type ParsedMcpJson = { ok: true; name: string; entry: Record<string, unknown> } | { ok: false; error: string }
+
+/** 编辑框里的 JSON → 一个 MCP 服务器（名字 + 配置）；也认带 mcpServers 外壳、只写 "name": {...} 的写法 */
+function parseMcpJson(json: string): ParsedMcpJson {
+  let raw = json.trim()
+  if (raw.startsWith('"') && !raw.startsWith("{")) raw = `{${raw}}`
+  let parsed: Record<string, unknown>
+  try { parsed = JSON.parse(raw) } catch { return { ok: false, error: "JSON 格式无效" } }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return { ok: false, error: "JSON 必须是一个对象" }
+  if ("mcpServers" in parsed && typeof parsed.mcpServers === "object" && parsed.mcpServers !== null) {
+    parsed = parsed.mcpServers as Record<string, unknown>
+  }
+  const keys = Object.keys(parsed)
+  if (keys.length !== 1) return { ok: false, error: "一次只能保存一个 MCP 服务器" }
+  const name = keys[0]
+  const entry = parsed[name]
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return { ok: false, error: `"${name}" 的值必须是一个对象` }
+  return { ok: true, name, entry: entry as Record<string, unknown> }
+}
 
 type McpTool = { name: string; description?: string; params?: { name: string; type?: string; description?: string; required?: boolean }[] }
 
@@ -39,7 +61,7 @@ const CANCELLED_OUTPUT = "已取消授权"
 const BUILTIN_KEY = "__builtin__"
 
 export default function McpPanel() {
-  const { showAlert, showConfirm, showUnsavedChoice, ModalPortal } = useInlineModal()
+  const { showAlert, showConfirm, ModalPortal } = useInlineModal()
   const { justSaved, markSaved } = usePanelSave()
   const [servers, setServers] = useState<McpServerEntry[]>([])
   const [mcpLoading, setMcpLoading] = useState<Record<string, boolean>>({})
@@ -105,22 +127,14 @@ export default function McpPanel() {
   }
 
   const selectServer = async (s: McpServerEntry) => {
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前 MCP 有未保存的修改，怎么办？", { save: "保存并切换" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
+    if (!(await autoSave.leave())) return
     const inner = s.rawConfig ?? {}
     openDraft(s, { json: JSON.stringify({ [s.name]: inner }, null, 2) }, false)
     loadTools(s)
   }
 
   const selectBuiltin = async () => {
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前 MCP 有未保存的修改，怎么办？", { save: "保存并切换" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
+    if (!(await autoSave.leave())) return
     setSelectedKey(BUILTIN_KEY)
     setSelectedBuiltinTool(null)
     setDraft(null)
@@ -129,11 +143,7 @@ export default function McpPanel() {
   }
 
   const openAdd = async () => {
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前 MCP 有未保存的修改，怎么办？", { save: "保存并继续" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
+    if (!(await autoSave.leave())) return
     openDraft(null, { json: MCP_TEMPLATE }, true)
   }
 
@@ -176,35 +186,34 @@ export default function McpPanel() {
     loadTools(s, true)
   }
 
+  const parsedDraft = draft ? parseMcpJson(draft.json) : null
+  const problem = parsedDraft && !parsedDraft.ok ? parsedDraft.error : null
+
   const handleSave = async () => {
-    if (!draft) return false
-    const setErr = (msg: string) => setDraft({ ...draft, jsonError: msg })
-    let raw = draft.json.trim()
-    if (raw.startsWith('"') && !raw.startsWith("{")) raw = `{${raw}}`
-    let parsed: Record<string, unknown>
-    try { parsed = JSON.parse(raw) } catch { setErr("JSON 格式无效"); return false }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) { setErr("JSON 必须是一个对象"); return false }
-    if ("mcpServers" in parsed && typeof parsed.mcpServers === "object" && parsed.mcpServers !== null) {
-      parsed = parsed.mcpServers as Record<string, unknown>
-    }
-    const keys = Object.keys(parsed)
-    if (keys.length !== 1) { setErr("一次只能保存一个 MCP 服务器"); return false }
-    const name = keys[0]
-    const entry = parsed[name]
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) { setErr(`"${name}" 的值必须是一个对象`); return false }
+    if (!draft || !parsedDraft?.ok) return false
+    const saving = draft
+    const { name, entry } = parsedDraft
     const isNewEntry = !originalName
     if (originalName && originalName !== name) {
       await window.electronAPI.deleteMcpServer(originalName)
     }
-    await window.electronAPI.saveMcpServer(name, entry as Record<string, unknown>)
+    await window.electronAPI.saveMcpServer(name, entry)
     if (isNewEntry) await window.electronAPI.toggleMcp(name, true)
     markSaved()
     await reload(true)
-    const saved = { name, type: ("url" in (entry as object) ? "url" : "command") as "url" | "command", source: "harness" as const, rawConfig: entry as Record<string, unknown>, enabled: true, authenticated: false } as McpServerEntry
-    openDraft(saved, { json: JSON.stringify({ [name]: entry }, null, 2) }, false)
+    const saved = { name, type: ("url" in entry ? "url" : "command") as "url" | "command", source: "harness" as const, rawConfig: entry, enabled: true, authenticated: false } as McpServerEntry
+    const formatted: McpEditForm = { json: JSON.stringify({ [name]: entry }, null, 2) }
+    setSelectedKey(mcpKey(name))
+    setOriginalName(name)
+    setSavedSnapshot(JSON.stringify(formatted))
+    setIsNew(false)
+    // 存的过程中又改了的话留着新改的，下一轮自动保存会带上
+    setDraft((cur) => (cur === saving ? formatted : cur))
     loadTools(saved, true)
     return true
   }
+
+  const autoSave = useAutoSave({ dirty: isDirty, form: draft, isNew, problem, save: handleSave, confirm: showConfirm, subject: "MCP" })
 
   const handleDelete = async () => {
     if (!currentServer || isNew) return
@@ -215,14 +224,9 @@ export default function McpPanel() {
     setDraft(null)
   }
 
-  const handleCancel = async () => {
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前 MCP 有未保存的修改，怎么办？", { save: "保存", discard: "放弃" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
-    if (isNew) { setSelectedKey(null); setDraft(null) }
-    else setDraft(JSON.parse(savedSnapshot) as McpEditForm)
+  const cancelNew = () => {
+    setSelectedKey(null)
+    setDraft(null)
   }
 
   const currentServer = selectedKey ? servers.find((s) => s.name === selectedKey) : null
@@ -267,7 +271,7 @@ export default function McpPanel() {
           </div>
         </aside>
 
-        <div className={PANEL_MAIN}>
+        <div className={PANEL_MAIN} onBlur={autoSave.onBlur}>
           {draft ? (
             <>
               <div className={PANEL_SCROLL}>
@@ -292,9 +296,8 @@ export default function McpPanel() {
                       )}
                     </div>
                   </div>
-                  <textarea value={draft.json} onChange={(e) => setDraft({ ...draft, json: e.target.value, jsonError: undefined })}
-                    rows={14} spellCheck={false} className={inputCls + " font-mono text-xs leading-relaxed" + (draft.jsonError ? " border-danger" : "")} />
-                  {draft.jsonError && <p className="mt-1 text-xs text-danger">{draft.jsonError}</p>}
+                  <textarea value={draft.json} onChange={(e) => setDraft({ json: e.target.value })}
+                    rows={14} spellCheck={false} className={inputCls + " font-mono text-xs leading-relaxed"} />
                 </div>
                 {currentServer && (
                   <div className="rounded-lg border border-line-subtle bg-surface/30 px-3 py-2">
@@ -326,12 +329,17 @@ export default function McpPanel() {
                     </>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => void handleCancel()} className="rounded-md px-4 py-1.5 text-xs text-fg-3 hover:bg-raised hover:text-fg">取消</button>
-                  <button onClick={() => void handleSave()}
-                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition ${justSaved ? "bg-success-solid text-white" : "bg-primary text-on-primary hover:bg-primary-hover"}`}>
-                    {justSaved ? "已保存" : "保存"}
-                  </button>
+                <div className="flex min-w-0 items-center gap-2">
+                  {isNew ? (
+                    <>
+                      {problem && <span className="min-w-0 truncate text-xs text-warning" title={problem}>{problem}</span>}
+                      <button type="button" onClick={cancelNew} className="rounded-md px-4 py-1.5 text-xs text-fg-3 hover:bg-raised hover:text-fg">取消</button>
+                      <button type="button" onClick={() => void handleSave()} disabled={!!problem}
+                        className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-on-primary transition hover:bg-primary-hover disabled:opacity-40">创建</button>
+                    </>
+                  ) : (
+                    <SaveStatus dirty={isDirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={problem} onRetry={autoSave.retry} />
+                  )}
                 </div>
               </div>
             </>

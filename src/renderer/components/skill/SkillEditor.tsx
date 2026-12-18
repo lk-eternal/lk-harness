@@ -1,5 +1,6 @@
+import type { ReactNode } from "react"
 import { FolderSearch, Trash2 } from "lucide-react"
-import { EditorFrame, FieldLabel, SaveButtons, dangerBtn, inputCls } from "../project/project-ui"
+import { EditorFrame, FieldLabel, dangerBtn, inputCls } from "../project/project-ui"
 import { diskLocationOf } from "../skill-entry"
 
 export type EditMode =
@@ -10,13 +11,11 @@ interface Props {
   edit: EditMode
   /** 目录的显示路径，如 ~/.cursor/skills，用来在标题下写出完整位置 */
   rootLabel: string
-  dirty: boolean
-  justSaved: boolean
   /** 保存失败的原因，显示在内容上方 */
   error: string | null
+  /** 右下角：保存状态，新建时是「创建」按钮 */
+  saveArea: ReactNode
   onChange: (next: EditMode) => void
-  onSave: () => void
-  onRevert: () => void
   onDelete: () => void
   /** 在系统文件管理器里显示正在编辑的这个文件（新建还没保存的 Skill 磁盘上还没有，不显示这个入口） */
   onReveal: () => void
@@ -25,13 +24,12 @@ interface Props {
 const mono = `${inputCls} font-mono text-xs leading-relaxed`
 
 /** 右边的编辑区：编辑 Skill 的 SKILL.md（还可以改路径），或 Skill 里的某个文件 */
-export default function SkillEditor({ edit, rootLabel, dirty, justSaved, error, onChange, onSave, onRevert, onDelete, onReveal }: Props) {
+export default function SkillEditor({ edit, rootLabel, error, saveArea, onChange, onDelete, onReveal }: Props) {
   const isSkill = edit.kind === "skill"
   const title = isSkill ? (edit.isNew ? "新 Skill" : edit.originalPath ?? edit.skillPath) : edit.relativePath
   const where = isSkill
     ? `${rootLabel}/${edit.isNew ? "…" : edit.originalPath ?? edit.skillPath}/SKILL.md`
     : `${rootLabel}/${edit.skillPath}/${edit.relativePath}`
-  const canSave = dirty && (!isSkill || edit.name.trim() !== "")
 
   return (
     <EditorFrame
@@ -56,7 +54,7 @@ export default function SkillEditor({ edit, rootLabel, dirty, justSaved, error, 
           <button type="button" onClick={onDelete} className={dangerBtn}>
             <Trash2 size={13} />{isSkill ? (edit.isNew ? "放弃" : "删除 Skill") : "删除文件"}
           </button>
-          <SaveButtons dirty={dirty} canSave={canSave} justSaved={justSaved} onSave={onSave} onRevert={onRevert} />
+          <div className="flex min-w-0 items-center gap-2">{saveArea}</div>
         </>
       }
     >
@@ -73,7 +71,7 @@ export default function SkillEditor({ edit, rootLabel, dirty, justSaved, error, 
               placeholder="my-skill"
               aria-label="Skill 路径"
             />
-            {!edit.isNew && <span className="mt-1 block text-[11px] text-fg-faint">改了路径，保存时会把整个 Skill 文件夹改名。</span>}
+            {!edit.isNew && <span className="mt-1 block text-[11px] text-fg-faint">改了路径，离开输入框时会把整个 Skill 文件夹改名。</span>}
           </label>
           <label className="block">
             <FieldLabel>SKILL.md</FieldLabel>

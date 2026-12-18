@@ -20,12 +20,24 @@ import PanelAddMenu from "./PanelAddMenu"
 import ChipMultiSelect, { type ChipOption } from "./ChipMultiSelect"
 import useInlineModal from "./useInlineModal"
 import { usePanelSave } from "./usePanelSave"
+import { useAutoSave } from "./useAutoSave"
+import { SaveStatus } from "./project/project-ui"
 
 const inputCls = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none transition focus:border-focus"
 const sectionCls = "mt-5 space-y-3 border-t border-line-subtle pt-5 pb-5"
 const IDLE_END_HINT = "连续对话这么久没有新消息，就主动收尾这个请求，之后不再保活。不收尾的话，没人说话的夜里 Cursor 服务端每隔几十分钟掐一次长连接，SDK 每重连一次都多算一次请求。收尾后你下一条消息会自动接上之前的对话，新开一个请求，只算一次。填 0 = 不限，一直保活。实际会在设定值之后几分钟内收尾"
 /** tab 内首个分组：去顶部隔线，保留间隙 */
 const sectionFirstCls = "mt-5 space-y-3 pt-5 pb-5"
+
+/** 这份内容存不了的原因；null = 可以存 */
+function channelProblem(c: ChannelConfig): string | null {
+  if (!c.name.trim()) return "通道名称不能为空"
+  if (anyOthersEnabled(c)) {
+    const effOthers = c.othersAgentResourceId?.trim() || c.agentResourceId
+    if (effOthers !== c.agentResourceId && !c.othersModel?.trim()) return "其他人资源与主用户不同，请先为其他人选择模型（不可跟随）"
+  }
+  return null
+}
 
 export default function ChannelPanel() {
   const [channels, setChannels] = useState<ChannelConfig[]>([])
@@ -38,7 +50,7 @@ export default function ChannelPanel() {
   const [isNewChannel, setIsNewChannel] = useState(false)
   const [showAddMenu, setShowAddMenu] = useState(false)
   const addMenuRef = useRef<HTMLDivElement>(null)
-  const { showAlert, showConfirm, showUnsavedChoice, ModalPortal } = useInlineModal()
+  const { showAlert, showConfirm, ModalPortal } = useInlineModal()
   const { justSaved, markSaved } = usePanelSave()
   /** 保存时「其他人的默认模型要变了」的确认框；resolve 之前保存流程一直停在这里 */
   const [impactAsk, setImpactAsk] = useState<{ channelName: string; impact: ChannelModelImpact; resolve: (c: ImpactChoice | null) => void } | null>(null)
@@ -98,33 +110,26 @@ export default function ChannelPanel() {
   const isDirty = draft ? JSON.stringify(draft) !== savedSnapshot : false
 
   const selectChannel = async (c: ChannelConfig) => {
-    if (!(await guardUnsaved("保存并切换"))) return
+    if (!(await autoSave.leave())) return
     openDraft(c, false)
   }
 
   const openAdd = async (type: ChannelType) => {
-    if (!(await guardUnsaved("保存并继续"))) return
+    if (!(await autoSave.leave())) return
     setShowAddMenu(false)
     const count = channels.filter((c) => c.type === type).length
     const base = CHANNEL_TYPE_LABELS[type]
     openDraft(emptyChannel(type, count > 0 ? `${base} ${count + 1}` : base), true)
   }
 
-  const handleCancel = async () => {
-    if (!(await guardUnsaved("保存", "放弃"))) return
-    if (isNewChannel) {
-      setSelectedId(null)
-      setDraft(null)
-      setIsNewChannel(false)
-      return
-    }
-    const saved = channels.find((c) => c.id === selectedId)
-    if (saved) openDraft(saved, false)
-    else { setSelectedId(null); setDraft(null) }
+  const cancelNew = () => {
+    setSelectedId(null)
+    setDraft(null)
+    setIsNewChannel(false)
   }
 
   /**
-   * 落库。withModels = 点「保存」时才带上模型相关的改动；绑定 / 测试这类「先落库」的途径不带
+   * 落库。withModels = 自动保存 / 创建时才带上模型相关的改动；绑定 / 测试这类「先落库」的途径不带
    * （已存在的通道里，模型字段保持已保存的值，这样模型改动没法绕过保存时的影响提示；界面上仍显示未保存）。
    */
   const persistDraft = async (c: ChannelConfig, withModels = false) => {
@@ -135,14 +140,11 @@ export default function ChannelPanel() {
     setSavedSnapshot(JSON.stringify(toSave))
   }
 
-  const handleSave = async (next: ChannelConfig) => {
-    if (anyOthersEnabled(next)) {
-      const effOthers = next.othersAgentResourceId?.trim() || next.agentResourceId
-      if (effOthers !== next.agentResourceId && !next.othersModel?.trim()) {
-        void showAlert("提示", "其他人资源与主用户不同，请先为其他人选择模型（不可跟随）")
-        return false
-      }
-    }
+  const problem = draft ? channelProblem(draft) : null
+
+  const handleSave = async () => {
+    if (!draft || problem) return false
+    const next = draft
     // 保存前问一句其他人的默认模型会不会变、已有会话怎么处理；清除 → 保存 → 停止的顺序和失败处理见 saveChannelWithImpact
     const r = await saveChannelWithImpact(
       next.id,
@@ -156,7 +158,6 @@ export default function ChannelPanel() {
       async () => {
         await persistDraft(next, true)
         markSaved()
-        openDraft(next, false)
         setIsNewChannel(false)
       },
     )
@@ -165,14 +166,7 @@ export default function ChannelPanel() {
     return true
   }
 
-  /** 未保存守卫：保存并继续 / 丢弃 / 取消 */
-  const guardUnsaved = async (saveLabel: string, discardLabel = "丢弃") => {
-    if (!isDirty || !draft) return true
-    const choice = await showUnsavedChoice("未保存", "当前通道有未保存的修改，怎么办？", { save: saveLabel, discard: discardLabel })
-    if (choice === "cancel") return false
-    if (choice === "save") return handleSave(draft)
-    return true
-  }
+  const autoSave = useAutoSave({ dirty: isDirty, form: draft, isNew: isNewChannel, problem, save: handleSave, confirm: showConfirm, subject: "通道" })
 
   /** 删除通道后清理规则生效范围中的死目标（targets 为空即不生效，不回退；失败不阻断删通道） */
   const pruneRuleTargets = async (channelId: string) => {
@@ -249,7 +243,7 @@ export default function ChannelPanel() {
         </aside>
 
         {/* 右侧编辑区（独立滚动） */}
-        <div className={PANEL_MAIN}>
+        <div className={PANEL_MAIN} onBlur={autoSave.onBlur}>
           {draft ? (
             <>
               <ChannelDetailForm
@@ -278,12 +272,17 @@ export default function ChannelPanel() {
                     </>
                   )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <button onClick={() => void handleCancel()} className="rounded-md px-4 py-1.5 text-xs text-fg-3 transition hover:bg-raised hover:text-fg">取消</button>
-                  <button onClick={() => void handleSave(draft)} disabled={!draft.name.trim()}
-                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition disabled:opacity-40 ${justSaved ? "bg-success-solid text-white" : "bg-primary text-on-primary hover:bg-primary-hover"}`}>
-                    {justSaved ? "已保存" : "保存"}
-                  </button>
+                <div className="flex min-w-0 items-center gap-2">
+                  {isNewChannel ? (
+                    <>
+                      {problem && <span className="min-w-0 truncate text-xs text-warning" title={problem}>{problem}</span>}
+                      <button type="button" onClick={cancelNew} className="rounded-md px-4 py-1.5 text-xs text-fg-3 transition hover:bg-raised hover:text-fg">取消</button>
+                      <button type="button" onClick={() => void handleSave()} disabled={!!problem}
+                        className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-on-primary transition hover:bg-primary-hover disabled:opacity-40">创建</button>
+                    </>
+                  ) : (
+                    <SaveStatus dirty={isDirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={problem} onRetry={autoSave.retry} />
+                  )}
                 </div>
               </div>
             </>
@@ -387,30 +386,40 @@ function ChannelDetailForm({ channel, isNew, resources, onChange, onSaveDraft, s
     return () => { unsub1(); unsub2() }
   }, [])
 
-  // 凭据齐全时自动解析应用名（防抖），默认通道名自动替换为应用名
+  // 用户改了凭据、凭据又齐全时，自动解析应用名（防抖），默认通道名自动替换为应用名。
+  // 打开 / 切换通道时凭据是读出来的，不是用户改的：不识别，也就不会在用户没动手时改草稿
   const appId = draft.type === "feishu" ? (draft.larkAppId?.trim() ?? "") : ""
   const appSecret = draft.type === "feishu" ? (draft.larkAppSecret?.trim() ?? "") : ""
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const lastCreds = useRef({ id: draft.id, appId, appSecret })
   useEffect(() => {
+    const last = lastCreds.current
+    lastCreds.current = { id: draft.id, appId, appSecret }
+    if (last.id !== draft.id) { setAppInfoState({ checking: false }); return }
+    if (last.appId === appId && last.appSecret === appSecret) return
     if (!appId || !appSecret) { setAppInfoState({ checking: false }); return }
     let cancelled = false
     const t = setTimeout(async () => {
       setAppInfoState({ checking: true })
       const r = await window.electronAPI.fetchFeishuAppInfo(appId, appSecret)
       if (cancelled) return
+      // 识别期间用户可能又改了别的字段：以最新的草稿为底
+      const cur = draftRef.current
       if (r.ok && r.name) {
         setAppInfoState({ checking: false })
         onChange({
-          ...draft,
+          ...cur,
           larkBotName: r.name,
-          name: isDefaultChannelName(draft.name) ? r.name! : draft.name,
+          name: isDefaultChannelName(cur.name) ? r.name! : cur.name,
         })
       } else {
         setAppInfoState({ checking: false, error: r.error })
-        onChange({ ...draft, larkBotName: "" })
+        onChange({ ...cur, larkBotName: "" })
       }
     }, 600)
     return () => { cancelled = true; clearTimeout(t) }
-  }, [appId, appSecret])
+  }, [draft.id, appId, appSecret])
 
   const openRegisterForm = () => {
     setRegisterForm({

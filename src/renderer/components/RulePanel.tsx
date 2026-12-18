@@ -3,6 +3,8 @@ import { createPortal } from "react-dom"
 import { Plus, Trash2, ChevronDown, Search, Check, X } from "lucide-react"
 import useInlineModal from "./useInlineModal"
 import { usePanelSave } from "./usePanelSave"
+import { useAutoSave } from "./useAutoSave"
+import { SaveStatus } from "./project/project-ui"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
 import { useScrollActiveIntoView } from "./panel-scroll"
 import { useOpenFirstOnce } from "./panel-default"
@@ -29,7 +31,7 @@ interface ChannelLite { id: string; name: string; type?: ChannelType }
 interface Draft { id: string | null; name: string; content: string; enabled: boolean; scope: RuleScope }
 
 export default function RulePanel() {
-  const { showConfirm, showUnsavedChoice, ModalPortal } = useInlineModal()
+  const { showConfirm, ModalPortal } = useInlineModal()
   const { justSaved, markSaved } = usePanelSave()
   const [rules, setRules] = useState<HarnessRule[]>([])
   const [rulesReady, setRulesReady] = useState(false)
@@ -58,33 +60,32 @@ export default function RulePanel() {
   }
 
   const selectRule = async (r: HarnessRule) => {
-    if (!(await guardUnsaved("保存并切换"))) return
+    if (!(await autoSave.leave())) return
     openDraft({ id: r.id, name: r.id, content: r.content, enabled: r.enabled, scope: normalizeScope(r.scope) }, false)
   }
 
   const handleSave = async () => {
     if (!draft || !draft.name.trim()) return false
-    const scope = normalizeScope(draft.scope)
-    const r = await window.electronAPI.saveHarnessRule(draft.id, draft.name.trim(), draft.content, draft.enabled, scope)
+    const saving = draft
+    const scope = normalizeScope(saving.scope)
+    const r = await window.electronAPI.saveHarnessRule(saving.id, saving.name.trim(), saving.content, saving.enabled, scope)
     if (!r.ok || !r.rule) {
       void showConfirm("保存失败", "规则 ID 已存在或无效，请换一个名称。", "知道了")
       return false
     }
     markSaved()
     reload()
-    setSelectedId(r.rule.id)
-    openDraft({ id: r.rule.id, name: r.rule.id, content: r.rule.content, enabled: r.rule.enabled, scope: normalizeScope(r.rule.scope) }, false)
+    const saved: Draft = { id: r.rule.id, name: r.rule.id, content: r.rule.content, enabled: r.rule.enabled, scope: normalizeScope(r.rule.scope) }
+    setSelectedId(saved.id)
+    setSavedSnapshot(JSON.stringify(saved))
+    setIsNew(false)
+    // 存的过程中又改了的话留着新改的（只跟上落库后的 id），否则整份换成落库后的样子
+    setDraft((cur) => (cur === saving ? saved : cur && { ...cur, id: saved.id }))
     return true
   }
 
-  /** 未保存守卫：保存并继续 / 丢弃 / 取消 */
-  const guardUnsaved = async (saveLabel: string, discardLabel = "丢弃") => {
-    if (!isDirty) return true
-    const choice = await showUnsavedChoice("未保存", "当前规则有未保存的修改，怎么办？", { save: saveLabel, discard: discardLabel })
-    if (choice === "cancel") return false
-    if (choice === "save") return handleSave()
-    return true
-  }
+  const nameProblem = draft && !draft.name.trim() ? "规则名不能为空" : null
+  const autoSave = useAutoSave({ dirty: isDirty, form: draft, isNew, problem: nameProblem, save: handleSave, confirm: showConfirm, subject: "规则" })
 
   const handleDelete = async () => {
     if (!draft?.id || isNew) return
@@ -95,14 +96,13 @@ export default function RulePanel() {
     setDraft(null)
   }
 
-  const handleCancel = async () => {
-    if (!(await guardUnsaved("保存", "放弃"))) return
-    if (isNew) { setSelectedId(null); setDraft(null) }
-    else setDraft(JSON.parse(savedSnapshot) as Draft)
+  const cancelNew = () => {
+    setSelectedId(null)
+    setDraft(null)
   }
 
   const openAdd = async () => {
-    if (!(await guardUnsaved("保存并继续"))) return
+    if (!(await autoSave.leave())) return
     // 新规则默认只对「我」生效（含以后新建的通道）；要给别人用，自己勾「其他人私聊 / 群聊」
     openDraft({ id: null, name: "", content: "", enabled: true, scope: { mode: "main" } }, true)
   }
@@ -135,7 +135,7 @@ export default function RulePanel() {
             ))}
           </div>
         </aside>
-        <div className={PANEL_MAIN}>
+        <div className={PANEL_MAIN} onBlur={autoSave.onBlur}>
           {draft ? (
             <>
               <div className={PANEL_SCROLL}>
@@ -156,11 +156,16 @@ export default function RulePanel() {
               <div className={PANEL_FOOTER}>
                 {!isNew && draft.id && <button type="button" onClick={() => void handleDelete()} className="flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs text-danger hover:bg-danger-tint/30"><Trash2 size={13} />删除</button>}
                 <div className="ml-auto flex items-center gap-2">
-                  <button onClick={() => void handleCancel()} className="rounded-md px-4 py-1.5 text-xs text-fg-3 hover:bg-raised hover:text-fg">取消</button>
-                  <button onClick={() => void handleSave()} disabled={!draft.name.trim()}
-                    className={`rounded-md px-4 py-1.5 text-xs font-medium transition disabled:opacity-40 ${justSaved ? "bg-success-solid text-white" : "bg-primary text-on-primary hover:bg-primary-hover"}`}>
-                    {justSaved ? "已保存" : "保存"}
-                  </button>
+                  {isNew ? (
+                    <>
+                      {nameProblem && <span className="min-w-0 truncate text-xs text-warning">{nameProblem}</span>}
+                      <button type="button" onClick={cancelNew} className="rounded-md px-4 py-1.5 text-xs text-fg-3 hover:bg-raised hover:text-fg">取消</button>
+                      <button type="button" onClick={() => void handleSave()} disabled={!!nameProblem}
+                        className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-on-primary transition hover:bg-primary-hover disabled:opacity-40">创建</button>
+                    </>
+                  ) : (
+                    <SaveStatus dirty={isDirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={nameProblem} onRetry={autoSave.retry} />
+                  )}
                 </div>
               </div>
             </>

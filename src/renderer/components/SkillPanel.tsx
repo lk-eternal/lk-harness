@@ -1,13 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from "react"
 import useInlineModal from "./useInlineModal"
 import { usePanelSave } from "./usePanelSave"
+import { useAutoSave } from "./useAutoSave"
 import SkillNameDialog from "./SkillNameDialog"
 import SkillEditor, { type EditMode } from "./skill/SkillEditor"
 import { SkillFilesColumn, SkillListColumn, SkillRootColumn, type RootInfo } from "./skill/SkillColumns"
 import { skillDeleteConfirm } from "./skill/skill-delete"
 import { pickInitialRoot, skillsColumns } from "./skill/skills-nav"
 import { useOpenFirstOnce } from "./panel-default"
-import { EmptyPane, dashedBtn } from "./project/project-ui"
+import { EmptyPane, SaveStatus, dashedBtn } from "./project/project-ui"
 import { ancestorExpandKeys, diskLocationOf, findEntryConflict, isSameOrInside, joinEntryPath, locationLabel, validateEntryName, validateSkillPath, type SkillEntryKind } from "./skill-entry"
 
 interface SkillFile { rootId: string; skillPath: string; name: string; content: string }
@@ -22,7 +23,7 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
  * 窗口放不下这么多列时，从最左边开始收，被收起的那一级在剩下最左一列的顶上有「返回」。
  */
 export default function SkillPanel() {
-  const { showAlert, showConfirm, showUnsavedChoice, ModalPortal } = useInlineModal()
+  const { showAlert, showConfirm, ModalPortal } = useInlineModal()
   const { justSaved, markSaved } = usePanelSave()
   const [roots, setRoots] = useState<RootInfo[]>([])
   const [rootId, setRootId] = useState<string | null>(null)
@@ -31,6 +32,8 @@ export default function SkillPanel() {
   const [skillSel, setSkillSel] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [edit, setEdit] = useState<EditMode | null>(null)
+  /** 换了编辑对象就变（编辑区重新挂载，滚动位置归零）；自己存盘改路径不算换，不然刚点进内容框就被重建掉 */
+  const [editorKey, setEditorKey] = useState(0)
   const [savedSnapshot, setSavedSnapshot] = useState("")
   const [saveError, setSaveError] = useState<string | null>(null)
   const [namePrompt, setNamePrompt] = useState<{ kind: SkillEntryKind; skillPath: string; parentPath: string } | null>(null)
@@ -104,6 +107,7 @@ export default function SkillPanel() {
     setEdit(mode)
     setSavedSnapshot(mode ? JSON.stringify(mode) : "")
     setSaveError(null)
+    setEditorKey((k) => k + 1)
   }
 
   const toggleExpand = (key: string) => {
@@ -114,18 +118,9 @@ export default function SkillPanel() {
     })
   }
 
-  /** 编辑器里有没保存的修改时问一下；返回 false 表示用户取消（或保存失败），调用方不要继续 */
-  const guardUnsaved = async (saveLabel: string): Promise<boolean> => {
-    if (!isDirty) return true
-    const choice = await showUnsavedChoice("未保存", "有未保存的修改，怎么办？", { save: saveLabel })
-    if (choice === "cancel") return false
-    if (choice === "save" && !(await handleSave())) return false
-    return true
-  }
-
   const selectRoot = async (id: string) => {
     if (id === rootId) return
-    if (!(await guardUnsaved("保存并切换"))) return
+    if (!(await autoSave.leave())) return
     setRootId(id)
     setSkillSel(null)
     setExpanded(new Set())
@@ -136,7 +131,7 @@ export default function SkillPanel() {
   const openSkill = async (skillPath: string) => {
     const s = skills?.find((x) => x.skillPath === skillPath)
     if (!s || !rootId) return
-    if (!(await guardUnsaved("保存并切换"))) return
+    if (!(await autoSave.leave())) return
     // 从磁盘现读：列表里那份可能是几分钟前读的
     const res = await window.electronAPI.readSkillFile(rootId, skillPath, "SKILL.md").catch(() => null)
     setSkillSel(skillPath)
@@ -154,20 +149,20 @@ export default function SkillPanel() {
 
   const openFile = async (relativePath: string) => {
     if (!skillSel) return
-    if (!(await guardUnsaved("保存并切换"))) return
+    if (!(await autoSave.leave())) return
     await loadFile(skillSel, relativePath)
   }
 
   const openAdd = async () => {
     if (creating) return
-    if (!(await guardUnsaved("保存并继续"))) return
+    if (!(await autoSave.leave())) return
     setSkillSel(null)
     open({ kind: "skill", skillPath: "", name: "", content: "", originalPath: null, isNew: true })
   }
 
   /** 回到「目录 + Skill 列表」那一层（窄窗口里最左的列顶上的「返回」） */
   const backToList = async () => {
-    if (!(await guardUnsaved("保存并返回"))) return
+    if (!(await autoSave.leave())) return
     setSkillSel(null)
     open(null)
   }
@@ -176,7 +171,7 @@ export default function SkillPanel() {
   const openCreate = async (kind: SkillEntryKind, parentPath: string) => {
     if (!skillSel) return
     // 新建文件后会直接在编辑器里打开，先处理掉没保存的修改；新建文件夹不动编辑器
-    if (kind === "file" && !(await guardUnsaved("保存并继续"))) return
+    if (kind === "file" && !(await autoSave.leave())) return
     setNamePrompt({ kind, skillPath: skillSel, parentPath })
   }
 
@@ -243,29 +238,35 @@ export default function SkillPanel() {
     if (at) void reveal(at.skillPath, at.relativePath)
   }
 
+  const problem = edit?.kind === "skill" && edit.name.trim() === "" ? "路径不能为空" : null
+
   const handleSave = async (): Promise<boolean> => {
-    if (!edit || !rootId) return false
+    if (!edit || !rootId || problem) return false
+    const saving = edit
     setSaveError(null)
     try {
-      if (edit.kind === "skill") {
+      if (saving.kind === "skill") {
         // 用刚从磁盘读的目录查重，不用界面上可能过期的那份：保存会直接写 SKILL.md，同名就把别人的内容盖掉了
         const fresh = await window.electronAPI.getSkillTree(rootId)
-        const checked = validateSkillPath(edit.name, fresh.map((t) => t.name), edit.originalPath)
+        const checked = validateSkillPath(saving.name, fresh.map((t) => t.name), saving.originalPath)
         if (!checked.ok) { setSaveError(checked.error); return false }
         const newPath = checked.path
-        if (edit.originalPath && edit.originalPath !== newPath) {
-          const renamed = await window.electronAPI.renameSkill(rootId, edit.originalPath, newPath)
+        if (saving.originalPath && saving.originalPath !== newPath) {
+          const renamed = await window.electronAPI.renameSkill(rootId, saving.originalPath, newPath)
           if (!renamed.ok) { setSaveError(renamed.error ?? "改路径失败"); return false }
         }
-        const written = await window.electronAPI.saveSkill(rootId, newPath, edit.content)
+        const written = await window.electronAPI.saveSkill(rootId, newPath, saving.content)
         if (!written.ok) { setSaveError(written.error ?? "保存失败"); return false }
         await reloadAll()
         setSkillSel(newPath)
-        open({ kind: "skill", skillPath: newPath, name: newPath, content: edit.content, originalPath: newPath, isNew: false })
+        const saved: EditMode = { kind: "skill", skillPath: newPath, name: newPath, content: saving.content, originalPath: newPath, isNew: false }
+        setSavedSnapshot(JSON.stringify(saved))
+        // 存的过程中又改了的话留着新改的，只跟上落库后的路径
+        setEdit((cur) => (cur === saving ? saved : cur?.kind === "skill" ? { ...cur, skillPath: newPath, originalPath: newPath, isNew: false } : cur))
       } else {
-        const written = await window.electronAPI.saveSkillFile(rootId, edit.skillPath, edit.relativePath, edit.content)
+        const written = await window.electronAPI.saveSkillFile(rootId, saving.skillPath, saving.relativePath, saving.content)
         if (!written.ok) { setSaveError(written.error ?? "保存失败"); return false }
-        setSavedSnapshot(JSON.stringify(edit))
+        setSavedSnapshot(JSON.stringify(saving))
       }
     } catch (e) {
       setSaveError(`保存失败：${messageOf(e)}`)
@@ -275,10 +276,7 @@ export default function SkillPanel() {
     return true
   }
 
-  const handleRevert = () => {
-    if (savedSnapshot) setEdit(JSON.parse(savedSnapshot) as EditMode)
-    setSaveError(null)
-  }
+  const autoSave = useAutoSave({ dirty: isDirty, form: edit, isNew: creating, problem, save: handleSave, confirm: showConfirm, subject: "Skill" })
 
   const handleDelete = async () => {
     if (!edit || !rootId) return
@@ -350,18 +348,23 @@ export default function SkillPanel() {
           />
         )}
 
-        <div className="flex min-h-0 min-w-0 flex-1 pl-4">
+        <div className="flex min-h-0 min-w-0 flex-1 pl-4" onBlur={autoSave.onBlur}>
           {edit && root ? (
             <SkillEditor
-              key={edit.kind === "skill" ? `skill:${edit.originalPath ?? "new"}` : `file:${edit.skillPath}/${edit.relativePath}`}
+              key={editorKey}
               edit={edit}
               rootLabel={root.label}
-              dirty={isDirty}
-              justSaved={justSaved && !isDirty}
               error={saveError}
+              saveArea={creating ? (
+                <>
+                  {problem && <span className="min-w-0 truncate text-xs text-warning" title={problem}>{problem}</span>}
+                  <button type="button" onClick={() => void handleSave()} disabled={!!problem}
+                    className="shrink-0 whitespace-nowrap rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-on-primary transition hover:bg-primary-hover disabled:opacity-40">创建</button>
+                </>
+              ) : (
+                <SaveStatus dirty={isDirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={problem} onRetry={autoSave.retry} />
+              )}
               onChange={setEdit}
-              onSave={() => void handleSave()}
-              onRevert={handleRevert}
               onDelete={() => void handleDelete()}
               onReveal={revealEditing}
             />

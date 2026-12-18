@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import { Trash2, Upload } from "lucide-react"
 import { ACTION_LABEL_MAX, newOpaqueId } from "../../../shared/project-template-edit"
 import { usePanelSave } from "../usePanelSave"
+import { useAutoSave } from "../useAutoSave"
 import type { Action, Group } from "./template-data"
 import {
-  EditorFrame, FieldLabel, SaveButtons, dangerBtn, ghostBtn, inputCls, linkBtn, useRegisterGuard, type RegisterGuard,
+  CreateButton, EditorFrame, FieldLabel, SaveStatus, dangerBtn, ghostBtn, inputCls, linkBtn, useRegisterGuard, type RegisterGuard,
 } from "./project-ui"
 
 /** 存进模板的快捷操作：prompt 留空表示用内置默认提示词 */
@@ -38,7 +39,10 @@ interface Props {
   onUpload?: () => Promise<void>
   /** 新建时点取消 */
   onCancelNew?: () => void
-  ui: { showAlert: (title: string, msg: string) => Promise<void> }
+  ui: {
+    showAlert: (title: string, msg: string) => Promise<void>
+    showConfirm: (title: string, msg: string, ok?: string, cancel?: string) => Promise<boolean>
+  }
   registerGuard: RegisterGuard
 }
 
@@ -49,34 +53,44 @@ export default function ActionEditor({ group, action, takenIds, canDelete, hubCo
   const [draft, setDraft] = useState<Draft>(() => draftOf(action))
   const [base, setBase] = useState(() => JSON.stringify(draftOf(action)))
   const [busy, setBusy] = useState(false)
+  /** 刚交给外面保存的那份内容的快照：保存后读回来的操作据此认出「这是我刚存的」 */
+  const submitted = useRef("")
   const defaultPrompt = (action?.defaultPrompt ?? "").trim()
 
-  // 保存后重新读回来、或别处改了这个操作：编辑区跟着换成最新的（改的是别的操作时不动）
+  // 保存后重新读回来、或别处改了这个操作：编辑区跟着换成最新的（改的是别的操作时不动）。
+  // 编辑区里是没动过的、或刚存下去的那份才换；存的过程中又敲了字就留着，下一轮自动保存会带上
   const actionKey = JSON.stringify(action ?? null)
   const lastKey = useRef(actionKey)
   useEffect(() => {
     if (lastKey.current === actionKey) return
     lastKey.current = actionKey
     const d = draftOf(action)
-    setDraft(d)
     setBase(JSON.stringify(d))
+    setDraft((cur) => {
+      const key = JSON.stringify(cur)
+      return key === base || key === submitted.current ? d : cur
+    })
   }, [actionKey, action])
 
   const dirty = JSON.stringify(draft) !== base
-  const canSave = !!draft.label.trim() && dirty
+  const problem = draft.label.trim() ? null : "按钮名称不能为空"
 
   const save = async (): Promise<boolean> => {
-    const label = draft.label.trim()
-    if (!label) return false
+    if (problem || busy) return false
+    const saving = draft
+    const prevBase = base
     const id = action?.id ?? newOpaqueId(takenIds)
-    const raw = draft.prompt.trim()
+    const raw = saving.prompt.trim()
     const prompt = raw && raw !== defaultPrompt ? raw : undefined
+    submitted.current = JSON.stringify(saving)
+    setBase(submitted.current)
     setBusy(true)
     try {
-      await onSave({ id, label, prompt }, isNew)
+      await onSave({ id, label: saving.label.trim(), prompt }, isNew)
       markSaved()
       return true
     } catch (e: unknown) {
+      setBase(prevBase)
       await ui.showAlert("保存失败", e instanceof Error ? e.message : String(e))
       return false
     } finally {
@@ -84,13 +98,15 @@ export default function ActionEditor({ group, action, takenIds, canDelete, hubCo
     }
   }
 
-  useRegisterGuard(registerGuard, dirty, save)
+  const autoSave = useAutoSave({ dirty, form: draft, isNew, problem, save, confirm: ui.showConfirm, subject: "快捷操作" })
+  useRegisterGuard(registerGuard, autoSave.leave)
 
   const usingDefault = defaultPrompt !== "" && draft.prompt.trim() === defaultPrompt
   const customized = defaultPrompt !== "" && draft.prompt.trim() !== defaultPrompt
 
   return (
     <EditorFrame
+      onBlur={autoSave.onBlur}
       header={(
         <div className="px-0.5">
           <p className="text-[11px] text-fg-muted">{group.name} ›</p>
@@ -116,10 +132,10 @@ export default function ActionEditor({ group, action, takenIds, canDelete, hubCo
           {isNew ? (
             <div className="flex items-center gap-2">
               <button type="button" onClick={onCancelNew} className={ghostBtn}>取消</button>
-              <SaveButtons dirty={dirty} canSave={canSave} justSaved={justSaved} busy={busy} saveLabel="添加" onSave={() => void save()} />
+              <CreateButton label="添加" disabled={!!problem || busy} onClick={() => void save()} />
             </div>
           ) : (
-            <SaveButtons dirty={dirty} canSave={canSave} justSaved={justSaved} busy={busy} onSave={() => void save()} onRevert={() => setDraft(draftOf(action))} />
+            <SaveStatus dirty={dirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={problem} onRetry={autoSave.retry} />
           )}
         </>
       )}

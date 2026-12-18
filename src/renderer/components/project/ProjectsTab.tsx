@@ -13,7 +13,7 @@ import TemplateInfoEditor from "./TemplateInfoEditor"
 import TemplateWorkspace, { type TemplateOps } from "./TemplateWorkspace"
 import { isNarrowLayout, landingSel, resolveSel, sameSel, selForJump, type ProjectsJump, type ProjectsSel } from "./projects-nav"
 import { toStored, type Action, type Group } from "./template-data"
-import type { RegisterGuard, UnsavedGuard } from "./project-ui"
+import type { LeaveGuard, RegisterGuard } from "./project-ui"
 
 interface Props {
   /** 从别处（比如新建项目对话框）要求直接落在某处 */
@@ -27,10 +27,10 @@ const keepIfSame = (prev: FlowHubStatus, next: FlowHubStatus): FlowHubStatus => 
 
 /**
  * 设置页「项目」标签：左边一栏放项目、项目模板和项目设置，点哪个右边出现哪个；
- * 模板再往下一级是它的快捷操作，在右边再展开一栏。各处的编辑区有没保存的修改时，切走前统一在这里问。
+ * 模板再往下一级是它的快捷操作，在右边再展开一栏。各处的编辑区改动自动保存，切走前统一在这里让它先存。
  */
 export default function ProjectsTab({ jump, onJumpConsumed }: Props) {
-  const { showAlert, showConfirm, showUnsavedChoice, ModalPortal } = useInlineModal()
+  const { showAlert, showConfirm, ModalPortal } = useInlineModal()
   const [sel, setSel] = useState<ProjectsSel>(() => (jump ? selForJump(jump.sub) : { kind: "projects-home" }))
   const [projects, setProjects] = useState<ProjectListItem[] | null>(null)
   const [groups, setGroups] = useState<Group[] | null>(null)
@@ -39,7 +39,7 @@ export default function ProjectsTab({ jump, onJumpConsumed }: Props) {
 
   const selRef = useRef(sel)
   selRef.current = sel
-  const guardRef = useRef<UnsavedGuard | null>(null)
+  const guardRef = useRef<LeaveGuard | null>(null)
   const registerGuard = useCallback<RegisterGuard>((g) => { guardRef.current = g }, [])
   const alive = useRef(true)
   const firstLoad = useRef(true)
@@ -97,17 +97,12 @@ export default function ProjectsTab({ jump, onJumpConsumed }: Props) {
     return () => ro.disconnect()
   }, [])
 
-  /** 切到别处：当前编辑区有没保存的修改就先问；用户取消、或要求保存却没保存成，就留在原地 */
+  /** 切到别处：当前编辑区有改动就先自动存；存不了的它自己会问用户要不要丢，用户选留下就不动 */
   const go = useCallback(async (next: ProjectsSel) => {
     if (sameSel(next, selRef.current)) return
-    const g = guardRef.current
-    if (g?.dirty) {
-      const choice = await showUnsavedChoice("有没保存的修改", "离开前要保存这里的修改吗？", { save: "保存并离开", discard: "放弃修改" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await g.save())) return
-    }
+    if (!(await (guardRef.current?.leave() ?? true))) return
     setSel(next)
-  }, [showUnsavedChoice])
+  }, [])
 
   // 这个标签已经挂着时（设置页是常驻的）收到的新请求，也要跳过去
   useEffect(() => {
@@ -264,6 +259,7 @@ export default function ProjectsTab({ jump, onJumpConsumed }: Props) {
             otherNames={gs.map((g) => g.name)}
             onSubmit={createTemplate}
             onCancel={() => setSel({ kind: "templates-home" })}
+            ui={ui}
             registerGuard={registerGuard}
           />
         )}

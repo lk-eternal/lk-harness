@@ -10,6 +10,8 @@ import PanelAddMenu from "./PanelAddMenu"
 import { BUILTIN_LLM_PROVIDERS, builtinProviderLabel } from "../../shared/agent-providers"
 import useInlineModal from "./useInlineModal"
 import { usePanelSave } from "./usePanelSave"
+import { useAutoSave } from "./useAutoSave"
+import { SaveStatus } from "./project/project-ui"
 import AgyFixAction from "./AgyFixAction"
 import { AGY_INSTALL_DOC_URL, type AgentCredentialCheck } from "../../shared/channel-types"
 
@@ -73,9 +75,37 @@ function emptyResource(kind: AddKind, providerId?: string): AgentResource {
   }
 }
 
+/** 「改没改」按落库后的样子比：只差首尾空格、用不到的凭据这类保存时会整理掉的，不算改动 */
 function agentDirtyKey(r: AgentResource): string {
-  const { email: _e, ...rest } = r
+  const { email: _e, ...rest } = normalizeResource(r)
   return JSON.stringify(rest)
+}
+
+/** 落库前的整理：名称、Key、地址去首尾空格，Antigravity 再按认证方式清掉用不到的凭据 */
+function normalizeResource(d: AgentResource): AgentResource {
+  return {
+    ...d,
+    name: d.name.trim(),
+    apiKey: d.apiKey?.trim(),
+    baseUrl: d.baseUrl?.trim(),
+    ...(d.type === "antigravity" ? normalizeAgyFields(d) : {}),
+  }
+}
+
+/** 这份内容存不了的原因；null = 可以存 */
+function resourceProblem(d: AgentResource): string | null {
+  if (!d.name.trim()) return "请填写名称"
+  if (d.type === "sdk" && !d.apiKey?.trim()) return "请填写 API Key"
+  if (d.type === "llm-builtin" && !d.apiKey?.trim()) return "请填写 API Key"
+  if (d.type === "antigravity") {
+    if (d.authMode === "api-key" && !d.apiKey?.trim()) return "请填写 Gemini API Key"
+    if (d.authMode === "gcp" && !d.gcpProject?.trim()) return "请填写 Google Cloud 项目 ID"
+  }
+  if (d.type === "llm-custom") {
+    if (!d.baseUrl?.trim()) return "请填写 Base URL"
+    if (!d.apiKey?.trim()) return "请填写 API Key"
+  }
+  return null
 }
 
 /**
@@ -231,7 +261,7 @@ export default function AgentPanel() {
   const [verifyResult, setVerifyResult] = useState<AgentCredentialCheck | null>(null)
   const [modelsRefreshKey, setModelsRefreshKey] = useState(0)
   const addMenuRef = useRef<HTMLDivElement>(null)
-  const { showAlert, showConfirm, showUnsavedChoice, ModalPortal } = useInlineModal()
+  const { showAlert, showConfirm, ModalPortal } = useInlineModal()
   const { justSaved, markSaved } = usePanelSave()
 
   const reload = useCallback(async () => {
@@ -269,21 +299,13 @@ export default function AgentPanel() {
 
   const selectItem = async (id: string) => {
     if (id === selectedId && draft?.id === id) return
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前有未保存的修改，怎么办？", { save: "保存并切换" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
+    if (!(await autoSave.leave())) return
     const r = resources.find((x) => x.id === id)
     if (r) openDraft(r, false)
   }
 
   const openAdd = async (kind: AddKind, providerId?: string) => {
-    if (isDirty) {
-      const choice = await showUnsavedChoice("未保存", "当前有未保存的修改，怎么办？", { save: "保存并继续" })
-      if (choice === "cancel") return
-      if (choice === "save" && !(await handleSave())) return
-    }
+    if (!(await autoSave.leave())) return
     setShowAddMenu(false)
     const sdkCount = resources.filter((r) => r.type === "sdk").length
     const r = emptyResource(kind, providerId)
@@ -336,33 +358,11 @@ export default function AgentPanel() {
     }
   }
 
-  const validateDraft = (): string | null => {
-    if (!draft) return "无内容"
-    if (!draft.name.trim()) return "请填写名称"
-    if (draft.type === "sdk" && !draft.apiKey?.trim()) return "请填写 API Key"
-    if (draft.type === "llm-builtin" && !draft.apiKey?.trim()) return "请填写 API Key"
-    if (draft.type === "antigravity") {
-      if (draft.authMode === "api-key" && !draft.apiKey?.trim()) return "请填写 Gemini API Key"
-      if (draft.authMode === "gcp" && !draft.gcpProject?.trim()) return "请填写 Google Cloud 项目 ID"
-    }
-    if (draft.type === "llm-custom") {
-      if (!draft.baseUrl?.trim()) return "请填写 Base URL"
-      if (!draft.apiKey?.trim()) return "请填写 API Key"
-    }
-    return null
-  }
+  const problem = draft ? resourceProblem(draft) : null
 
   const handleSave = async () => {
-    if (!draft) return false
-    const err = validateDraft()
-    if (err) { void showAlert("无法保存", err); return false }
-    const normalized: AgentResource = {
-      ...draft,
-      name: draft.name.trim(),
-      apiKey: draft.apiKey?.trim(),
-      baseUrl: draft.baseUrl?.trim(),
-      ...(draft.type === "antigravity" ? normalizeAgyFields(draft) : {}),
-    }
+    if (!draft || problem) return false
+    const normalized = normalizeResource(draft)
     const exists = resources.some((r) => r.id === normalized.id)
     const next = exists ? resources.map((r) => r.id === normalized.id ? normalized : r) : [...resources, normalized]
     await persistAll(next)
@@ -371,6 +371,8 @@ export default function AgentPanel() {
     markSaved()
     return true
   }
+
+  const autoSave = useAutoSave({ dirty: isDirty, form: draft, isNew, problem, save: handleSave, confirm: showConfirm, subject: "Agent" })
 
   const usedByCount = draft ? channels.filter((c) => c.agentResourceId === draft.id).length : 0
 
@@ -433,7 +435,7 @@ export default function AgentPanel() {
           </div>
         </aside>
 
-        <div className={PANEL_MAIN}>
+        <div className={PANEL_MAIN} onBlur={autoSave.onBlur}>
           {draft ? (
             <>
               <div className={PANEL_SCROLL}>
@@ -624,10 +626,15 @@ export default function AgentPanel() {
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => { setDraft(null); setSelectedId(null); setIsNew(false) }} className="rounded-md px-4 py-1.5 text-xs text-fg-3 transition hover:bg-raised hover:text-fg">取消</button>
-                  <button type="button" onClick={() => void handleSave()} className={`rounded-md px-4 py-1.5 text-xs font-medium transition disabled:opacity-40 ${justSaved ? "bg-success-solid text-white" : "bg-primary text-on-primary hover:bg-primary-hover"}`}>
-                    {justSaved ? "已保存" : "保存"}
-                  </button>
+                  {isNew ? (
+                    <>
+                      {problem && <span className="min-w-0 truncate text-xs text-warning" title={problem}>{problem}</span>}
+                      <button type="button" onClick={() => { setDraft(null); setSelectedId(null); setIsNew(false) }} className="rounded-md px-4 py-1.5 text-xs text-fg-3 transition hover:bg-raised hover:text-fg">取消</button>
+                      <button type="button" onClick={() => void handleSave()} disabled={!!problem} className="rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-on-primary transition hover:bg-primary-hover disabled:opacity-40">创建</button>
+                    </>
+                  ) : (
+                    <SaveStatus dirty={isDirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={problem} onRetry={autoSave.retry} />
+                  )}
                 </div>
               </div>
             </>

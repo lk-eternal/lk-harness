@@ -28,7 +28,10 @@ interface Props {
   ops: TemplateOps
   hubUrlReady: boolean
   hubConfigured: boolean
-  ui: { showAlert: (title: string, msg: string) => Promise<void> }
+  ui: {
+    showAlert: (title: string, msg: string) => Promise<void>
+    showConfirm: (title: string, msg: string, ok?: string, cancel?: string) => Promise<boolean>
+  }
   registerGuard: RegisterGuard
   /** 窗口窄、最左边的模板栏收起来了：给出「返回」，点了回到模板栏 */
   onBack?: () => void
@@ -124,6 +127,7 @@ export default function TemplateWorkspace({ group, leaf, groups, go, ops, hubUrl
             canDelete={groups.length > 1}
             onExport={() => void ops.exportTemplate(group.id)}
             onUpload={hubConfigured ? () => void ops.uploadTemplate(group.id) : undefined}
+            ui={ui}
             registerGuard={registerGuard}
           />
         )}

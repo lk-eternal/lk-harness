@@ -6,9 +6,10 @@ import {
   TEMPLATE_DESC_MAX, TEMPLATE_FIELDS_MAX, TEMPLATE_NAME_MAX, templateDraftProblem, type TemplateDraft,
 } from "../../../shared/project-template-edit"
 import { usePanelSave } from "../usePanelSave"
+import { useAutoSave } from "../useAutoSave"
 import type { Group } from "./template-data"
 import {
-  EditorFrame, FieldLabel, SaveButtons, Section, dangerBtn, dashedBtn, ghostBtn, inputBase, inputCls, linkBtn, useRegisterGuard,
+  CreateButton, EditorFrame, FieldLabel, SaveStatus, Section, dangerBtn, dashedBtn, ghostBtn, inputBase, inputCls, linkBtn, useRegisterGuard,
   type RegisterGuard,
 } from "./project-ui"
 
@@ -38,31 +39,38 @@ interface Props {
   canDelete?: boolean
   onExport?: () => void
   onUpload?: () => void
+  ui: { showConfirm: (title: string, msg: string, ok?: string, cancel?: string) => Promise<boolean> }
   registerGuard: RegisterGuard
 }
 
 /** 模板信息：名称、说明、接不接代码仓库（随时可改）、建项目时要填的信息。新建和编辑共用 */
-export default function TemplateInfoEditor({ mode, group, otherNames, onSubmit, onCancel, onDelete, canDelete = true, onExport, onUpload, registerGuard }: Props) {
+export default function TemplateInfoEditor({ mode, group, otherNames, onSubmit, onCancel, onDelete, canDelete = true, onExport, onUpload, ui, registerGuard }: Props) {
   const editing = mode === "edit"
   const { justSaved, markSaved } = usePanelSave()
   const [draft, setDraft] = useState<TemplateDraft>(() => draftOf(group))
   const [base, setBase] = useState(() => JSON.stringify(draftOf(group)))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  /** 刚交给外面保存的那份内容的快照：保存后读回来的模板据此认出「这是我刚存的」 */
+  const submitted = useRef("")
 
+  // 模板在别处变了（保存后读回来）：编辑区跟着换成最新的。
+  // 编辑区里是没动过的、或刚存下去的那份才换；存的过程中又敲了字就留着，下一轮自动保存会带上
   const groupKey = JSON.stringify(group ? { n: group.name, d: group.description, w: group.workspace, b: group.branchMode, f: group.fields } : null)
   const lastKey = useRef(groupKey)
   useEffect(() => {
     if (lastKey.current === groupKey) return
     lastKey.current = groupKey
     const d = draftOf(group)
-    setDraft(d)
     setBase(JSON.stringify(d))
+    setDraft((cur) => {
+      const key = JSON.stringify(cur)
+      return key === base || key === submitted.current ? d : cur
+    })
   }, [groupKey, group])
 
   const dirty = JSON.stringify(draft) !== base
   const problem = templateDraftProblem(draft, otherNames)
-  const canSave = !problem && (editing ? dirty : true)
 
   const setField = (i: number, patch: Partial<ProjectFieldDef>) =>
     setDraft((d) => ({ ...d, fields: d.fields.map((f, j) => (j === i ? { ...f, ...patch } : f)) }))
@@ -77,13 +85,18 @@ export default function TemplateInfoEditor({ mode, group, otherNames, onSubmit, 
 
   const save = async (): Promise<boolean> => {
     if (problem || busy) return false
+    const saving = draft
+    const prevBase = base
+    submitted.current = JSON.stringify(saving)
+    setBase(submitted.current)
     setBusy(true)
     setError("")
     try {
-      await onSubmit(draft)
+      await onSubmit(saving)
       markSaved()
       return true
     } catch (e: unknown) {
+      setBase(prevBase)
       setError(e instanceof Error ? e.message : String(e))
       return false
     } finally {
@@ -91,11 +104,13 @@ export default function TemplateInfoEditor({ mode, group, otherNames, onSubmit, 
     }
   }
 
-  // 新建时填了东西还没创建也算「没保存」：切走前问一下
-  useRegisterGuard(registerGuard, dirty, save)
+  const autoSave = useAutoSave({ dirty, form: draft, isNew: !editing, problem, save, confirm: ui.showConfirm, subject: "模板" })
+  // 新建时填了东西还没创建，切走前要问一下；编辑时先自动存
+  useRegisterGuard(registerGuard, autoSave.leave)
 
   return (
     <EditorFrame
+      onBlur={autoSave.onBlur}
       header={(
         <div className="px-0.5">
           <h3 className="text-sm font-medium text-fg-2">{editing ? "模板信息" : "新建项目模板"}</h3>
@@ -116,14 +131,14 @@ export default function TemplateInfoEditor({ mode, group, otherNames, onSubmit, 
             )}
             {editing && onExport && <button type="button" onClick={onExport} className={linkBtn}><Download size={13} />导出文件</button>}
             {editing && onUpload && <button type="button" onClick={onUpload} className={linkBtn}><Upload size={13} />上传到共享空间</button>}
-            <p role="alert" className={`min-w-0 truncate pl-1 text-xs ${error ? "text-danger" : "text-fg-muted"}`}>{error || (draft.name.trim() && dirty ? problem : "")}</p>
+            <p role="alert" className={`min-w-0 truncate pl-1 text-xs ${error ? "text-danger" : "text-fg-muted"}`}>{error || (!editing && draft.name.trim() && dirty ? problem : "")}</p>
           </div>
           {editing ? (
-            <SaveButtons dirty={dirty} canSave={canSave} justSaved={justSaved} busy={busy} onSave={() => void save()} onRevert={() => setDraft(draftOf(group))} />
+            <SaveStatus dirty={dirty} saving={autoSave.saving} failed={autoSave.failed} justSaved={justSaved} hint={problem} onRetry={autoSave.retry} />
           ) : (
             <div className="flex items-center gap-2">
               <button type="button" onClick={onCancel} disabled={busy} className={ghostBtn}>取消</button>
-              <SaveButtons dirty={dirty} canSave={canSave} justSaved={false} busy={busy} saveLabel="创建" onSave={() => void save()} />
+              <CreateButton disabled={!!problem || busy} onClick={() => void save()} />
             </div>
           )}
         </>
