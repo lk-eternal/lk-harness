@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { ArrowDown, Loader2, MessageCircle } from "lucide-react"
 import { isUndeliveredQuestion, streamEntries, type AppChatItem } from "../../../shared/app-chat-types"
 import { useKeepScrollOnPrepend } from "../../hooks/useKeepScrollOnPrepend"
 import { useStickToBottom } from "../../hooks/useStickToBottom"
 import AssistantTurn from "./AssistantTurn"
+import { popupMenu } from "../../popup-menu"
 import ChatSearch from "./ChatSearch"
 import { FileCard, LocalImage, NoticePill, QuestionRecord, QuestionRecordBubble, UserBubble } from "./ItemViews"
 import { scrollToItem } from "./item-jump"
 import Markdown from "./Markdown"
+import { buildMessageMenu, itemCopyText } from "./message-menu"
+import { entryItemId, httpLinkAt, isEditableTarget, selectionAt } from "./message-menu-dom"
 import StickyUserMessage from "./StickyUserMessage"
 
 interface Props {
@@ -28,9 +31,13 @@ interface Props {
   search?: {
     open: boolean
     focusTick: number
+    /** 从右键菜单「在本会话中搜索」打开时带进来的搜索词；Ctrl+F 打开没有 */
+    prefill?: string
     sessionKey: string
     onClose: () => void
     onLoadUntil: (itemId: string) => Promise<boolean>
+    /** 右键菜单「在本会话中搜索」：打开（或重新聚焦）搜索条并填上这个词 */
+    onSearchText: (text: string) => void
   }
 }
 
@@ -144,10 +151,29 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
     return it && !isUndeliveredQuestion(it) && <div data-item-id={id} className="flex flex-col">{renderItem(it, onCommand, renderInline, revealAt(id))}</div>
   }
 
+  /**
+   * 右键：选中了文字 → 复制 / 在本会话中搜索；点在链接上 → 打开 / 复制地址；消息有文字 → 复制整条消息。
+   * 图片自己有菜单（它先 preventDefault，这里就不再弹）；输入框和什么都没有的地方交给原生菜单
+   */
+  const openContextMenu = (e: MouseEvent<HTMLElement>) => {
+    const target = e.target
+    if (e.defaultPrevented || !(target instanceof Element) || isEditableTarget(target)) return
+    const id = entryItemId(target)
+    const item = id ? itemById.get(id) : undefined
+    const items = buildMessageMenu(
+      { selection: selectionAt(target), linkUrl: httpLinkAt(target), messageText: item ? itemCopyText(item) : "" },
+      // 链接交给主进程的「新窗口」处理：和点链接一样走系统浏览器
+      { searchText: search?.onSearchText, openLink: (url) => { window.open(url, "_blank", "noopener,noreferrer") } },
+    )
+    if (items.length === 0) return
+    e.preventDefault()
+    void popupMenu(items)
+  }
+
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={scrollRef} className="h-full overflow-y-auto px-6 py-4">
-        <div ref={contentRef} className="mx-auto flex min-h-full max-w-3xl flex-col gap-4">
+        <div ref={contentRef} onContextMenu={openContextMenu} className="mx-auto flex min-h-full max-w-3xl flex-col gap-4">
           {loading && items.length === 0 && <p className="text-center text-xs text-fg-faint">加载中…</p>}
           {!loading && items.length === 0 && <EmptyChat workspaceName={workspaceName} projectName={projectName} />}
           {hasMore && items.length > 0 && (
@@ -172,7 +198,7 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
         </div>
       </div>
       <StickyUserMessage scrollRef={scrollRef} items={items} onBeforeJump={() => { stickRef.current = false }} suppressed={search?.open} />
-      {search?.open && <ChatSearch sessionKey={search.sessionKey} focusTick={search.focusTick} onLocate={locate} onClose={search.onClose} />}
+      {search?.open && <ChatSearch sessionKey={search.sessionKey} focusTick={search.focusTick} prefill={search.prefill} onLocate={locate} onClose={search.onClose} />}
       {!atBottom && (
         <button
           type="button"

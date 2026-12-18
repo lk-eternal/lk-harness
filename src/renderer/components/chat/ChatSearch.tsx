@@ -21,6 +21,8 @@ interface Props {
   sessionKey: string
   /** 加一就重新聚焦输入框并全选（已经开着时再按一次 Ctrl+F） */
   focusTick: number
+  /** 打开时（每次 focusTick 变）就填进输入框的搜索词；不给就保持输入框现有的内容 */
+  prefill?: string
   /** 定位到这条记录；记录已经不在了、没能定位返回 false */
   onLocate: (id: string) => Promise<boolean>
   onClose: () => void
@@ -31,16 +33,18 @@ interface Props {
  * 定位之后结果列表收起、只留这一条搜索条，上下按钮（和 Enter）在命中之间逐条切换。
  * 搜的是完整历史（在 daemon 里搜），不只是界面上已经加载的那一页。
  */
-export default function ChatSearch({ sessionKey, focusTick, onLocate, onClose }: Props) {
+export default function ChatSearch({ sessionKey, focusTick, prefill, onLocate, onClose }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const activeRowRef = useRef<HTMLButtonElement>(null)
-  const [query, setQuery] = useState("")
+  const [query, setQuery] = useState(prefill ?? "")
   const [found, setFound] = useState<Found | null>(null)
   const [error, setError] = useState("")
   const [active, setActive] = useState(0)
   const [listOpen, setListOpen] = useState(false)
 
   useEffect(() => {
+    // 已经开着时从右键菜单再搜另一个词：换成新词（首次打开时 useState 已经填好，这里是同一个值）
+    if (prefill !== undefined) setQuery(prefill)
     inputRef.current?.focus()
     inputRef.current?.select()
   }, [focusTick])

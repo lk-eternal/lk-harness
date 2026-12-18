@@ -1,5 +1,28 @@
 import type { MenuItemConstructorOptions } from "electron"
+import type { PopupMenuEntry } from "../src/shared/popup-menu"
 import { isHttpUrl } from "../src/shared/preview-url"
+
+/**
+ * 把界面描述的菜单（见 shared/popup-menu）变成 Electron 的菜单模板：
+ * 点了某项，带 copyText 的先写剪贴板，再用它的 id 调 pick
+ */
+export function popupMenuTemplate(
+  entries: PopupMenuEntry[],
+  pick: (id: string) => void,
+  writeClipboard: (text: string) => void,
+): MenuItemConstructorOptions[] {
+  return entries.map((e): MenuItemConstructorOptions => {
+    if (e.type === "separator") return { type: "separator" }
+    return {
+      label: e.label,
+      enabled: e.enabled !== false,
+      click: () => {
+        if (e.copyText !== undefined) writeClipboard(e.copyText)
+        pick(e.id)
+      },
+    }
+  })
+}
 
 /** 右键位置的信息：只取要用到的几项（electron 的 ContextMenuParams 的子集，测试里可以直接构造） */
 export interface ContextMenuTarget {

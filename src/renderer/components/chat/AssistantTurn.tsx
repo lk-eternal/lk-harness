@@ -1,6 +1,6 @@
 import { Fragment, useState, type ReactNode } from "react"
 import { Brain, Check, ChevronDown, ChevronRight, Circle, Layers, Loader2, Wrench, XCircle } from "lucide-react"
-import type { AppChatAssistantItem, AppChatSegment, AppChatTool } from "../../../shared/app-chat-types"
+import { assistantReplyText, type AppChatAssistantItem, type AppChatSegment, type AppChatTool } from "../../../shared/app-chat-types"
 import { buildTurnFooter, type TurnFooterPart, type TurnFooterStatus } from "../../../shared/turn-footer"
 import { formatFoldCounts } from "../../../shared/turn-fold"
 import { MessageTime } from "./ItemViews"
@@ -197,7 +197,7 @@ export function AssistantTurnView({ item, typing, renderInline }: { item: AppCha
   const last = lastStreamedIndex(segments)
   const lastThinking = lastIndexOfType(segments, "thinking")
   const lastTools = lastIndexOfType(segments, "tools")
-  const replyText = segments.flatMap((s) => (s.type === "reply" ? [s.text] : [])).join("\n\n")
+  const replyText = assistantReplyText(segments)
   const renderSegment = (seg: AppChatSegment, i: number): ReactNode => {
     const live = !item.finished && i === last
     switch (seg.type) {

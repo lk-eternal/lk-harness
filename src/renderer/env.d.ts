@@ -24,6 +24,7 @@ import type {
   AppChatSendPayload as AppChatSendPayloadType,
 } from "../shared/app-chat-types"
 import type { HistoryQuery as HistoryQueryType } from "../shared/app-chat-history-page"
+import type { PopupMenuEntry as PopupMenuEntryType } from "../shared/popup-menu"
 import type { PinPlacement as PinPlacementType } from "../shared/app-chat-pins"
 import type {
   GroupStatePatch as GroupStatePatchType,
@@ -274,6 +275,8 @@ declare global {
     appChatSaveImageAs(file: string): Promise<{ ok: boolean; canceled?: boolean; error?: string }>
     appChatOpenFile(file: string): Promise<{ ok: boolean; error?: string }>
     appChatShowInFolder(file: string): Promise<{ ok: boolean; error?: string }>
+    /** 在鼠标位置弹一个原生右键菜单；返回点中的项的 id，点了菜单外面 / 按 Esc 返回 null */
+    popupMenu(entries: PopupMenuEntryType[]): Promise<string | null>
     /** 校验这个文件能给这个会话看（会话记录里出现过，或在工作目录内）后登记预览令牌 */
     previewFileOpen(sessionKey: string, file: string): Promise<PreviewOpenResultType>
     previewFileText(token: string): Promise<PreviewTextResultType>

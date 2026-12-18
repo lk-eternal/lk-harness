@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron"
 import type { AgentCredentialCheck, AgentResource, MessageChannel, ChannelStatusInfo } from "../src/shared/channel-types"
 import type { AppChatEvent, AppChatResult, AppChatSendPayload } from "../src/shared/app-chat-types"
 import type { HistoryQuery } from "../src/shared/app-chat-history-page"
+import type { PopupMenuEntry } from "../src/shared/popup-menu"
 import type { PinPlacement } from "../src/shared/app-chat-pins"
 import type { GroupStatePatch, SessionGroupStates, SessionListGroupId } from "../src/shared/session-groups"
 import type { BranchListResult, BranchSwitchResult, BranchTarget } from "../src/shared/git-branch"
@@ -202,6 +203,8 @@ const api = {
   appChatSaveImageAs: (file: string): Promise<{ ok: boolean; canceled?: boolean; error?: string }> => ipcRenderer.invoke("app-chat:save-image-as", file),
   appChatOpenFile: (file: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("app-chat:open-file", file),
   appChatShowInFolder: (file: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke("app-chat:show-in-folder", file),
+  /** 在鼠标位置弹一个原生右键菜单；返回点中的项的 id，点了菜单外面 / 按 Esc 返回 null */
+  popupMenu: (entries: PopupMenuEntry[]): Promise<string | null> => ipcRenderer.invoke("ui:popup-menu", entries),
   previewFileOpen: (sessionKey: string, file: string): Promise<PreviewOpenResult> => ipcRenderer.invoke("preview:file-open", sessionKey, file),
   previewFileText: (token: string): Promise<PreviewTextResult> => ipcRenderer.invoke("preview:file-text", token),
   previewFileBytes: (token: string): Promise<PreviewBytesResult> => ipcRenderer.invoke("preview:file-bytes", token),

@@ -289,12 +289,15 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
   // 搜索条开在哪个会话上：切到别的会话它就自然不在了，不用另外去关
   const [searchSession, setSearchSession] = useState<string | null>(null)
   const [searchFocusTick, setSearchFocusTick] = useState(0)
+  /** 右键「在本会话中搜索」带来的搜索词；Ctrl+F 和点搜索按钮打开时没有 */
+  const [searchPrefill, setSearchPrefill] = useState<string | undefined>()
   const searchOpen = !!selected && searchSession === selected
-  const openSearch = () => {
+  const openSearch = (text?: string) => {
     setSearchSession(selected)
+    setSearchPrefill(text)
     setSearchFocusTick((n) => n + 1)
   }
-  useFindShortcut(active && !!selected, openSearch)
+  useFindShortcut(active && !!selected, () => openSearch())
   /** 排队中的消息（Agent 还没收到）只在输入框上方的暂存区出现，投递后才进聊天流 */
   const items = useMemo(() => chatStreamItems(allItems), [allItems])
   const queuedItems = useMemo(() => allItems.filter(isQueuedUserItem), [allItems])
@@ -839,7 +842,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                   </div>
                 </div>
 
-                <ChatItemList key={selected} items={items} loading={loading} hasMore={hasMore} loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} busy={busy} workspaceName={dirName(workspaceDir)} projectName={projectId ? tab.label : undefined} onCommand={(c) => void send(c)} search={{ open: searchOpen, focusTick: searchFocusTick, sessionKey: selected, onClose: () => setSearchSession(null), onLoadUntil: loadUntil }} />
+                <ChatItemList key={selected} items={items} loading={loading} hasMore={hasMore} loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} busy={busy} workspaceName={dirName(workspaceDir)} projectName={projectId ? tab.label : undefined} onCommand={(c) => void send(c)} search={{ open: searchOpen, focusTick: searchFocusTick, prefill: searchPrefill, sessionKey: selected, onClose: () => setSearchSession(null), onLoadUntil: loadUntil, onSearchText: openSearch }} />
                 {(actionError || historyError) && <p className="shrink-0 px-6 pb-1 text-center text-xs text-danger">{actionError || historyError}</p>}
                 <Composer
                   draftKey={composerDraftKey(selected)}

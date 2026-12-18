@@ -151,6 +151,11 @@ export function inlinedItemIds(items: readonly AppChatItem[]): Set<string> {
   return ids;
 }
 
+/** 一个回合里 AI 的回复文字（不含思考、工具）：各段回复之间空一行。「复制回复」和右键「复制整条消息」都用它 */
+export function assistantReplyText(segments: readonly AppChatSegment[]): string {
+  return segments.flatMap((s) => (s.type === "reply" ? [s.text] : [])).join("\n\n");
+}
+
 /** 聊天流里的一个位置：一条记录，或同一轮问的几道相邻的问题（答案晚到时整组一起落在流末尾，见 AppChannel.relocateToEnd） */
 export type AppChatStreamEntry =
   | { kind: "item"; item: AppChatItem }

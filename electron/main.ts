@@ -63,6 +63,7 @@ import { initAppChatNotify } from "./app-chat-notify"
 import { initFilePreview, registerPreviewScheme } from "./file-preview"
 import { initPreviewBrowser } from "./preview-browser"
 import { installWindowContextMenu } from "./window-context-menu"
+import { initPopupMenu } from "./popup-menu"
 import { initMobileServer, stopMobileServer } from "./mobile-server"
 import { broadcastLog, broadcastLogFileOnly } from "./ui-logger"
 import { installHttp2Diag } from "./net-diag"
@@ -576,6 +577,7 @@ app.whenReady().then(() => {
   initAppChatNotify()
   initFilePreview()
   initPreviewBrowser()
+  initPopupMenu()
   initMobileServer()
 })
 

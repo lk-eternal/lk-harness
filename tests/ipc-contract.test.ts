@@ -67,6 +67,18 @@ describe("IPC 接线", () => {
     expect([...block.matchAll(/ipcRenderer\.invoke\("([^"]+)"/g)].map((m) => m[1])).toEqual(["scheduled-tasks:get-runs"])
   })
 
+  it("右键菜单：popupMenu 在 preload / 主进程 / 界面类型里都有，调的是 ui:popup-menu", () => {
+    const envDts = read("src/renderer/env.d.ts")
+    expect(envDts, "env.d.ts 缺 popupMenu").toMatch(/\bpopupMenu\(/)
+    expect(handled.has("ui:popup-menu"), "主进程没注册 ui:popup-menu").toBe(true)
+    const start = preload.indexOf("\n  popupMenu: ")
+    expect(start, "preload 缺 popupMenu").toBeGreaterThan(-1)
+    const rest = preload.slice(start + 1)
+    const next = rest.slice(1).search(/\n  \w+: /)
+    const block = next < 0 ? rest : rest.slice(0, next + 1)
+    expect([...block.matchAll(/ipcRenderer\.invoke\("([^"]+)"/g)].map((m) => m[1])).toEqual(["ui:popup-menu"])
+  })
+
   it("会话管理页的 9 个通道：preload 和主进程一一对应", () => {
     const pre = invoked.filter((c) => c.startsWith("session-manager:")).sort()
     const main = [...handled].filter((c) => c.startsWith("session-manager:")).sort()
