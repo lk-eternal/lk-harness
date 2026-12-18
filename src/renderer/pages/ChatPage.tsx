@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react"
 import { Archive, ArchiveRestore, Check, FolderKanban, Loader2, MessageCircle, MoreHorizontal, PanelLeft, PanelRight, Pin, PinOff, Plus, Search, Smartphone, Trash2 } from "lucide-react"
 import TitleBar from "../components/TitleBar"
 import TitleBrand from "../components/TitleBrand"
@@ -35,6 +35,8 @@ import { pinMoveOf, usePinnedSessions } from "../components/chat/pinned-sessions
 import SortableList from "../components/SortableList"
 import { useSessionGroupControl, useSessionGroupStates } from "../components/chat/session-groups-state"
 import { renderSessionGroup } from "../components/chat/SessionGroupSection"
+import { buildSessionRowMenu } from "../components/chat/session-row-menu"
+import { popupMenu } from "../popup-menu"
 import useOutsideClose from "../hooks/useOutsideClose"
 import { useFindShortcut } from "../hooks/useFindShortcut"
 import { appChatSessionDir, appChatSessionId, appChatSessionName, canRebindSessionDir, chatDirOptions, chatStreamItems, isQueuedUserItem, planDirChoice, sameChatDir, visibleChatTabs } from "../../shared/app-chat-types"
@@ -362,13 +364,19 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     window.setTimeout(() => { void refresh(); void refreshUsage() }, 600)
   }
 
-  const clearSession = async () => {
-    setMoreMenuOpen(false)
-    if (!selected || !tab) return
-    if (!await showConfirm("清空本会话记录", `确定清空「${sessionName(tab)}」在应用内的对话记录吗？\n只删除本页记录（会话名随之重置），Agent 的会话上下文不受影响。`, "清空")) return
-    const r = await window.electronAPI.appChatClear({ sessionKey: selected })
+  /** 清空一个会话的对话记录：标题栏「更多」里清空当前会话、会话栏右键清空任一会话，共用这一条 */
+  const clearSession = async (t: ChatTab) => {
+    if (!await showConfirm("清空本会话记录", `确定清空「${sessionName(t)}」在应用内的对话记录吗？\n只删除本页记录（会话名随之重置），Agent 的会话上下文不受影响。`, "清空")) return
+    const r = await window.electronAPI.appChatClear({ sessionKey: t.sessionKey })
     if (!r.ok) setActionError(r.error ?? "清空失败")
     void refreshUsage()
+  }
+
+  /** 会话栏右键「重命名」：切到这个会话，标题进入编辑状态；改名走标题栏同一条路（renameSession） */
+  const [renameFor, setRenameFor] = useState<string | null>(null)
+  const startRename = (t: ChatTab) => {
+    setSelected(t.sessionKey)
+    setRenameFor(t.sessionKey)
   }
 
   const renameSession = async (name: string) => {
@@ -458,11 +466,14 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     return sendNowOutcome(r)
   }
 
-  /** 停止并清空本会话排队消息，等价于 /x -c */
+  /** 停止并清空这个会话排队的消息，等价于 /x -c；输入框的停止按钮和会话栏右键「停止」共用 */
+  const stopSessionByKey = async (sessionKey: string) => {
+    await window.electronAPI.stopSessionAgent(sessionKey, true)
+    void refresh()
+  }
   const stop = async () => {
     if (!selected) return
-    await window.electronAPI.stopSessionAgent(selected, true)
-    void refresh()
+    await stopSessionByKey(selected)
   }
 
   const switchModel = async (m: ModelChoice) => {
@@ -628,6 +639,33 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
   /** 已归档的项目会话：不跟着各通道排，收在整个列表最下面一个分类里；一个都没有就不出现这一类 */
   const archivedTabs = views.flatMap((v) => splitGroups(v.tabs).archived)
 
+  /** 会话栏一行上右键（原生菜单）：置顶 / 重命名 / 归档 / 停止 / 清空记录 / 复制会话名 / 打开目录 / 删除；各项都复用行上图标按钮和标题栏原有的处理 */
+  const openRowMenu = (e: MouseEvent<HTMLElement>, t: ChatTab) => {
+    e.preventDefault()
+    void popupMenu(buildSessionRowMenu(
+      {
+        name: sessionName(t),
+        pinned: pins.isPinned(t.sessionKey),
+        isProject: t.kind === "project",
+        archived: !!t.archived,
+        working: sessionStatus(t.sessionKey, t.running) === "working",
+        dir: dirOf(t),
+        deletable: !!t.removable,
+      },
+      {
+        togglePin: () => pins.toggle(t.sessionKey),
+        rename: () => startRename(t),
+        toggleArchive: () => void toggleArchive(t),
+        stop: () => void stopSessionByKey(t.sessionKey),
+        clear: () => void clearSession(t),
+        openDir: (dir) => void window.electronAPI.appChatShowInFolder(dir).then((r) => {
+          if (!r.ok) setActionError("目录不存在，可能已被移动或删除")
+        }),
+        remove: () => void (t.kind === "project" ? deleteProjectRow(t) : deleteSession(t)),
+      },
+    ))
+  }
+
   /** handle：置顶的行才有（SortableList 给的拖动手柄）；鼠标移到这一行上，手柄顶替行首的图标 */
   const renderRow = (t: ChatTab, handle?: { grip: ReactNode; isDragging: boolean }) => {
     const on = sameChatSession(t.sessionKey, selected)
@@ -643,6 +681,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     return (
       <div
         key={t.sessionKey}
+        onContextMenu={(e) => openRowMenu(e, t)}
         className={`group/row relative ${t.archived ? "opacity-70 transition hover:opacity-100" : ""}`}
       >
         <button
@@ -801,6 +840,8 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                     <SessionTitle
                       key={selected}
                       name={sessionName(tab)}
+                      autoEdit={renameFor !== null && sameChatSession(renameFor, selected)}
+                      onEditStarted={() => setRenameFor(null)}
                       onRename={(name) => void renameSession(name)}
                       // 项目会话的名字就是项目名：不能留空，上限和建项一样
                       maxLength={tab.kind === "project" ? PROJECT_NAME_MAX : undefined}
@@ -836,7 +877,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                         ))}
                         <p className="px-3 pb-1 text-[10px] leading-snug text-fg-faint">按住 Ctrl 点击则用另一个</p>
                         <div className="my-1 border-t border-line-subtle" />
-                        <button type="button" onClick={() => void clearSession()} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-danger hover:bg-surface"><Trash2 size={12} />清空本会话记录</button>
+                        <button type="button" onClick={() => { setMoreMenuOpen(false); void clearSession(tab) }} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-danger hover:bg-surface"><Trash2 size={12} />清空本会话记录</button>
                       </div>
                     )}
                   </div>
