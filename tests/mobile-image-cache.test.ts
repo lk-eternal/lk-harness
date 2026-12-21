@@ -58,6 +58,25 @@ describe("手机端图片缓存：刚发出去的图手机上本来就有", () =
     expect(other).not.toHaveBeenCalled()
   })
 
+  it("缩略图和原图分开存、分开请求：URL 带 w，互不命中", async () => {
+    const seen: string[] = []
+    const fn = vi.fn(async (url: unknown) => {
+      const u = String(url)
+      seen.push(u)
+      const dataUrl = u.includes("w=640") ? "data:image/jpeg;base64,THUMB" : "data:image/png;base64,FULL"
+      return new Response(JSON.stringify({ ok: true, dataUrl }), { status: 200, headers: { "content-type": "application/json" } })
+    })
+    vi.stubGlobal("fetch", fn)
+    expect(await fetchMobileImageDataUrl(BASE, TOKEN, "/s/e.png", "sess", { maxWidth: 640 })).toBe("data:image/jpeg;base64,THUMB")
+    expect(seen[0]).toContain("w=640")
+    expect(peekMobileImageDataUrl(BASE, "/s/e.png")).toBeUndefined()
+    expect(peekMobileImageDataUrl(BASE, "/s/e.png", 640)).toBe("data:image/jpeg;base64,THUMB")
+    expect(await fetchMobileImageDataUrl(BASE, TOKEN, "/s/e.png", "sess")).toBe("data:image/png;base64,FULL")
+    expect(fn).toHaveBeenCalledTimes(2)
+    expect(await fetchMobileImageDataUrl(BASE, TOKEN, "/s/e.png", "sess", { maxWidth: 640 })).toBe("data:image/jpeg;base64,THUMB")
+    expect(fn).toHaveBeenCalledTimes(2)
+  })
+
   it("最多留 36 张，超出时淘汰最早的", () => {
     for (let i = 0; i < 37; i++) cacheMobileImageDataUrl(BASE, `/s/cap-${i}.png`, `data:image/png;base64,${i}`)
     expect(peekMobileImageDataUrl(BASE, "/s/cap-0.png")).toBeUndefined()

@@ -433,7 +433,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       sendJson(res, 403, { ok: false, error: "无权访问该图片" })
       return
     }
-    sendJson(res, 200, await readAppChatImage(filePath))
+    // w：缩略图宽度（只给气泡用，点开看原图仍走不带 w 的请求）；越界当没传
+    const w = Number(url.searchParams.get("w"))
+    const maxWidth = Number.isFinite(w) && w >= 16 && w <= 2048 ? Math.round(w) : undefined
+    sendJson(res, 200, await readAppChatImage(filePath, maxWidth ? { maxWidth } : undefined))
     return
   }
 

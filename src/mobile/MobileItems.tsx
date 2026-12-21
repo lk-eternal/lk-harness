@@ -15,6 +15,9 @@ import { followBottomAfterScroll } from "./follow-bottom"
 import { MobilePreviewProvider } from "./MobilePreview"
 import { useFileDownload } from "./use-file-download"
 
+/** 气泡缩略图宽度：盖住最大的一路显示（AI 图最高 288px 的框），高密度屏也够清楚 */
+const MOBILE_THUMB_WIDTH = 640
+
 /** compact：小缩略图（暂存区那种），失败占位只留图标，字放不下 */
 export function MobileRemoteImage({
   baseUrl,
@@ -31,7 +34,9 @@ export function MobileRemoteImage({
   className?: string
   compact?: boolean
 }) {
-  const [url, setUrl] = useState<string | null>(() => peekMobileImageDataUrl(baseUrl, path) ?? null)
+  // 气泡只用缩略图（原图几 MB 走移动网络先转很久圈）；点开查看器才取原图
+  const [url, setUrl] = useState<string | null>(() => peekMobileImageDataUrl(baseUrl, path) ?? peekMobileImageDataUrl(baseUrl, path, MOBILE_THUMB_WIDTH) ?? null)
+  const [fullUrl, setFullUrl] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [zoom, setZoom] = useState(false)
   useBackToClose(zoom, () => setZoom(false))
@@ -45,7 +50,7 @@ export function MobileRemoteImage({
       setFailed(false)
       setUrl(dataUrl)
     })
-    void fetchMobileImageDataUrl(baseUrl, token, path, sessionKey).then((dataUrl) => {
+    void fetchMobileImageDataUrl(baseUrl, token, path, sessionKey, { maxWidth: MOBILE_THUMB_WIDTH }).then((dataUrl) => {
       if (cancelled) return
       if (!dataUrl) {
         setFailed(true)
@@ -58,6 +63,16 @@ export function MobileRemoteImage({
       stopWatching()
     }
   }, [baseUrl, token, path, sessionKey])
+
+  // 查看器要原图：打开时再取（刚发出去的图在缓存里有原图，命中即返回）
+  useEffect(() => {
+    if (!zoom) return
+    let cancelled = false
+    void fetchMobileImageDataUrl(baseUrl, token, path, sessionKey).then((dataUrl) => {
+      if (!cancelled && dataUrl) setFullUrl(dataUrl)
+    })
+    return () => { cancelled = true }
+  }, [zoom, baseUrl, token, path, sessionKey])
 
   if (failed) {
     return (
@@ -82,7 +97,7 @@ export function MobileRemoteImage({
         onClick={() => setZoom(true)}
         className={`cursor-zoom-in rounded-xl border border-line-subtle object-cover ${className}`}
       />
-      {zoom && <ImageLightbox src={url} onClose={() => setZoom(false)} />}
+      {zoom && <ImageLightbox src={fullUrl ?? url} onClose={() => setZoom(false)} />}
     </>
   )
 }

@@ -570,7 +570,9 @@ export async function uploadMobileImage(
 const imageDataCache = new Map<string, string>()
 const imageCacheWatchers = new Map<string, Set<(dataUrl: string) => void>>()
 
-const imageCacheKey = (baseUrl: string, filePath: string): string => `${baseUrl}|${filePath}`
+/** maxWidth 给了就是缩略图一份，和原图分开存：气泡用小图、点开用原图，互不覆盖 */
+const imageCacheKey = (baseUrl: string, filePath: string, maxWidth?: number): string =>
+  maxWidth ? `${baseUrl}|${filePath}#w${maxWidth}` : `${baseUrl}|${filePath}`
 
 function storeImageData(key: string, dataUrl: string): void {
   if (imageDataCache.size >= 36) {
@@ -580,9 +582,9 @@ function storeImageData(key: string, dataUrl: string): void {
   imageDataCache.set(key, dataUrl)
 }
 
-/** 缓存里已有的图，没有返回 undefined */
-export function peekMobileImageDataUrl(baseUrl: string, filePath: string): string | undefined {
-  return imageDataCache.get(imageCacheKey(baseUrl, filePath))
+/** 缓存里已有的图，没有返回 undefined；maxWidth 给了看缩略图那份 */
+export function peekMobileImageDataUrl(baseUrl: string, filePath: string, maxWidth?: number): string | undefined {
+  return imageDataCache.get(imageCacheKey(baseUrl, filePath, maxWidth))
 }
 
 /** 把手机上已有的图登记成这个路径的图（刚发出去的图）：气泡直接用它，不再向电脑端下载；正在等这张图的气泡也会换上 */
@@ -604,12 +606,12 @@ export function watchMobileImageDataUrl(baseUrl: string, filePath: string, watch
   }
 }
 
-export async function fetchMobileImageDataUrl(baseUrl: string, token: string, filePath: string, sessionKey?: string): Promise<string | null> {
-  const cacheKey = imageCacheKey(baseUrl, filePath)
+export async function fetchMobileImageDataUrl(baseUrl: string, token: string, filePath: string, sessionKey?: string, opts?: { maxWidth?: number }): Promise<string | null> {
+  const cacheKey = imageCacheKey(baseUrl, filePath, opts?.maxWidth)
   const cached = imageDataCache.get(cacheKey)
   if (cached) return cached
   try {
-    const q = new URLSearchParams({ path: filePath, ...(sessionKey ? { sessionKey } : {}) })
+    const q = new URLSearchParams({ path: filePath, ...(sessionKey ? { sessionKey } : {}), ...(opts?.maxWidth ? { w: String(opts.maxWidth) } : {}) })
     const res = await callApi<{ ok: boolean; dataUrl?: string }>(baseUrl, token, `/api/mobile/image?${q.toString()}`, undefined, "GET")
     if (res.ok && res.dataUrl) {
       storeImageData(cacheKey, res.dataUrl)

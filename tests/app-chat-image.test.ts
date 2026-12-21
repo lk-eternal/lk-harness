@@ -76,4 +76,11 @@ describe("readAppChatImage", () => {
     const r = await readAppChatImage(asDir)
     expect(r.ok).toBe(false)
   })
+
+  it("maxWidth 时缩图做不出来（没有可用的 nativeImage 解码）→ 退回原图而不是报错", async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    const file = path.join(dir, "thumb.png")
+    fs.writeFileSync(file, bytes)
+    expect(await readAppChatImage(file, { maxWidth: 480 })).toEqual({ ok: true, dataUrl: `data:image/png;base64,${bytes.toString("base64")}` })
+  })
 })

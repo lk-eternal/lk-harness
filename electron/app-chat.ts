@@ -300,7 +300,7 @@ export function saveAppChatImage(bytes: ArrayBuffer, ext: string): { ok: true; p
  * 读图片转 data URL。用异步读：对话里每张图都要来这里取一次，图大（几 MB 的截图）、会话里图多时，
  * 同步读盘 + base64 会把主进程占住，列表、切换会话的响应都跟着卡。
  */
-export async function readAppChatImage(file: string): Promise<{ ok: true; dataUrl: string } | { ok: false; error: string }> {
+export async function readAppChatImage(file: string, opts?: { maxWidth?: number }): Promise<{ ok: true; dataUrl: string } | { ok: false; error: string }> {
   const mime = IMAGE_MIME[path.extname(file).toLowerCase()]
   if (!mime) return { ok: false, error: "不是图片文件" }
   let size: number
@@ -311,7 +311,20 @@ export async function readAppChatImage(file: string): Promise<{ ok: true; dataUr
   }
   if (size > MAX_IMAGE_BYTES) return { ok: false, error: "图片超过 20MB" }
   try {
-    return { ok: true, dataUrl: `data:${mime};base64,${(await fs.promises.readFile(file)).toString("base64")}` }
+    const buf = await fs.promises.readFile(file)
+    // 手机端气泡只要缩略图：主进程里缩完再发（原图下行量大时等很久）；缩图失败（格式解不了等）退回原图，不让看图这一步变脆弱
+    if (opts?.maxWidth && opts.maxWidth > 0) {
+      try {
+        const image = nativeImage.createFromBuffer(buf)
+        if (!image.isEmpty() && image.getSize().width > opts.maxWidth) {
+          const resized = image.resize({ width: opts.maxWidth })
+          return { ok: true, dataUrl: `data:image/jpeg;base64,${resized.toJPEG(80).toString("base64")}` }
+        }
+      } catch {
+        // 退回原图
+      }
+    }
+    return { ok: true, dataUrl: `data:${mime};base64,${buf.toString("base64")}` }
   } catch (e: unknown) {
     return { ok: false, error: e instanceof Error ? e.message : "读取图片失败" }
   }
