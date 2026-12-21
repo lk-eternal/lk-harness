@@ -1562,8 +1562,8 @@ export default function MobileApp() {
           )}
         </div>
 
-        {/* 用量行：key 按会话，切会话不残留上一个会话的数字 */}
-        {usageText && <div key={selected ?? ""} className="mt-1.5 px-1 text-[11px] text-fg-faint">{usageText}</div>}
+        {/* 用量行：恒定高占位（没数时输入框位置不动）；key 按会话，切会话不残留上一个会话的数字 */}
+        <div key={selected ?? ""} className="mt-1.5 flex h-[18px] items-center px-1 text-[11px] text-fg-faint">{usageText}</div>
       </footer>
 
       {/* ═══ 抽屉与底部弹窗 ═══ */}

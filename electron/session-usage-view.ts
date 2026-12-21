@@ -11,6 +11,7 @@ import {
 /**
  * 用量视图的服务端：每会话记录里存 usage（cursor/llm 回合结束时写入），
  * Antigravity 的账号额度单独缓存、读取时发现过期就后台刷新一份（不让界面等 agy 进程）。
+ * 显示哪家的数按会话当前供应商类型判，记录里别家残留数一律不返回。
  */
 
 const AGY_QUOTA_TTL_MS = 5 * 60_000
@@ -42,15 +43,16 @@ export function setCursorSessionUsage(sessionKey: string, tokens: SessionTokenUs
   }
 }
 
-function sessionIsAntigravity(sessionKey: string): boolean {
-  const rec = getSessionRecord(sessionKey)
-  const engine = rec?.usage?.engine
-  if (engine === "antigravity") return true
-  if (engine === "cursor" || engine === "llm") return false
+/**
+ * 引擎归属按会话**当前供应商**判，不按记录里存的 engine 判：
+ * 切换供应商没清干净（或主进程没重启上新代码）时记录里会留着别家的数，
+ * 按存量判就会把旧供应商的用量当成现在的显示出来（切到 antigravity 还显示 cursor 的数）。
+ */
+function currentResourceType(resourceId: string | undefined): string | undefined {
   try {
-    return getAgentResource(rec?.resourceId).type === "antigravity"
+    return getAgentResource(resourceId).type
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -77,12 +79,22 @@ function refreshAgyQuotaIfStale(): void {
 
 export function getSessionUsageView(sessionKey: string): SessionUsageInfo | undefined {
   let base: SessionUsageInfo | undefined
+  let resourceType: string | undefined
   try {
-    base = getSessionRecord(sessionKey)?.usage
-    if (!sessionIsAntigravity(sessionKey)) return base
+    const rec = getSessionRecord(sessionKey)
+    base = rec?.usage
+    resourceType = currentResourceType(rec?.resourceId)
   } catch {
     return undefined
   }
+  // 记录引擎和当前供应商对不上 = 别家残留数，不显示（写入侧切换清用量是双保险，这里兜底）
+  const expectedEngine =
+    resourceType === "antigravity" ? "antigravity"
+    : resourceType === "sdk" ? "cursor"
+    : resourceType === "llm-builtin" || resourceType === "llm-custom" ? "llm"
+    : undefined
+  if (expectedEngine && base?.engine !== expectedEngine) base = undefined
+  if (resourceType !== "antigravity") return base
   refreshAgyQuotaIfStale()
   const quota = agyCache?.buckets.map((b) => ({
     label: b.group || b.name || "额度",
@@ -92,7 +104,8 @@ export function getSessionUsageView(sessionKey: string): SessionUsageInfo | unde
   if (quota?.length) {
     return { ...(base ?? { updatedAt: agyCache?.fetchedAt ?? 0 }), engine: "antigravity", agyQuota: quota }
   }
-  return base
+  // antigravity 且额度桶拉不到（api-key/gcp 模式）→ 空行，不回落任何残留数
+  return undefined
 }
 
 export function getSessionUsages(sessionKeys: string[]): Record<string, SessionUsageInfo> {
