@@ -73,6 +73,7 @@ import { createLoopRun } from "../electron/sdk-loop-run"
 import { LOOP_REPLY_TOOL, buildLoopWaitCommand } from "../src/shared/loop-protocol"
 import { LOOP_MCP_KEY } from "../src/shared/harness-mcp-store"
 import { initSessionModelStore } from "../src/shared/session-model-store"
+import { getSessionRecord } from "../src/shared/session-overrides-store"
 
 function fakeRun() {
   const queue: unknown[] = []
@@ -115,7 +116,7 @@ const replyCall = (callId: string, replyText: string, result: unknown = { status
 
 let seq = 0
 let session: SdkSessionAgent
-let agent: { agentId: string; close: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn> }
+let agent: { agentId: string; close: ReturnType<typeof vi.fn>; send: ReturnType<typeof vi.fn>; getUsage: ReturnType<typeof vi.fn> }
 
 const postsOf = (action: string) => h.posts.filter((p) => p.action === action)
 const toolsInCard = () => session.streamAgg!.segments.flatMap((s) => (s.type === "tools" ? s.tools.map((t) => t.callId) : []))
@@ -130,7 +131,10 @@ beforeEach(async () => {
   h.resume.mockReset()
   h.startWorker.mockReset()
   h.startWorker.mockImplementation(() => new Promise<void>(() => {}))
-  agent = { agentId: "agent-t", close: vi.fn(), send: vi.fn() }
+  agent = {
+    agentId: "agent-t", close: vi.fn(), send: vi.fn(),
+    getUsage: vi.fn(async () => ({ usage: { totalTokens: 4240, inputTokens: 1000, outputTokens: 200, cacheReadTokens: 3000, cacheWriteTokens: 40, reasoningTokens: 50 } })),
+  }
   h.create.mockResolvedValue(agent)
 
   seq += 1
@@ -408,6 +412,19 @@ describe("一轮收口和下一轮开卡", () => {
     expect(session.streamAgg?.finished).toBe(true)
     expect(session.run).not.toBeNull() // run 没结束
 
+    fr.end("finished")
+    await turn
+  })
+
+  it("run 还活着时收口也记账本用量：保活期间能看到截至当轮的累计，不等 run 结束", async () => {
+    const { fr, turn } = await runningTurn()
+    fr.push(text("第一轮回复"))
+    await settleSdkLoopTurn(session)
+    await vi.waitFor(() => expect(getSessionRecord(session.sessionKey)?.usage).toMatchObject({
+      engine: "cursor",
+      tokens: { input: 1000, output: 200, cacheRead: 3000, cacheWrite: 40 },
+    }))
+    expect(session.run).not.toBeNull() // run 还没结束，账本已经记上了
     fr.end("finished")
     await turn
   })

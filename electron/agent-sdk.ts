@@ -945,6 +945,22 @@ export interface SdkTurnResult {
   failureKind?: AgentFailureKind
 }
 
+/** 用量展示用：取整本账本的累计用量存进会话记录，取不到不影响收尾；run 结束与每轮收口共用同一出口 */
+function recordCursorUsage(session: SdkSessionAgent): void {
+  void (async () => {
+    try {
+      const usage = await session.agent.getUsage()
+      const t = usage?.usage
+      if (!t || (!t.totalTokens && !t.inputTokens && !t.outputTokens)) return
+      setCursorSessionUsage(session.sessionKey, {
+        input: t.inputTokens, output: t.outputTokens,
+        cacheRead: t.cacheReadTokens, cacheWrite: t.cacheWriteTokens,
+        reasoning: t.reasoningTokens,
+      })
+    } catch { /* best-effort */ }
+  })()
+}
+
 /** run 生命周期托管：回合结束后保留 agent 与 session，供 worker 下一轮继续 */
 function startRunLifecycle(session: SdkSessionAgent, run: Run): Promise<SdkTurnResult> {
   session.run = run
@@ -953,19 +969,7 @@ function startRunLifecycle(session: SdkSessionAgent, run: Run): Promise<SdkTurnR
 
   return streamRunEvents(session, run).then(async () => {
     const sessionKey = session.sessionKey
-    // 用量展示用：整本账本的累计用量异步取了存进会话记录，取不到不影响收尾
-    void (async () => {
-      try {
-        const usage = await session.agent.getUsage()
-        const t = usage?.usage
-        if (!t || (!t.totalTokens && !t.inputTokens && !t.outputTokens)) return
-        setCursorSessionUsage(sessionKey, {
-          input: t.inputTokens, output: t.outputTokens,
-          cacheRead: t.cacheReadTokens, cacheWrite: t.cacheWriteTokens,
-          reasoning: t.reasoningTokens,
-        })
-      } catch { /* best-effort */ }
-    })()
+    recordCursorUsage(session)
     if (session.abortController.signal.aborted) {
       session.run = null
       pushUiLog("SDK", "INFO", `[${sessionKey}] Agent 已中止（用户停止或 daemon 关闭）`)
@@ -1141,6 +1145,7 @@ export function sdkLoopTurnEndsWithReply(session: SdkSessionAgent): boolean {
  * 全程没有思考/工具/正文就不建空卡，但 daemon 侧可能经 MCP 合并持有本会话的卡，补一次无 cardId 的 finish（幂等）。
  * 封完的 agg 留在 session 上：下一轮 openStreamForSdkTurn 看它已 finished 就新开一张。
  * 模型此刻在等待命令里，run 还活着：随 finish 带上 standby，卡的页脚标「保活中」。
+ * 收口时顺手记一份截至当轮的账本用量（保活期间界面能看到进展），run 结束时再最终对账一次。
  */
 export async function settleSdkLoopTurn(session: SdkSessionAgent): Promise<StreamAgg["segments"]> {
   const agg = session.streamAgg
@@ -1156,6 +1161,7 @@ export async function settleSdkLoopTurn(session: SdkSessionAgent): Promise<Strea
       }
     }
   } catch { /* best-effort */ }
+  recordCursorUsage(session)
   return agg?.segments ?? []
 }
 
