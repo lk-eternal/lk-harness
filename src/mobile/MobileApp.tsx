@@ -692,6 +692,8 @@ export default function MobileApp() {
 
   // 输入框下方的用量行：切会话/回合收尾时读一次，每分钟兜底（桌面端同一口径）
   const [usageText, setUsageText] = useState("")
+  /** 模型切换成功后 +1：立即重拉用量（换供应商时旧用量已被清掉） */
+  const [usageEpoch, setUsageEpoch] = useState(0)
   useEffect(() => {
     const baseUrl = route.activeUrl
     if (!selected || !baseUrl || !pairCfg?.token) { setUsageText(""); return }
@@ -705,7 +707,7 @@ export default function MobileApp() {
     void load()
     const timer = window.setInterval(() => void load(), 60_000)
     return () => { cancelled = true; window.clearInterval(timer) }
-  }, [selected, busy, route.activeUrl, pairCfg?.token])
+  }, [selected, busy, route.activeUrl, pairCfg?.token, usageEpoch])
   // 电脑端暂存区里排队中的消息（Agent 还没收到）不进聊天流，投递后才出现
   const streamItems = useMemo(() => chatStreamItems(items), [items])
   const queuedItems = useMemo(() => items.filter(isQueuedUserItem), [items])
@@ -1033,6 +1035,7 @@ export default function MobileApp() {
       setActionError(r.error ?? "切换模型失败")
       return
     }
+    setUsageEpoch((e) => e + 1)
     await refreshBootstrap(route.activeUrl, pairCfg.token)
     // 当前若是草稿会话，它不在上面刷新的会话树里，要单独重读才能看到新模型
     await refreshDraftModels()

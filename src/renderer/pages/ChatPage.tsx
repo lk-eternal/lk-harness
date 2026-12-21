@@ -140,6 +140,8 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
   const { quickModels, favorites, refresh: refreshModels, toggleFavorite } = useModelFavorites()
   const [resources, setResources] = useState<AgentResource[]>([])
   const [modelBusy, setModelBusy] = useState(false)
+  /** 模型切换成功后 +1：让下方用量行立即重拉（换供应商时旧用量已被清掉，不等下一轮/一分钟兜底） */
+  const [usageEpoch, setUsageEpoch] = useState(0)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [usageBytes, setUsageBytes] = useState<number | null>(null)
   const [actionError, setActionError] = useState("")
@@ -483,6 +485,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     try {
       const r = await window.electronAPI.setSessionModel(selected, m.model, m.modelParams, m.resourceId)
       if (!r.ok) setActionError(r.error ?? "切换模型失败")
+      else setUsageEpoch((e) => e + 1)
       await refresh()
       await refreshDraftModels()
     } finally {
@@ -631,7 +634,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     void load()
     const timer = window.setInterval(() => void load(), 60_000)
     return () => { cancelled = true; window.clearInterval(timer) }
-  }, [selected, busy])
+  }, [selected, busy, usageEpoch])
 
   const noChannel = loaded && views.length === 0
   const issueText = describeAppChannelIssue(channelIssue)

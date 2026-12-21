@@ -137,6 +137,12 @@ export async function switchAgentSessionProvider(
   initSessionModelStore(app.getPath("userData"))
   initCarryoverStore(app.getPath("userData"))
 
+  // 换了供应商账号就是新账本：旧用量清掉，不让新引擎沿用旧数（大模型累加会把旧供应商的 tokens 混进来）。
+  // 同一供应商内换模型不走这里（switchAgentSessionModel），账本没变，累计数保留。
+  if (targetResource.id !== currentResource.id) {
+    try { clearSessionRecordFields(sessionKey, ["usage"]) } catch { /* 清不掉最多显示旧数 */ }
+  }
+
   const fromLabel = currentResource.name || currentResource.id
   const toLabel = targetResource.name || targetResource.id
   const fromLedger = ledgerOf(currentResource)
