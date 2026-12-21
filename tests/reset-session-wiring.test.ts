@@ -90,6 +90,15 @@ describe("重置入口", () => {
     expect(body).not.toContain("enqueueCardAnswers")
   })
 
+  it("session-closeout 在「非应用内通道」guard 之前：放后面飞书会话会被 400 挡掉，收口根本执行不到", () => {
+    const body = sliceFrom(daemonSrc, "async function handleAppChatApi(", "async function handleAdminApi(")
+    const closeout = body.indexOf('pathname === "/api/app-chat/session-closeout"')
+    const guard = body.indexOf('error: "会话不属于应用内对话通道"')
+    expect(closeout).toBeGreaterThan(-1)
+    expect(guard).toBeGreaterThan(-1)
+    expect(closeout).toBeLessThan(guard)
+  })
+
   it("session-closeout 的顺序：关题和强关飞书卡在收尾轮次之前（收尾轮次会把已答完的答案当汇总入队）", () => {
     const body = sliceFrom(daemonSrc, 'if (pathname === "/api/app-chat/session-closeout") {', 'if (pathname !== "/api/app-chat/send")')
     const endRound = body.indexOf("endQuestionRound(sessionKey)")

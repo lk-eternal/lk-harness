@@ -6580,6 +6580,24 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
     return true;
   }
 
+  // 重置会话的收口：关掉还没交给 Agent 的问题（不经汇总入队，答案不进新会话）、取消最近任务清单的
+  // 未完成项（任务条是渲染时从记录反推出来的，不清掉新会话还会挂着旧清单）、把飞书卡上还开着的题
+  // 全部关掉、收尾提问轮次、撤掉「保活中」。
+  // 顺序要紧：关题和强关飞书卡必须在收尾轮次之前——收尾轮次会把已答完的题当汇总入队，
+  // 先关掉它们就不会再被交出；强关不等轮次结束判定，因为重置就是整轮作废。
+  // 放在「非应用内通道」guard 之前：收口是跨通道的（飞书会话的卡和轮次也要收），放后面会被 400 挡掉。
+  if (pathname === "/api/app-chat/session-closeout") {
+    questionWaits.cancel(sessionKey);
+    const closed = appChat.closeUndeliveredQuestions(sessionKey, "会话已重置，问题已关闭");
+    const todosClosed = appChat.clearLatestTodosOnReset(sessionKey);
+    await expireOpenCardQuestionsForSession(sessionKey, "会话已重置，问题已关闭", () => true, { force: true });
+    endQuestionRound(sessionKey);
+    appChat.clearStandby(sessionKey);
+    void clearStandbyStreamCard(sessionKey);
+    json(res, { ok: true, closed, todosClosed });
+    return true;
+  }
+
   const rt = appChannelOfSession(sessionKey);
   if (!rt) { json(res, { ok: false, error: "会话不属于应用内对话通道" }, 400); return true; }
 
@@ -6646,23 +6664,6 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
   if (pathname === "/api/app-chat/clear") {
     appChat.clearSession(sessionKey);
     json(res, { ok: true });
-    return true;
-  }
-
-  // 重置会话的收口：关掉还没交给 Agent 的问题（不经汇总入队，答案不进新会话）、取消最近任务清单的
-  // 未完成项（任务条是渲染时从记录反推出来的，不清掉新会话还会挂着旧清单）、把飞书卡上还开着的题
-  // 全部关掉、收尾提问轮次、撤掉「保活中」。
-  // 顺序要紧：关题和强关飞书卡必须在收尾轮次之前——收尾轮次会把已答完的题当汇总入队，
-  // 先关掉它们就不会再被交出；强关不等轮次结束判定，因为重置就是整轮作废。
-  if (pathname === "/api/app-chat/session-closeout") {
-    questionWaits.cancel(sessionKey);
-    const closed = appChat.closeUndeliveredQuestions(sessionKey, "会话已重置，问题已关闭");
-    const todosClosed = appChat.clearLatestTodosOnReset(sessionKey);
-    await expireOpenCardQuestionsForSession(sessionKey, "会话已重置，问题已关闭", () => true, { force: true });
-    endQuestionRound(sessionKey);
-    appChat.clearStandby(sessionKey);
-    void clearStandbyStreamCard(sessionKey);
-    json(res, { ok: true, closed, todosClosed });
     return true;
   }
 
