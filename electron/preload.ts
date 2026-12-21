@@ -301,7 +301,7 @@ const api = {
     running: { sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm" | "agy"; model?: string; modelParams?: string; resourceId?: string }[]
     error?: string
   }> => ipcRenderer.invoke("session:dashboard-tree"),
-  getSessionModels: (sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string }>> =>
+  getSessionModels: (sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string; branch?: string }>> =>
     ipcRenderer.invoke("session:models", sessionKeys),
   getSessionUsage: (sessionKeys: string[]): Promise<Record<string, import("../src/shared/session-usage").SessionUsageInfo>> =>
     ipcRenderer.invoke("session:usage", sessionKeys),

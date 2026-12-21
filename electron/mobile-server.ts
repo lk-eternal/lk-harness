@@ -545,7 +545,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       return
     }
     case "/api/mobile/session-models": {
-      // 草稿会话（还没发过消息）不在会话树里，手机端按会话键单独读它的有效模型；口径与桌面端 session:models 一致
+      // 草稿会话（还没发过消息）不在会话树里，手机端按会话键单独读它的有效模型与当前分支；口径与桌面端 session:models 一致
       const sessionKeys = Array.isArray(body.sessionKeys) ? body.sessionKeys.map(String).slice(0, 50) : []
       initSessionModelStore(app.getPath("userData"))
       sendJson(res, 200, { ok: true, models: resolveSessionModels(sessionKeys) })

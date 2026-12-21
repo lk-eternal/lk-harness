@@ -101,15 +101,16 @@ function isTempTab(t: ChatTab): boolean {
   return isTempChatWorkspace(workspaceDirFromSessionKey(t.sessionKey))
 }
 
-type TabModel = Pick<ChatTab, "model" | "modelParams" | "resourceId">
+/** 草稿会话不在服务端会话树里、服务端按会话键单独提供的信息：有效模型和当前分支（选了 git 目录后才有） */
+type DraftTabInfo = Pick<ChatTab, "model" | "modelParams" | "resourceId" | "branch">
 
-/** 把草稿会话补进对应通道的会话列表（服务端已经有同一会话时不重复）；草稿的模型由服务端提供 */
-function withDrafts(views: AppChannelView[], drafts: DraftSession[], draftModels: Record<string, TabModel>): AppChannelView[] {
+/** 把草稿会话补进对应通道的会话列表（服务端已经有同一会话时不重复）；草稿的模型和分支由服务端提供 */
+function withDrafts(views: AppChannelView[], drafts: DraftSession[], draftInfos: Record<string, DraftTabInfo>): AppChannelView[] {
   if (drafts.length === 0) return views
   return views.map((v) => {
     const extra = drafts
       .filter((d) => d.channelId === v.channelId && !v.tabs.some((t) => sameChatSession(t.sessionKey, d.sessionKey)))
-      .map((d): ChatTab => ({ sessionKey: d.sessionKey, label: "新会话", kind: "dir", running: false, current: false, removable: true, ...draftModels[d.sessionKey] }))
+      .map((d): ChatTab => ({ sessionKey: d.sessionKey, label: "新会话", kind: "dir", running: false, current: false, removable: true, ...draftInfos[d.sessionKey] }))
     return extra.length > 0 ? { ...v, tabs: [...extra, ...v.tabs] } : v
   })
 }
@@ -127,7 +128,7 @@ function fmtBytes(n: number): string {
 export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
   const [serverViews, setViews] = useState<AppChannelView[]>([])
   const [drafts, setDrafts] = useState<DraftSession[]>([])
-  const [draftModels, setDraftModels] = useState<Record<string, TabModel>>({})
+  const [draftInfos, setDraftInfos] = useState<Record<string, DraftTabInfo>>({})
   /** 刚给会话选的工作目录：草稿会话不在服务端会话树里，已有的会话要等下一次刷新才带上 boundDir，这里先顶上 */
   const [pickedDirs, setPickedDirs] = useState<Record<string, string>>({})
   const [loaded, setLoaded] = useState(false)
@@ -159,7 +160,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
   const viewsRef = useRef<AppChannelView[]>([])
   /** 刚删除的会话：删除前发出的那次刷新可能晚返回，带着已删会话盖掉列表，命中这里的先不显示 */
   const deletedRef = useRef<DeletedSessions>(new Map())
-  const views = useMemo(() => withDrafts(serverViews, drafts, draftModels), [serverViews, drafts, draftModels])
+  const views = useMemo(() => withDrafts(serverViews, drafts, draftInfos), [serverViews, drafts, draftInfos])
   viewsRef.current = views
   const { showConfirm, ModalPortal } = useInlineModal()
 
@@ -212,11 +213,12 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     }
   }, [])
 
-  // 草稿会话不在服务端会话树里，它的模型单独向服务端读；草稿增减时重读
-  const refreshDraftModels = useCallback(async () => {
-    setDraftModels(await window.electronAPI.getSessionModels(drafts.map((d) => d.sessionKey)))
-  }, [drafts])
-  useEffect(() => { void refreshDraftModels() }, [refreshDraftModels])
+  // 草稿会话不在服务端会话树里，它的模型和分支单独向服务端读；草稿增减、或给草稿选了/改选工作目录时重读
+  // （改选目录不换会话键、草稿列表也不变，不把 pickedDirs 放进依赖就永远读不到新目录的分支）
+  const refreshDraftInfos = useCallback(async () => {
+    setDraftInfos(await window.electronAPI.getSessionModels(drafts.map((d) => d.sessionKey)))
+  }, [drafts, pickedDirs])
+  useEffect(() => { void refreshDraftInfos() }, [refreshDraftInfos])
 
   // 可见时：立即刷新 + 定时兜底 + 会话进程变化推送
   useEffect(() => {
@@ -228,8 +230,8 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     return () => { window.clearInterval(timer); unsub() }
   }, [active, refresh, refreshModels])
 
-  // 分支被切换（手机端切的也会推）：马上重读会话列表，列表上的分支才是新的
-  useEffect(() => window.electronAPI.onAppChatBranchChanged(() => void refresh()), [refresh])
+  // 分支被切换（手机端切的也会推）：马上重读会话列表，列表上的分支才是新的；草稿会话不在会话树里，要另外重读它的分支
+  useEffect(() => window.electronAPI.onAppChatBranchChanged(() => { void refresh(); void refreshDraftInfos() }), [refresh, refreshDraftInfos])
 
   // 会话摘要标题：先订阅再拉取，生成完成/清空/删除都会整体推送
   useEffect(() => {
@@ -487,7 +489,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
       if (!r.ok) setActionError(r.error ?? "切换模型失败")
       else setUsageEpoch((e) => e + 1)
       await refresh()
-      await refreshDraftModels()
+      await refreshDraftInfos()
     } finally {
       setModelBusy(false)
     }

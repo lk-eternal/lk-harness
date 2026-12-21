@@ -7,13 +7,14 @@ export interface DraftSession {
   sessionKey: string
 }
 
-export type TabModel = Pick<MobileChatTab, "model" | "modelParams" | "resourceId">
+/** 草稿会话不在服务端会话树里、服务端按会话键单独提供的信息：有效模型和当前分支（选了 git 目录后才有） */
+export type DraftTabInfo = Pick<MobileChatTab, "model" | "modelParams" | "resourceId" | "branch">
 
-/** 把草稿会话补进对应通道的会话列表（服务端已经有同一会话时不重复）；草稿的模型由服务端按会话键提供 */
+/** 把草稿会话补进对应通道的会话列表（服务端已经有同一会话时不重复）；草稿的模型和分支由服务端按会话键提供 */
 export function withDrafts(
   views: MobileChannelView[],
   drafts: DraftSession[],
-  draftModels: Record<string, TabModel>,
+  draftInfos: Record<string, DraftTabInfo>,
 ): MobileChannelView[] {
   if (drafts.length === 0) return views
   return views.map((v) => {
@@ -31,7 +32,7 @@ export function withDrafts(
           running: false,
           current: false,
           removable: true,
-          ...draftModels[d.sessionKey],
+          ...draftInfos[d.sessionKey],
         }),
       )
     return extra.length > 0 ? { ...v, tabs: [...extra, ...v.tabs] } : v

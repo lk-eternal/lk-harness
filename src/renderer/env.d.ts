@@ -346,7 +346,8 @@ declare global {
       running: { sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm" | "agy"; model?: string; modelParams?: string; resourceId?: string }[]
       error?: string
     }>
-    getSessionModels(sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string }>>
+    /** 草稿会话不在会话树里：按会话键单独读它的有效模型与当前分支（选了 git 目录后才有分支） */
+    getSessionModels(sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string; branch?: string }>>
     getSessionUsage(sessionKeys: string[]): Promise<Record<string, import("../shared/session-usage").SessionUsageInfo>>
     addChannelFavoriteWorkspace(channelId: string, dir: string): Promise<{ ok: boolean; favoriteWorkspaces?: string[]; error?: string }>
     switchSession(sessionKey: string): Promise<{ ok: boolean; error?: string }>

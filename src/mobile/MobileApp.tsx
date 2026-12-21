@@ -95,7 +95,7 @@ import { BranchSheet, DirSheet, ModelSheet, PairSheet, SessionDrawer } from "./M
 import MobileProjectBar, { NewProjectSheet } from "./MobileProject"
 import { installExternalLinkHandler } from "./external-links"
 import { installNativeBackHandler } from "./native-back"
-import { withDrafts, type DraftSession, type TabModel } from "./session-drafts"
+import { withDrafts, type DraftSession, type DraftTabInfo } from "./session-drafts"
 import SlashMenu from "./SlashMenu"
 import UpdateBanner from "./UpdateBanner"
 import { describeUpdateStatus } from "./update-controller"
@@ -136,7 +136,7 @@ export default function MobileApp() {
   const [hostname, setHostname] = useState("")
   const [serverViews, setServerViews] = useState<MobileChannelView[]>([])
   const [drafts, setDrafts] = useState<DraftSession[]>([])
-  const [draftModels, setDraftModels] = useState<Record<string, TabModel>>({})
+  const [draftInfos, setDraftInfos] = useState<Record<string, DraftTabInfo>>({})
   /** 刚给会话选的工作目录：草稿会话不在服务端的会话树里，选完到服务端带回来之前先用本地的 */
   const [pickedDirs, setPickedDirs] = useState<Record<string, string>>({})
   const [titles, setTitles] = useState<Record<string, string>>({})
@@ -238,7 +238,7 @@ export default function MobileApp() {
   /** 刚删除的会话：删除前发出的那次刷新可能晚返回，带着已删会话盖掉列表，命中这里的先不显示 */
   const deletedRef = useRef<DeletedSessions>(new Map())
 
-  const views = useMemo(() => withDrafts(serverViews, drafts, draftModels), [serverViews, drafts, draftModels])
+  const views = useMemo(() => withDrafts(serverViews, drafts, draftInfos), [serverViews, drafts, draftInfos])
   const allTabs = useMemo(() => views.flatMap((v) => v.tabs), [views])
   const currentTab = useMemo(
     () => allTabs.find((t) => sameChatSession(t.sessionKey, selected)) ?? null,
@@ -331,21 +331,23 @@ export default function MobileApp() {
   )
   const groupControl = useSessionGroupControl(groupStates, handleGroupChange, selected, currentTab ? groupOf(currentTab) : undefined)
 
-  // 草稿会话不在服务端会话树里，它的模型单独向服务端读（与桌面端 ChatPage 同口径）；草稿增减时重读。
-  // 用拼接后的字符串当依赖：refreshBootstrap 每次都会产出新的 drafts 数组，按数组引用会反复请求
+  // 草稿会话不在服务端会话树里，它的模型和分支单独向服务端读（与桌面端 ChatPage 同口径）；草稿增减、或给草稿选了/改选工作目录时重读。
+  // 用拼接后的字符串当依赖：refreshBootstrap 每次都会产出新的 drafts 数组，按数组引用会反复请求。
+  // 改选目录不换会话键、草稿列表也不变，不把各草稿选的目录拼进依赖就永远读不到新目录的分支。
   const draftKeysSig = useMemo(() => drafts.map((d) => d.sessionKey).join("\n"), [drafts])
-  const refreshDraftModels = useCallback(async () => {
+  const pickedDraftDirsSig = useMemo(() => drafts.map((d) => pickedDirs[d.sessionKey] ?? "").join("\n"), [drafts, pickedDirs])
+  const refreshDraftInfos = useCallback(async () => {
     if (!draftKeysSig) {
-      setDraftModels((prev) => (Object.keys(prev).length > 0 ? {} : prev))
+      setDraftInfos((prev) => (Object.keys(prev).length > 0 ? {} : prev))
       return
     }
     if (!route.activeUrl || !pairCfg.token) return
     const r = await fetchSessionModels(route.activeUrl, pairCfg.token, draftKeysSig.split("\n"))
-    if (r.ok && r.models) setDraftModels(r.models)
-  }, [draftKeysSig, route.activeUrl, pairCfg.token])
+    if (r.ok && r.models) setDraftInfos(r.models)
+  }, [draftKeysSig, pickedDraftDirsSig, route.activeUrl, pairCfg.token])
   useEffect(() => {
-    void refreshDraftModels()
-  }, [refreshDraftModels])
+    void refreshDraftInfos()
+  }, [refreshDraftInfos])
 
   // 连接与线路择优
   const connectWithConfig = useCallback(
@@ -441,10 +443,12 @@ export default function MobileApp() {
         return
       }
       if (msg.type === "sessions") {
-        // 电脑端会话进程有启停：稍等片刻合并连续事件，再拉一次会话树刷新「回复中」状态
+        // 电脑端会话进程有启停：稍等片刻合并连续事件，再拉一次会话树刷新「回复中」状态；
+        // 分支被切换也会走这条：草稿会话不在会话树里，它的分支要另外重读
         window.clearTimeout(refreshTimer)
         refreshTimer = window.setTimeout(() => {
           void refreshBootstrap(route.activeUrl, pairCfg.token)
+          void refreshDraftInfos()
         }, 400)
         return
       }
@@ -528,7 +532,7 @@ export default function MobileApp() {
       window.clearInterval(timer)
       window.clearTimeout(refreshTimer)
     }
-  }, [route.connected, route.activeUrl, pairCfg.token, refreshBootstrap, resetLoadWindow])
+  }, [route.connected, route.activeUrl, pairCfg.token, refreshBootstrap, refreshDraftInfos, resetLoadWindow])
 
   // 选中会话变化：清除未读绿点，收起重命名
   useEffect(() => {
@@ -1038,7 +1042,7 @@ export default function MobileApp() {
     setUsageEpoch((e) => e + 1)
     await refreshBootstrap(route.activeUrl, pairCfg.token)
     // 当前若是草稿会话，它不在上面刷新的会话树里，要单独重读才能看到新模型
-    await refreshDraftModels()
+    await refreshDraftInfos()
   }
 
   // 选择并上传图片
@@ -1631,6 +1635,8 @@ export default function MobileApp() {
         onSwitched={(current) => {
           setBranchOverride(makeBranchOverride(currentTab?.branch ?? "", current, Date.now()))
           void refreshBootstrap(route.activeUrl, pairCfg.token)
+          // 草稿会话不在会话树里：不重读的话，本地顶上的新分支过期后标签会跳回旧分支
+          void refreshDraftInfos()
         }}
         onError={setActionError}
       />

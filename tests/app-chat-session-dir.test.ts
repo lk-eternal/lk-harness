@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import * as http from "node:http"
 import * as os from "node:os"
 import * as path from "node:path"
+import { spawnSync } from "node:child_process"
 import { LOCK_FILE_NAME } from "../src/shared/constants"
 import { APP_CHANNEL_CHAT_ID, makeChatKey, normalizeSessionKey } from "../src/shared/channel-types"
 import { appChatSessionId } from "../src/shared/app-chat-types"
@@ -132,7 +133,23 @@ async function boot() {
   }
   const launch = (sessionKey: string) =>
     dispatcher.launchSessionAgent(sessionKey, "p2p", { chatType: "p2p", chatId: APP_CHAT }, true)
-  return { appChat, config, boundDirOf, newTemp, route, tabs, launch }
+  const sessionInfos = (sessionKeys: string[]) => dispatcher.resolveSessionModels(sessionKeys)
+  return { appChat, config, boundDirOf, newTemp, route, tabs, launch, sessionInfos }
+}
+
+/** 在 dir 里建一个只有一个 main 分支的真实 git 仓库 */
+function initRepo(dir: string): void {
+  const git = (args: string[]) => {
+    const r = spawnSync("git", ["-c", "maintenance.auto=false", "-c", "gc.auto=0", ...args], { cwd: dir, encoding: "utf8", windowsHide: true })
+    if (r.status !== 0) throw new Error(r.stderr || r.stdout || `git ${args.join(" ")} failed`)
+  }
+  git(["init"])
+  git(["config", "user.email", "t@t.com"])
+  git(["config", "user.name", "t"])
+  fs.writeFileSync(path.join(dir, "README.md"), "hi\n")
+  git(["add", "."])
+  git(["commit", "-m", "init"])
+  git(["branch", "-M", "main"])
 }
 
 describe("新建会话时直接选目录", () => {
@@ -302,5 +319,37 @@ describe("Agent 的启动目录", () => {
     expect(r.error).toContain("不存在")
     expect(launches).toHaveLength(0)
     expect(fs.existsSync(gone)).toBe(false)
+  })
+})
+
+describe("草稿会话读到的分支（会话树里带 branch 的口径）", () => {
+  // 回归：草稿还没发过消息时不在会话树里，界面只能按会话键单独读模型和分支；
+  // 分支以前没带回去，选了 git 目录后分支选择也不显示
+  it("带 git 目录新建的草稿会话：读到该目录的当前分支", async () => {
+    initRepo(projectDir)
+    const { newTemp, sessionInfos } = await boot()
+    const { sessionKey } = newTemp(projectDir)
+    expect(sessionInfos([sessionKey!])[sessionKey!].branch).toBe("main")
+  })
+
+  it("给还没开始的草稿会话改选 git 目录后：读到的是改选目录的分支，不是临时文件夹的", async () => {
+    initRepo(projectDir)
+    const { appChat, newTemp, sessionInfos } = await boot()
+    const { sessionKey } = newTemp()
+    expect(sessionInfos([sessionKey!])[sessionKey!].branch).toBeUndefined()
+    expect((await appChat.setAppChatSessionDir(sessionKey!, projectDir)).ok).toBe(true)
+    expect(sessionInfos([sessionKey!])[sessionKey!].branch).toBe("main")
+  })
+
+  it("没选目录的草稿会话：没有分支，界面不显示分支选择", async () => {
+    const { newTemp, sessionInfos } = await boot()
+    const { sessionKey } = newTemp()
+    expect(sessionInfos([sessionKey!])[sessionKey!].branch).toBeUndefined()
+  })
+
+  it("选的不是 git 仓库的目录：没有分支", async () => {
+    const { newTemp, sessionInfos } = await boot()
+    const { sessionKey } = newTemp(projectDir)
+    expect(sessionInfos([sessionKey!])[sessionKey!].branch).toBeUndefined()
   })
 })

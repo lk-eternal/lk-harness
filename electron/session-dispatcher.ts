@@ -1442,9 +1442,19 @@ function tabModelFor(
   return fallback.model ? { model: fallback.model, modelParams: fallback.modelParams } : {}
 }
 
-/** 草稿会话还没进会话树，按会话键读它的有效模型，口径与会话树里的 tab 一致 */
-export function resolveSessionModels(sessionKeys: string[]): Record<string, ReturnType<typeof tabModelFor>> {
-  return Object.fromEntries(sessionKeys.map((sessionKey) => [sessionKey, tabModelFor(sessionKey)]))
+/**
+ * 草稿会话还没进会话树，按会话键读它的有效模型和当前分支，口径与会话树里的 tab 一致。
+ * 分支只认用户选的工作目录（boundDir）：草稿会话键里的是临时文件夹，用它读分支永远读不到，
+ * 选了 git 目录的草稿会话要先在这里把分支带回去，界面才显示得出分支选择、也才知道当前分支。
+ */
+export function resolveSessionModels(
+  sessionKeys: string[],
+): Record<string, ReturnType<typeof tabModelFor> & { branch?: string }> {
+  const boundDirOf = boundDirReader()
+  return Object.fromEntries(sessionKeys.map((sessionKey) => {
+    const branch = tabBranchFor(sessionKey, undefined, boundDirOf(sessionKey))
+    return [sessionKey, { ...tabModelFor(sessionKey), ...(branch ? { branch } : {}) }]
+  }))
 }
 
 /**

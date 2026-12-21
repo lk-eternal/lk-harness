@@ -49,6 +49,23 @@ describe("withDrafts", () => {
     expect(out[0].tabs[1].model).toBe("other")
   })
 
+  // 回归：草稿不在服务端会话树里，选了 git 目录后界面读不到分支、分支选择一直不显示
+  it("carries the branch the server reports for a draft session", () => {
+    const views = [view("ch1", [tab("a", { branch: "main" })])]
+    const out = withDrafts(
+      views,
+      [{ channelId: "ch1", sessionKey: "d1" }],
+      { d1: { branch: "release/1.36.1" } },
+    )
+    expect(out[0].tabs[0]).toMatchObject({ sessionKey: "d1", branch: "release/1.36.1" })
+    expect(out[0].tabs[1].branch).toBe("main")
+  })
+
+  it("leaves branch empty for a draft with no reported branch", () => {
+    const out = withDrafts([view("ch1", [])], [{ channelId: "ch1", sessionKey: "d1" }], { other: { branch: "main" } })
+    expect(out[0].tabs[0].branch).toBeUndefined()
+  })
+
   it("leaves model fields empty for a draft with no reported model", () => {
     const out = withDrafts([view("ch1", [])], [{ channelId: "ch1", sessionKey: "d1" }], { other: { model: "x" } })
     expect(out[0].tabs[0].model).toBeUndefined()
