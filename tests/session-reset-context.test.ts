@@ -25,6 +25,8 @@ import {
   stashCarryover,
 } from "../electron/carryover"
 import { sessionEntryDir } from "../src/shared/session-entry-paths"
+import { getSessionRecord, patchSessionRecord } from "../src/shared/session-overrides-store"
+import { initSessionModelStore } from "../src/shared/session-model-store"
 import { readSessionMemory, saveSessionMemory } from "../src/shared/session-memory"
 import { hasAppChatTitle, setAppChatTitleIfAbsent } from "../electron/app-chat-title-store"
 
@@ -73,6 +75,19 @@ describe("resetAllSessionContext", () => {
 
     expect(hasAppChatTitle("sk")).toBe(false)
     expect(hasAppChatTitle("other")).toBe(true)
+  })
+
+  it("每会话用量也清零：重置后不把旧会话的 tokens 算进新会话；别的会话的用量不动", () => {
+    initSessionModelStore(h.userData)
+    const usage = { engine: "llm" as const, tokens: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0 }, updatedAt: 1 }
+    patchSessionRecord("sk", { usage })
+    patchSessionRecord("other", { usage })
+    expect(getSessionRecord("sk")?.usage?.tokens?.input).toBe(100)
+
+    resetAllSessionContext("sk")
+
+    expect(getSessionRecord("sk")?.usage).toBeUndefined()
+    expect(getSessionRecord("other")?.usage?.tokens?.input).toBe(100)
   })
 
   it("只清本会话，别的会话的待搬运块不受影响", () => {

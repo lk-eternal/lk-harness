@@ -23,27 +23,20 @@ export function resetSessionUsageCacheForTests(): void {
   agyInflight = null
 }
 
-/** 大模型每条助手消息都会报 usage：累加进本会话记录（费用只有目录价算得出时才带） */
-export function recordLlmSessionUsage(sessionKey: string, delta: SessionTokenUsage, costCentsDelta: number): void {
+/** 大模型每条助手消息都会报 usage：累加进本会话记录 */
+export function recordLlmSessionUsage(sessionKey: string, delta: SessionTokenUsage): void {
   try {
     const current = getSessionRecord(sessionKey)?.usage
-    patchSessionRecord(sessionKey, { usage: accumulateSessionUsage(current, "llm", delta, costCentsDelta) })
+    patchSessionRecord(sessionKey, { usage: accumulateSessionUsage(current, "llm", delta) })
   } catch {
     // 用量只是展示，记失败不影响回合
   }
 }
 
 /** Cursor 的 getUsage 给的是整本账本的累计数：整份替换，不累加 */
-export function setCursorSessionUsage(sessionKey: string, tokens: SessionTokenUsage, costCents: number | undefined): void {
+export function setCursorSessionUsage(sessionKey: string, tokens: SessionTokenUsage): void {
   try {
-    patchSessionRecord(sessionKey, {
-      usage: {
-        engine: "cursor",
-        tokens,
-        ...(costCents && costCents > 0 ? { costCents } : {}),
-        updatedAt: Date.now(),
-      },
-    })
+    patchSessionRecord(sessionKey, { usage: { engine: "cursor", tokens, updatedAt: Date.now() } })
   } catch {
     // 用量只是展示，记失败不影响回合
   }

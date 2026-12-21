@@ -409,8 +409,8 @@ function handlePiSessionEvent(session: LlmSession, event: AgentSessionEvent): vo
   }
 
   if (event.type === "message_end") {
-    // 供应商随响应报的用量：累加进会话记录，界面输入框下方展示（没有价格时只记 tokens）
-    const usage = (event.message as { usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number; cost?: { total?: number } } }).usage
+    // 供应商随响应报的用量：累加进会话记录，界面输入框下方展示
+    const usage = (event.message as { usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; reasoning?: number } }).usage
     if (usage && (usage.input ?? 0) + (usage.output ?? 0) > 0) {
       recordLlmSessionUsage(session.sessionKey, {
         input: usage.input ?? 0,
@@ -418,7 +418,7 @@ function handlePiSessionEvent(session: LlmSession, event: AgentSessionEvent): vo
         cacheRead: usage.cacheRead ?? 0,
         cacheWrite: usage.cacheWrite ?? 0,
         reasoning: usage.reasoning,
-      }, (usage.cost?.total ?? 0) * 100)
+      })
     }
     flushLlmLog(session)
     if (isAssistantVisibleComplete(event.message)) {
