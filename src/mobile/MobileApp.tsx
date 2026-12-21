@@ -160,6 +160,8 @@ export default function MobileApp() {
   // 会话运行与未读状态
   const [unreadIds, setUnreadIds] = useState<Set<string>>(new Set())
   const [activity, setActivity] = useState<Record<string, SessionActivity>>({})
+  /** 亲眼见过还是活卡的回合卡 id：收口事件只有命中它才算未读，老卡的事后改动（如闲置结束撤「保活中」）不算 */
+  const liveCardIdsRef = useRef<Set<string>>(new Set())
 
   // 当前会话消息与输入状态
   const [items, setItems] = useState<AppChatItem[]>([])
@@ -453,11 +455,17 @@ export default function MobileApp() {
             const next = applyActivityItem(cur, ev.item)
             return next === cur ? prev : { ...prev, [activityId]: next }
           })
+          // 同步维护活卡集合：收口命中集合里的卡才算「在没看着时收口了」；老卡改动只走这集合之外，不冒绿点
+          let finishedLiveCard = false
+          if (ev.item.kind === "assistant") {
+            if (!ev.item.finished) liveCardIdsRef.current.add(ev.item.id)
+            else finishedLiveCard = liveCardIdsRef.current.delete(ev.item.id)
+          }
           if (sameChatSession(ev.sessionKey, selectedRef.current)) {
             liveBufferRef.current?.set(ev.item.id, ev.item)
             // 落在还没加载的更早区域的旧项（如旧问题卡收口）不并入，否则列表顶部凭空多出一条、和窗口之间缺一段
             setItems((prev) => (isBeyondLoadedWindow(ev.item, cursorRef.current, prev) ? prev : upsertItems(prev, [ev.item])))
-          } else if (ev.item.kind === "assistant" && ev.item.finished) {
+          } else if (finishedLiveCard) {
             setUnreadIds((prev) => new Set(prev).add(appChatSessionId(ev.sessionKey)))
           }
           setLastActive((prev) => ({
@@ -577,6 +585,12 @@ export default function MobileApp() {
       } else {
         resetLoadWindow(pageCursor, !!r.hasMore)
         setItems(tail)
+      }
+      // 历史里还没收口的回合卡播种进活卡集合：它之后在事件流里收口时才认得是自己看着收口的
+      for (const it of tail) {
+        if (it.kind !== "assistant") continue
+        if (it.finished) liveCardIdsRef.current.delete(it.id)
+        else liveCardIdsRef.current.add(it.id)
       }
       setActivity((prev) => ({ ...prev, [id]: activityFromItems(tail) }))
     })

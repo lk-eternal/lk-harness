@@ -4,7 +4,7 @@ import { channelIdFromSessionKey } from "../../../shared/channel-types"
 
 export type SessionStatus = "working" | "unread" | "idle"
 
-interface Entry {
+export interface Entry {
   sessionKey: string
   /** 还没收口的回合卡 */
   liveCardId?: string
@@ -14,7 +14,8 @@ interface Entry {
   unread: boolean
 }
 
-function applyItem(cur: Entry, item: AppChatItem, viewed: boolean): Entry {
+/** 一条聊天事件对会话状态的影响（导出供测试） */
+export function applyItem(cur: Entry, item: AppChatItem, viewed: boolean): Entry {
   switch (item.kind) {
     case "user":
       // 排队中的消息还在暂存区，Agent 没收到，谈不上「等待回应」；投递后（queued 清掉）才算
@@ -24,7 +25,11 @@ function applyItem(cur: Entry, item: AppChatItem, viewed: boolean): Entry {
       if (!item.finished) {
         return item.id === cur.liveCardId ? cur : { ...cur, liveCardId: item.id, awaiting: false }
       }
-      return { ...cur, liveCardId: undefined, unread: cur.unread || !viewed }
+      // 只有亲眼看着它从活卡收口的这一轮才算未读。老卡的事后改动不是新回复：闲置结束撤「保活中」
+      // 标记会把已收口的卡再发一次，不处理这一条，30 分钟没动弹后会凭空冒出未读绿点；
+      // 老卡的事件也不能把正在跑的那张卡的记录误清掉
+      const wasLive = item.id === cur.liveCardId
+      return { ...cur, liveCardId: wasLive ? undefined : cur.liveCardId, unread: cur.unread || (wasLive && !viewed) }
     case "text":
       // 独立文字消息（定时任务投递、send_text）没有回合卡，来了就算新消息
       return { ...cur, awaiting: false, unread: cur.unread || !viewed }
