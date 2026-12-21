@@ -7,7 +7,7 @@ import {
   getChannelFavoriteWorkspaces, setChannelFavoriteWorkspaces, removeWorkspaceFromChannelFavorites,
   type MessageChannel,
 } from "./config-store"
-import { parseChatKey, channelIdFromSessionKey, workspaceDirFromSessionKey, normalizeSessionKey, makeChatKey, resolveChannelResourceId, resolveChannelAudience, resolveChannelScene, type ChannelAudience } from "../src/shared/channel-types"
+import { parseChatKey, channelIdFromSessionKey, workspaceDirFromSessionKey, normalizeSessionKey, makeChatKey, resolveChannelResourceId, resolveChannelAudience, resolveChannelScene, normalizeSingleRunIdleMin, type ChannelAudience } from "../src/shared/channel-types"
 import { resolveVisitorLimits, sameVisitorLimits } from "../src/shared/visitor-limits"
 import { admitChat, denyReasonText, sameChannelAccess, type AdmitDenyReason } from "../src/shared/channel-access"
 import { createTempChatSession } from "../src/shared/temp-chat-session.js"
@@ -637,7 +637,8 @@ export async function enforceChannelAccess(channelId: string): Promise<{ stopped
 /**
  * 设置保存后，对比保存前后的通道配置（都要是套过默认值的）：
  * - 准入变了：别人不再被允许的会话停掉、积压消息丢掉；
- * - 访客限制变了（档位 / 额外开放的 MCP、Skill）：别人正在跑的会话停掉，下一条消息按新限制重启。
+ * - 访客限制变了（档位 / 额外开放的 MCP、Skill）：别人正在跑的会话停掉，下一条消息按新限制重启；
+ * - 单次请求连续对话变了：把新值同步给在跑的 SDK 会话（空闲立即退、回合中在回合边界退），下一条消息按新设置拉起。
  * 新增的通道没有「变」可言，跳过。
  */
 export async function applyChannelPolicyChanges(
@@ -655,6 +656,23 @@ export async function applyChannelPolicyChanges(
     if (!sameVisitorLimits(p, n)) {
       const stopped = await restartVisitorSessions(n.id)
       if (stopped > 0) broadcastLog(`[Channels] 「${label}」访客限制变更：已停止 ${stopped} 个会话，下一条消息按新限制重启`)
+    }
+    // 单次请求连续对话变了：把新值同步给这个通道在跑的 SDK 会话（空闲立即退、回合中在边界退，下一条消息按新设置拉起）
+    const singleRunChanged =
+      (p.singleRunMain ?? false) !== (n.singleRunMain ?? false)
+      || (p.singleRunOthers ?? false) !== (n.singleRunOthers ?? false)
+      || normalizeSingleRunIdleMin(p.singleRunIdleMinMain) !== normalizeSingleRunIdleMin(n.singleRunIdleMinMain)
+      || normalizeSingleRunIdleMin(p.singleRunIdleMinOthers) !== normalizeSingleRunIdleMin(n.singleRunIdleMinOthers)
+    if (singleRunChanged) {
+      const { listSdkWorkerSessionKeys, updateSdkWorkerSingleRun } = await import("./sdk-session-worker.js")
+      const { resolveChannelSessionFlags } = await import("../src/shared/channel-types.js")
+      let synced = 0
+      for (const k of listSdkWorkerSessionKeys()) {
+        if (resolveChannelForSession(k)?.id !== n.id) continue
+        const audience: ChannelAudience = isOthersQueueSession(k) ? "others" : "main"
+        if (updateSdkWorkerSingleRun(k, resolveChannelSessionFlags(n, audience))) synced++
+      }
+      if (synced > 0) broadcastLog(`[Channels] 「${label}」单次请求连续对话设置变更：已同步 ${synced} 个在跑会话，下一条消息生效`)
     }
   }
 }

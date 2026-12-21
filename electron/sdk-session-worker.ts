@@ -41,6 +41,10 @@ interface WorkerState {
   singleRun: boolean
   /** 连续对话空闲多少分钟没有新消息就收尾；0 = 不限 */
   singleRunIdleMin: number
+  /** 这个会话能不能开连续对话（引擎/任务/访客门槛，创建时定死）；设置变化后在此基础上重算 singleRun */
+  singleRunEligible: boolean
+  /** 设置里改了单次请求连续对话：在回合边界退出，下一条消息按新设置重新拉起 */
+  restartForSingleRun?: boolean
   /** 当前 run 的回合控制器；不在连续模式的 run 为 undefined */
   loop?: LoopRun<HostPromptDelivery>
   promptCtx: PromptAssemblyContext
@@ -181,6 +185,44 @@ export function endSdkStandby(sessionKey: string): boolean {
   const w = findWorkerState(sessionKey)
   if (!w?.loop) return false
   return w.loop.endByUser()
+}
+
+/** 当前全部 SDK worker 的会话键（设置变更时枚举在跑会话用） */
+export function listSdkWorkerSessionKeys(): string[] {
+  return [...workers.keys()]
+}
+
+/**
+ * 设置里改了单次请求连续对话：把新值同步给在跑的 worker。
+ * 翻转开关时不在回合中途硬切：空闲就立刻干净退出（下一条消息按新设置重新拉起），
+ * 正跑着回合就记个标记在回合边界退出；开着的 loop run 先让它收尾（关开关时）。只改空闲分钟数只更新字段。
+ * 返回是否生效（开关或分钟数有实际变化、且 worker 找得到）。
+ */
+export function updateSdkWorkerSingleRun(
+  sessionKey: string,
+  flags: { singleRun: boolean; singleRunIdleMin: number },
+): boolean {
+  const w = findWorkerState(sessionKey)
+  if (!w) return false
+  const nowSingleRun = w.singleRunEligible && flags.singleRun === true
+  const nowIdleMin = normalizeSingleRunIdleMin(flags.singleRunIdleMin)
+  if (nowSingleRun === w.singleRun && nowIdleMin === w.singleRunIdleMin) return false
+  const flipped = nowSingleRun !== w.singleRun
+  w.singleRunIdleMin = nowIdleMin
+  if (!flipped) return true
+  w.singleRun = nowSingleRun
+  // 正跑着一个 run（普通回合，或连续模式的一轮/等待中）：不打扰当前回合，边界再退；
+  // 关开关时先让 loop 收尾，模型回完这轮就停等，run 结束后正好在边界退出
+  const busy = w.inTurn || w.loop?.inTurn === true
+  if (!nowSingleRun) w.loop?.endBySetting()
+  pushUiLog("SDK", "INFO", `[${sessionKey}] 单次请求连续对话${nowSingleRun ? "已开启" : "已关闭"}（设置变更）：${busy ? "回合结束后退出，下一条消息生效" : "worker 退出，下一条消息生效"}`)
+  if (busy) {
+    w.restartForSingleRun = true
+    return true
+  }
+  // 空闲（正挂着 poll）：不等 poll 返回，立刻干净退出，走的是空闲退出同款路径
+  void stopSdkWorker(sessionKey).catch(() => undefined)
+  return true
 }
 
 function filterDeliverable(messages: PollMessage[]): PollMessage[] {
@@ -330,6 +372,8 @@ export function startSdkWorkerLoop(
     persistentPoll: boolean
     /** 单次请求连续对话（默认关；只在 persistentPoll 下有意义） */
     singleRun?: boolean
+    /** 能不能开连续对话的资格（引擎/任务/访客门槛已折算好）；没传按 singleRun 回退（老调用方保持原行为） */
+    singleRunEligible?: boolean
     /** 连续对话空闲多少分钟没有新消息就收尾（0 = 不限；没传按默认） */
     singleRunIdleMin?: number
     promptCtx: PromptAssemblyContext
@@ -346,6 +390,7 @@ export function startSdkWorkerLoop(
     persistentPoll: opts.persistentPoll,
     singleRun: opts.persistentPoll && opts.singleRun === true,
     singleRunIdleMin: normalizeSingleRunIdleMin(opts.singleRunIdleMin),
+    singleRunEligible: opts.persistentPoll && (opts.singleRunEligible ?? (opts.singleRun === true)),
     promptCtx: opts.promptCtx,
     taskMessage: opts.taskMessage,
     historyTurns: opts.historyTurns,
@@ -384,6 +429,12 @@ async function runWorkerLoop(state: WorkerState): Promise<void> {
       state.phase = "listening"
       inFlight = []
       flushTurnEndWaiters(state)
+
+      // 设置里改了单次请求连续对话开关：到回合边界退出，下一条消息按新设置重新拉起（回复工具是否挂载也随之正确）
+      if (state.restartForSingleRun) {
+        pushUiLog("SDK", "INFO", `[${sessionKey}] 单次请求连续对话设置已变更，worker 在回合边界退出（下一条消息按新设置拉起）`)
+        break
+      }
 
       let pollResult
       try {

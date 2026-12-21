@@ -1249,6 +1249,8 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
   const keepSession = opts.keepSession ?? true
   const persistentPoll = keepSession && (opts.persistentPoll ?? true)
   const singleRun = persistentPoll && opts.singleRun === true && chatType !== "task" && !opts.visitor
+  // 能开连续对话的资格（不含设置开关本身）：设置里改开关后，worker 据此重算是否生效，无资格的会话不会被打开开关误开
+  const singleRunEligible = persistentPoll && chatType !== "task" && !opts.visitor
 
   try {
     ensureSdkBinaryPaths()
@@ -1471,6 +1473,7 @@ export async function launchSdkAgent(opts: SdkLaunchOptions): Promise<{ ok: bool
     void startSdkWorkerLoop(session, {
       persistentPoll,
       singleRun,
+      singleRunEligible,
       singleRunIdleMin: normalizeSingleRunIdleMin(opts.singleRunIdleMin),
       promptCtx,
       taskMessage: promptCtx.taskMessage,

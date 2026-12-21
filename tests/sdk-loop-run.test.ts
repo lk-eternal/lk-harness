@@ -317,6 +317,30 @@ describe("回合控制器", () => {
     expect(loop.endByUser()).toBe(false)
   })
 
+  it("设置里关了连续对话（等待中）：当前等待返回 end 不是 error，再关一次不生效", async () => {
+    const loop = createLoopRun(makeDeps({ poll: scriptedPoll([]) }))
+    loop.begin(firstTurn)
+    const pending = loop.wait(new AbortController().signal)
+    await vi.waitFor(() => expect(loop.waiting).toBe(true))
+    expect(loop.endBySetting()).toBe(true)
+    const r = await pending
+    expect(r).toEqual({ kind: "end", reason: expect.stringContaining("已在设置中关闭") })
+    expect(loop.exitReason).toBe("setting-off")
+    expect(loop.endBySetting()).toBe(false)
+  })
+
+  it("设置里关了连续对话（回合进行中）：不打断这一轮，但下一次等待直接返回 end，不再 poll", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([]) })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    expect(loop.inTurn).toBe(true)
+    expect(loop.endBySetting()).toBe(true)
+    expect((await loop.wait(new AbortController().signal))).toEqual({
+      kind: "end", reason: expect.stringContaining("已在设置中关闭"),
+    })
+    expect(vi.mocked(deps.poll)).not.toHaveBeenCalled()
+  })
+
   it("读消息失败：返回 error（带原因）而不是抛，run 之后由 worker 的常规流程接手", async () => {
     const loop = createLoopRun(makeDeps({ poll: scriptedPoll([new Error("Daemon 未运行")]) }))
     loop.begin(firstTurn)

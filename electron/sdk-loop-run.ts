@@ -8,7 +8,7 @@ import { LOOP_WAIT_CAP_MS, type LoopWaitResult } from "../src/shared/loop-protoc
  * 这里不碰任何 Electron / SDK 细节：领消息、收口、开轮都由调用方注入，方便单测。
  */
 
-export type LoopExitReason = "daemon-end" | "poll-failed" | "begin-failed" | "idle" | "user-end"
+export type LoopExitReason = "daemon-end" | "poll-failed" | "begin-failed" | "idle" | "user-end" | "setting-off"
 
 /** 一轮：这一批消息，以及随这一轮交给模型的宿主提示词（收口时用来记指纹） */
 export interface LoopTurn<D = unknown> {
@@ -77,6 +77,9 @@ export interface LoopRun<D = unknown> {
   /** 用户点了「结束保活」：让正在挂着的等待以 end 返回（模型收尾结束这个 run），返回是否生效。
    *  run 已结束、或正有一轮在进行中（保活钮本不该出现）时不生效，返回 false */
   endByUser(): boolean
+  /** 设置里关了连续对话：让这个 run 收尾（正在挂着的等待以 end 返回；正有一轮在进行中则下一次等待入口直接 end），
+   *  不打断进行中的那一轮。run 已结束时不生效，返回 false */
+  endBySetting(): boolean
 }
 
 /** 事件流（agent-sdk 的 handleSdkEvent）需要看到的那一小块：要不要丢事件、要不要藏等待命令的调用 */
@@ -91,6 +94,7 @@ const END_TEXT: Record<LoopExitReason, string> = {
   "begin-failed": "",
   idle: "已经很久没有新消息，先收尾（用户下一条消息会自动接上这段对话）",
   "user-end": "用户已结束本次连续对话（保活）",
+  "setting-off": "用户已在设置中关闭连续对话，本轮收尾后下一条消息按普通方式处理",
 }
 
 export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
@@ -151,11 +155,11 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     return { kind: "end", reason: END_TEXT[reason] }
   }
 
-  /** 用户点了结束保活：等待被 aborted 时不是出错，是干净的 end（模型收尾即可） */
-  let userEnded = false
+  /** 有人请求结束这个 run（点结束保活钮、或设置里关了开关）：等待被 aborted 时不是出错，是干净的 end（模型收尾即可） */
+  let endRequested: LoopExitReason | undefined
   function abortResult(): LoopWaitResult {
-    return userEnded
-      ? { kind: "end", reason: END_TEXT["user-end"] }
+    return endRequested
+      ? { kind: "end", reason: END_TEXT[endRequested] }
       : { kind: "error", reason: "等待被中止" }
   }
 
@@ -298,8 +302,15 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     undelivered() { return open !== null && open.fromWait === true && !produced },
     endByUser() {
       if (closed || exitReason || open) return false
-      userEnded = true
+      endRequested = "user-end"
       exitReason = "user-end"
+      activeWait?.abort()
+      return true
+    },
+    endBySetting() {
+      if (closed || exitReason) return false
+      endRequested = "setting-off"
+      exitReason = "setting-off"
       activeWait?.abort()
       return true
     },

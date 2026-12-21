@@ -56,7 +56,7 @@ vi.mock("../electron/session-retention", () => ({
   rolloverSessionLedgerIfNeeded: mocks.rollover,
 }))
 
-import { interruptSdkWorkerTurn, isSdkWorkerActive, startSdkWorkerLoop, stopSdkWorker } from "../electron/sdk-session-worker"
+import { interruptSdkWorkerTurn, isSdkWorkerActive, startSdkWorkerLoop, stopSdkWorker, updateSdkWorkerSingleRun } from "../electron/sdk-session-worker"
 
 afterAll(async () => { await stopLoopWaitServer() })
 
@@ -83,10 +83,11 @@ function fakeSession(sessionKey: string, cancel?: () => void): FakeSession {
   }
 }
 
-function start(session: FakeSession, opts: { singleRun?: boolean; singleRunIdleMin?: number } = {}): void {
+function start(session: FakeSession, opts: { singleRun?: boolean; singleRunIdleMin?: number; singleRunEligible?: boolean } = {}): void {
   void startSdkWorkerLoop(session as never, {
     persistentPoll: true,
     singleRun: opts.singleRun ?? true,
+    singleRunEligible: opts.singleRunEligible,
     singleRunIdleMin: opts.singleRunIdleMin,
     promptCtx: {} as never,
     firstTurn: true,
@@ -576,5 +577,95 @@ describe("回复页脚的「保活中」", () => {
 
     expect(mocks.standbyOff).not.toHaveBeenCalled()
     await stopSdkWorker("s-plain-standby")
+  })
+})
+
+describe("设置里改单次请求连续对话：同步给在跑的 worker", () => {
+  it("worker 空闲时打开开关：立刻干净退出（下一条消息按新设置拉起），没变化时不动作", async () => {
+    mocks.hostNonBlockingPoll.mockResolvedValue({ messages: [] })
+    blockingPollScript([]) // 没消息就一直挂着
+    const session = fakeSession("s-toggle-idle-on")
+
+    start(session, { singleRun: false, singleRunEligible: true })
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1))
+    // 值没变（还是关）：不动作
+    expect(updateSdkWorkerSingleRun("s-toggle-idle-on", { singleRun: false, singleRunIdleMin: 30 })).toBe(false)
+    expect(isSdkWorkerActive("s-toggle-idle-on")).toBe(true)
+
+    expect(updateSdkWorkerSingleRun("s-toggle-idle-on", { singleRun: true, singleRunIdleMin: 30 })).toBe(true)
+    await vi.waitFor(() => expect(isSdkWorkerActive("s-toggle-idle-on")).toBe(false))
+    expect(mocks.executeSdkTurn).not.toHaveBeenCalled()
+  })
+
+  it("正跑回合时打开开关：不打断当前回合，回合结束在边界退出，不再领下一条", async () => {
+    firstMessage()
+    blockingPollScript([])
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    mocks.executeSdkTurn.mockImplementationOnce(async () => { await gate; return { ok: true } })
+    const session = fakeSession("s-toggle-busy-on")
+
+    start(session, { singleRun: false, singleRunEligible: true })
+    await vi.waitFor(() => expect(mocks.executeSdkTurn).toHaveBeenCalledTimes(1))
+    expect(updateSdkWorkerSingleRun("s-toggle-busy-on", { singleRun: true, singleRunIdleMin: 30 })).toBe(true)
+    expect(isSdkWorkerActive("s-toggle-busy-on")).toBe(true) // 回合还没完，不打断
+
+    release()
+    await vi.waitFor(() => expect(isSdkWorkerActive("s-toggle-busy-on")).toBe(false))
+    // 退出前没有再去挂监听领下一条
+    expect(mocks.hostBlockingPoll).not.toHaveBeenCalled()
+  })
+
+  it("关闭开关：挂着的等待立即以结束返回（文案说明已在设置中关闭），模型收尾后 worker 在边界退出", async () => {
+    firstMessage()
+    blockingPollScript([])
+    const outputs: string[] = []
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      const url = waitUrlOf(prompt)
+      session.loop!.hideCall("c1")
+      outputs.push(await curl(url))
+      return { ok: true }
+    })
+    const session = fakeSession("s-toggle-off")
+
+    start(session)
+    await vi.waitFor(() => expect(session.loop!.waiting).toBe(true))
+    expect(updateSdkWorkerSingleRun("s-toggle-off", { singleRun: false, singleRunIdleMin: 30 })).toBe(true)
+
+    await vi.waitFor(() => expect(outputs).toHaveLength(1))
+    expect(outputs[0].split("\n")[0]).toBe(LOOP_END_MARK)
+    expect(outputs[0]).toContain("用户已在设置中关闭连续对话")
+    await vi.waitFor(() => expect(isSdkWorkerActive("s-toggle-off")).toBe(false))
+  })
+
+  it("只改空闲分钟数：worker 不退出、不打断等待，相同值再推一次不动作", async () => {
+    firstMessage()
+    blockingPollScript([])
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      const url = waitUrlOf(prompt)
+      session.loop!.hideCall("c1")
+      await curl(url)
+      return { ok: true }
+    })
+    const session = fakeSession("s-toggle-idle-min")
+
+    start(session, { singleRunIdleMin: 30 })
+    await vi.waitFor(() => expect(session.loop!.waiting).toBe(true))
+    expect(updateSdkWorkerSingleRun("s-toggle-idle-min", { singleRun: true, singleRunIdleMin: 45 })).toBe(true)
+    expect(isSdkWorkerActive("s-toggle-idle-min")).toBe(true)
+    expect(updateSdkWorkerSingleRun("s-toggle-idle-min", { singleRun: true, singleRunIdleMin: 45 })).toBe(false)
+    await stopSdkWorker("s-toggle-idle-min")
+  })
+
+  it("没有连续对话资格的会话（访客/任务档）：打开开关也不生效，worker 不退出", async () => {
+    mocks.hostNonBlockingPoll.mockResolvedValue({ messages: [] })
+    blockingPollScript([])
+    const session = fakeSession("s-toggle-ineligible")
+
+    start(session, { singleRun: false }) // 没传 eligible：按 singleRun 回退为无资格
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1))
+    expect(updateSdkWorkerSingleRun("s-toggle-ineligible", { singleRun: true, singleRunIdleMin: 30 })).toBe(false)
+    expect(isSdkWorkerActive("s-toggle-ineligible")).toBe(true)
+    await stopSdkWorker("s-toggle-ineligible")
   })
 })
