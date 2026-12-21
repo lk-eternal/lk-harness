@@ -302,6 +302,8 @@ const api = {
   }> => ipcRenderer.invoke("session:dashboard-tree"),
   getSessionModels: (sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string }>> =>
     ipcRenderer.invoke("session:models", sessionKeys),
+  getSessionUsage: (sessionKeys: string[]): Promise<Record<string, import("../src/shared/session-usage").SessionUsageInfo>> =>
+    ipcRenderer.invoke("session:usage", sessionKeys),
   addChannelFavoriteWorkspace: (channelId: string, dir: string): Promise<{ ok: boolean; favoriteWorkspaces?: string[]; error?: string }> =>
     ipcRenderer.invoke("channel:add-favorite-workspace", channelId, dir),
   switchSession: (sessionKey: string): Promise<{ ok: boolean; error?: string }> =>

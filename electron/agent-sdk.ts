@@ -51,6 +51,7 @@ import {
   clearSessionOverride,
   recordModelUse,
 } from "../src/shared/session-model-store.js"
+import { setCursorSessionUsage } from "./session-usage-view"
 import {
   patchSessionRecord,
   getSessionRecord,
@@ -952,6 +953,20 @@ function startRunLifecycle(session: SdkSessionAgent, run: Run): Promise<SdkTurnR
 
   return streamRunEvents(session, run).then(async () => {
     const sessionKey = session.sessionKey
+    // 用量展示用：整本账本的累计用量异步取了存进会话记录，取不到不影响收尾；金额优先实际扣费，没有时用按量折算的 raw
+    void (async () => {
+      try {
+        const usage = await session.agent.getUsage()
+        const t = usage?.usage
+        if (!t || (!t.totalTokens && !t.inputTokens && !t.outputTokens)) return
+        const charged = usage.cost?.chargedCents
+        setCursorSessionUsage(sessionKey, {
+          input: t.inputTokens, output: t.outputTokens,
+          cacheRead: t.cacheReadTokens, cacheWrite: t.cacheWriteTokens,
+          reasoning: t.reasoningTokens,
+        }, charged && charged > 0 ? charged : usage.cost?.rawCostCents)
+      } catch { /* best-effort */ }
+    })()
     if (session.abortController.signal.aborted) {
       session.run = null
       pushUiLog("SDK", "INFO", `[${sessionKey}] Agent 已中止（用户停止或 daemon 关闭）`)

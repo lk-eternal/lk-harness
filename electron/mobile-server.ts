@@ -47,6 +47,7 @@ import { parseBranchTarget } from "../src/shared/git-branch"
 import { getAppChatTitles, subscribeAppChatTitles } from "./app-chat-title"
 import { broadcastLog, subscribeSessionStatus } from "./ui-logger"
 import { initSessionModelStore, listQuickModels } from "../src/shared/session-model-store.js"
+import { getSessionUsages } from "./session-usage-view"
 import type { AppChatSendPayload } from "../src/shared/app-chat-types"
 import { parseHistoryQuery } from "../src/shared/app-chat-history-page"
 import { computeChallengeProof, createFileTicketStore, isPathInside } from "../src/shared/mobile-access.js"
@@ -548,6 +549,13 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const sessionKeys = Array.isArray(body.sessionKeys) ? body.sessionKeys.map(String).slice(0, 50) : []
       initSessionModelStore(app.getPath("userData"))
       sendJson(res, 200, { ok: true, models: resolveSessionModels(sessionKeys) })
+      return
+    }
+    case "/api/mobile/session-usage": {
+      // 输入框下方的用量行（和桌面端 session:usage 一致）
+      const sessionKeys = Array.isArray(body.sessionKeys) ? body.sessionKeys.map(String).slice(0, 50) : []
+      initSessionModelStore(app.getPath("userData"))
+      sendJson(res, 200, { ok: true, usage: getSessionUsages(sessionKeys) })
       return
     }
     case "/api/mobile/list-models": {

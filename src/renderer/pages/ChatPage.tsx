@@ -42,6 +42,7 @@ import { useFindShortcut } from "../hooks/useFindShortcut"
 import { appChatSessionDir, appChatSessionId, appChatSessionName, canRebindSessionDir, chatDirOptions, chatStreamItems, isQueuedUserItem, planDirChoice, sameChatDir, visibleChatTabs } from "../../shared/app-chat-types"
 import { hideDeletedTabs, markSessionDeleted, type DeletedSessions } from "../../shared/deleted-sessions"
 import { canSwitchBranch, sharedSessionCount } from "../../shared/git-branch"
+import { formatSessionUsage } from "../../shared/session-usage"
 import { CHANNEL_TYPE_LABELS, workspaceDirFromSessionKey, type AgentResource } from "../../shared/channel-types"
 import { describeAppChannelIssue, ensureAppChannel, planAppChannel, type AppChannelIssue, type EnsureAppChannelIO } from "../../shared/app-channel-ensure"
 import { emptyChannel } from "../channel-defaults"
@@ -611,6 +612,23 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
   // 会话进程在线 ≠ AI 在干活（回复完 Agent 仍挂在 poll 上）：以未收口的回合卡 / 待处理的用户消息为准
   const hasLiveTurn = items.some((it) => it.kind === "assistant" && !it.finished)
   const busy = !!tab?.running && (hasLiveTurn || items[items.length - 1]?.kind === "user")
+
+  // 输入框下方的用量行：切会话读一次、回合收尾（busy 落下）再读一次、每分钟兜底
+  const [usageText, setUsageText] = useState("")
+  useEffect(() => {
+    if (!selected) { setUsageText(""); return }
+    let cancelled = false
+    const load = async () => {
+      try {
+        const r = await window.electronAPI.getSessionUsage([selected])
+        if (!cancelled) setUsageText(formatSessionUsage(r[selected]))
+      } catch { /* 用量只是展示，读不到就不显示 */ }
+    }
+    void load()
+    const timer = window.setInterval(() => void load(), 60_000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [selected, busy])
+
   const noChannel = loaded && views.length === 0
   const issueText = describeAppChannelIssue(channelIssue)
 
@@ -959,6 +977,8 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                         switching={modelBusy}
                         onSelect={(m) => void switchModel(m)}
                       />
+                      {/* key 按会话：切会话后 React 复用同一节点时不残留上一个会话的用量 */}
+                      {usageText && <span key={selected ?? ""} className="truncate text-[11px] text-fg-faint">{usageText}</span>}
                     </>
                   }
                   onSend={(t, imgs) => void send(t, imgs)}

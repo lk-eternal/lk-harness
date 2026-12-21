@@ -520,6 +520,15 @@ export async function fetchSessionModels(
   return await callApi(baseUrl, token, "/api/mobile/session-models", { sessionKeys })
 }
 
+/** 输入框下方用量行的数据（口径与桌面端一致，格式化在界面侧用共享的 formatSessionUsage） */
+export async function fetchSessionUsage(
+  baseUrl: string,
+  token: string,
+  sessionKeys: string[],
+): Promise<{ ok: boolean; usage?: Record<string, import("../shared/session-usage").SessionUsageInfo>; error?: string }> {
+  return await callApi(baseUrl, token, "/api/mobile/session-usage", { sessionKeys })
+}
+
 /**
  * 供应商的一行模型。同一个 id 可能有好几行（模型的不同推理档位），靠 params（JSON 字符串）区分；
  * 没有 params 字段的供应商（LLM 类）等同于没有参数。

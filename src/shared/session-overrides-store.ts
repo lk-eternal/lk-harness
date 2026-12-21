@@ -11,6 +11,7 @@ import {
   sessionStatePath,
 } from "./session-entry-paths.js"
 import { sessionStateDir } from "./data-paths.js"
+import type { SessionUsageInfo } from "./session-usage.js"
 
 /** 单会话扁平记录：模型/供应商/推理 + SDK·Pi 续聊元数据（不含 senderOpenId） */
 export interface SessionOverrideRecord {
@@ -33,6 +34,8 @@ export interface SessionOverrideRecord {
   /** Antigravity 会话：agy 自己的 session id（ACP session/resume 用；和 SDK 的 agentId 分开，换引擎时互不串） */
   agySessionId?: string
   streamCardId?: string
+  /** 每会话用量（界面输入框下方那一行的数据）：cursor/llm 回合结束时写入 */
+  usage?: SessionUsageInfo
   updatedAt: number
 }
 
@@ -219,6 +222,7 @@ function isRecordEmpty(r: SessionOverrideRecord): boolean {
     && !r.protocolHash
     && !r.agySessionId
     && !r.streamCardId
+    && !r.usage
   )
 }
 

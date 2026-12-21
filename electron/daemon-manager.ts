@@ -47,6 +47,7 @@ import {
 } from "./agent-engine"
 import { noteGlobalSdkError, clearSdkFailStreak, checkSdkApiKey, listSdkModels } from "./agent-sdk"
 import { initSessionModelStore, listQuickModels, getSessionOverride, removeRecentModel } from "../src/shared/session-model-store.js"
+import { getSessionUsages } from "./session-usage-view"
 import { initHarnessMcpStore } from "../src/shared/harness-mcp-store.js"
 import { initHarnessRuleStore } from "../src/shared/harness-rule-store.js"
 import { registerFeishuApp } from "./feishu-register"
@@ -2023,6 +2024,7 @@ export function initDaemonManager(): void {
   ipcMain.handle("session:list-tabs", () => listMainSessionTabs())
   ipcMain.handle("session:dashboard-tree", () => listDashboardTree())
   ipcMain.handle("session:models", (_e, sessionKeys: string[]) => resolveSessionModels(sessionKeys))
+  ipcMain.handle("session:usage", (_e, sessionKeys: string[]) => getSessionUsages(sessionKeys))
   ipcMain.handle("channel:add-favorite-workspace", (_e, channelId: string, dir: string) => {
     const ch = getChannel(channelId)
     if (!ch) return { ok: false as const, error: "通道不存在" }

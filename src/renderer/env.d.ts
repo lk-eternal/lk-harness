@@ -345,6 +345,7 @@ declare global {
       error?: string
     }>
     getSessionModels(sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string }>>
+    getSessionUsage(sessionKeys: string[]): Promise<Record<string, import("../shared/session-usage").SessionUsageInfo>>
     addChannelFavoriteWorkspace(channelId: string, dir: string): Promise<{ ok: boolean; favoriteWorkspaces?: string[]; error?: string }>
     switchSession(sessionKey: string): Promise<{ ok: boolean; error?: string }>
     deleteSession(sessionKey: string): Promise<{ ok: boolean; error?: string; label?: string }>

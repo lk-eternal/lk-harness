@@ -27,6 +27,7 @@ import { createDraftStore } from "../shared/composer-drafts"
 import { createUploadGate, waitForUploadsBeforeSend, type UploadBatchResult } from "../shared/upload-gate"
 import { hideDeletedTabs, markSessionDeleted, type DeletedSessions } from "../shared/deleted-sessions"
 import { pickDefaultTab } from "../shared/session-archive"
+import { formatSessionUsage } from "../shared/session-usage"
 import { appendTasksNote } from "../shared/session-schedule"
 import { isSessionPinned, parsePinnedIds, setSessionPinned } from "../shared/app-chat-pins"
 import { applyGroupPatch, DEFAULT_GROUP_STATES, groupOf, parseGroupStates, type GroupStatePatch, type SessionGroupStates, type SessionListGroupId } from "../shared/session-groups"
@@ -62,6 +63,7 @@ import {
   fetchHistory,
   fetchMobileTasksBoundToDelete,
   fetchSessionModels,
+  fetchSessionUsage,
   imageExtOf,
   loadMobileTheme,
   loadPairConfig,
@@ -687,6 +689,23 @@ export default function MobileApp() {
   const busy =
     (!!selected && sessionStatus(selected, !!currentTab?.running) === "working") ||
     items.some((it) => it.kind === "assistant" && !it.finished)
+
+  // 输入框下方的用量行：切会话/回合收尾时读一次，每分钟兜底（桌面端同一口径）
+  const [usageText, setUsageText] = useState("")
+  useEffect(() => {
+    const baseUrl = route.activeUrl
+    if (!selected || !baseUrl || !pairCfg?.token) { setUsageText(""); return }
+    let cancelled = false
+    const load = async () => {
+      try {
+        const r = await fetchSessionUsage(baseUrl, pairCfg.token, [selected])
+        if (!cancelled) setUsageText(formatSessionUsage(r.usage?.[selected]))
+      } catch { /* 用量只是展示，读不到就不显示 */ }
+    }
+    void load()
+    const timer = window.setInterval(() => void load(), 60_000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [selected, busy, route.activeUrl, pairCfg?.token])
   // 电脑端暂存区里排队中的消息（Agent 还没收到）不进聊天流，投递后才出现
   const streamItems = useMemo(() => chatStreamItems(items), [items])
   const queuedItems = useMemo(() => items.filter(isQueuedUserItem), [items])
@@ -1539,6 +1558,9 @@ export default function MobileApp() {
             </button>
           )}
         </div>
+
+        {/* 用量行：key 按会话，切会话不残留上一个会话的数字 */}
+        {usageText && <div key={selected ?? ""} className="mt-1.5 px-1 text-[11px] text-fg-faint">{usageText}</div>}
       </footer>
 
       {/* ═══ 抽屉与底部弹窗 ═══ */}
