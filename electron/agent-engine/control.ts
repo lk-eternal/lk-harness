@@ -6,6 +6,7 @@ import { app } from "electron"
 import { getAgentEngine, getAllAgentEngines, agentEngineKind } from "./factory"
 import { clearMirror, clearSessionCarryover, initCarryoverStore } from "../carryover.js"
 import { clearSessionMemory } from "../../src/shared/session-memory.js"
+import { removeAppChatTitle } from "../app-chat-title-store"
 // 静态导入、不要改回动态 import：打包时 Rollup 曾只按另一个「全 null 字面量」调用点
 // 把 applySessionProviderSwitch 折叠成只清空，切供应商就成了点了没反应（源码测试测不出来）
 import { applySessionProviderSwitch, initSessionModelStore } from "../../src/shared/session-model-store.js"
@@ -56,7 +57,9 @@ export function handleAgentPollPhase(
   }
 }
 
-/** 引擎各清自己的账本与 resume；镜像、待搬运块、会话记忆是引擎无关的会话级历史，在这里统一清 */
+/** 引擎各清自己的账本与 resume；镜像、待搬运块、会话记忆是引擎无关的会话级历史，在这里统一清。
+ *  会话标题也算会话级残留：重置后是全新会话，旧标题留着会让新会话既不重新起标题、提示词里也不再带起名提醒，
+ *  所以一并删掉，下一条消息重新起（手动改过名也会删——手动名和自动标题同存一处，分不出来） */
 export function resetAllSessionContext(sessionKey: string): void {
   for (const e of getAllAgentEngines()) {
     e.resetSessionContext(sessionKey)
@@ -65,6 +68,7 @@ export function resetAllSessionContext(sessionKey: string): void {
   clearMirror(sessionKey)
   clearSessionCarryover(sessionKey)
   clearSessionMemory(app.getPath("userData"), sessionKey)
+  removeAppChatTitle(sessionKey)
 }
 
 export function clearAllAgentFailStreaks(): void {

@@ -628,6 +628,19 @@ export class AppChat {
   }
 
   /**
+   * 会话重置时关掉全部还没交给 Agent 的问题：已选的去掉等待标记留痕，没选的标上关闭说明。
+   * 和 closeEndedQuestions 的区别：不分轮次是否结束（重置就是要作废整段旧会话），也不返回汇总——
+   * 答案不能进新会话；关完之后它们就不是待答问题了，重置后下一条消息的收口不会再把它们交出去。
+   * 返回关掉的题数；没有待答问题返回 0。
+   */
+  closeUndeliveredQuestions(sessionKey: string, note: string): number {
+    const entry = this.entry(sessionKey);
+    const pending = entry.items.filter((i): i is AppChatQuestionItem => isUndeliveredQuestion(i));
+    for (const q of pending) this.upsert(entry, q.answered ? withoutHeld(q) : { ...q, closedNote: note });
+    return pending.length;
+  }
+
+  /**
    * 阻塞式提问：把这一轮里指定题号的几道题当作一批来等（见 question-wait）。
    * 答完了就把这批的答案消费掉（去掉 held，算已交付，不会再作为消息交给 Agent）；
    * 用户打字时已选的同样消费、没选的关掉。nos 里有这一轮没有的题号返回 undefined。

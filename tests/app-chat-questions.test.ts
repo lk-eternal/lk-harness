@@ -191,6 +191,35 @@ describe("问题没选完就直接发消息", () => {
   })
 })
 
+describe("重置时关未交付的问题", () => {
+  it("没选的关掉标上说明、已选的去掉等待标记留痕，两样都不再是待答问题", () => {
+    const q1 = ask("用哪个库？", ["A", "B"])
+    const q2 = ask("第二题？")
+    chat.answerQuestion(SESSION, q1, "A")
+    expect(chat.closeUndeliveredQuestions(SESSION, "会话已重置，问题已关闭")).toBe(2)
+    expect(question(q1)).toMatchObject({ answered: "A" })
+    expect(question(q1).held).toBeUndefined()
+    expect(question(q2).closedNote).toBe("会话已重置，问题已关闭")
+    expect(chat.answerQuestion(SESSION, q2, "是")).toEqual({ ok: false })
+  })
+
+  it("关完之后下一条消息的收口不会把旧答案交出去（重置不泄漏到新会话）", () => {
+    const q1 = ask("用哪个库？", ["A", "B"])
+    ask("第二题？")
+    chat.answerQuestion(SESSION, q1, "A")
+    chat.closeUndeliveredQuestions(SESSION, "会话已重置，问题已关闭")
+    expect(chat.closeEndedQuestions(SESSION, "问题已关闭")).toBeUndefined()
+    expect(chat.closeUndeliveredQuestions(SESSION, "会话已重置，问题已关闭")).toBe(0)
+  })
+
+  it("别的会话的题不动；没有待答问题返回 0", () => {
+    const other = ask("别的会话的题", ["是", "否"], OTHER_SESSION)
+    expect(chat.closeUndeliveredQuestions(SESSION, "会话已重置，问题已关闭")).toBe(0)
+    expect(question(other, OTHER_SESSION).closedNote).toBeUndefined()
+    expect(question(other, OTHER_SESSION).held).toBeUndefined()
+  })
+})
+
 describe("落盘", () => {
   it("已选但还没交出的状态重启后还在，接着选完照样一次交出", () => {
     const q1 = ask("第一题")

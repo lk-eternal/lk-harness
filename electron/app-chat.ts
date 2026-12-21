@@ -140,16 +140,15 @@ export function setAppChatSessionGroup(group: unknown, patch: unknown): AppChatR
   }
 }
 
-/** 会话里第一条非指令的文字消息，作为生成标题的素材 */
-async function firstUserText(sessionKey: string): Promise<string | undefined> {
-  const r = await callAppChatDaemon("history", { sessionKey })
-  const first = r.items?.find((it) => it.kind === "user" && it.text.trim() !== "" && !it.text.trim().startsWith("/"))
-  return first?.kind === "user" ? first.text : undefined
-}
-
 export async function sendAppChatMessage(payload: AppChatSendPayload): Promise<AppChatResult> {
   const r = await callAppChatDaemon("send", payload)
-  if (r.ok && !payload.questionId) void ensureAppChatTitle(payload.sessionKey, () => firstUserText(payload.sessionKey))
+  if (r.ok && !payload.questionId) {
+    // 起标题的素材就是刚发出的这条：新会话里它是第一条，重置后它是重置后的第一条。
+    // 从全历史捞「第一条非指令消息」在重置后会捞到重置前的消息，标题就起错了话题；
+    // 指令和纯图片没有可起标题的文字，这次不起、等下一条文字消息再试
+    const text = payload.text?.trim() ?? ""
+    void ensureAppChatTitle(payload.sessionKey, async () => (text && !text.startsWith("/") ? text : undefined))
+  }
   return r
 }
 

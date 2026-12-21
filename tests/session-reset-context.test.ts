@@ -5,7 +5,10 @@ import * as path from "node:path"
 
 const h = vi.hoisted(() => ({ userData: "", resetCalls: [] as string[] }))
 
-vi.mock("electron", () => ({ app: { getPath: () => h.userData } }))
+vi.mock("electron", () => ({
+  app: { getPath: () => h.userData },
+  BrowserWindow: { getAllWindows: () => [] },
+}))
 vi.mock("../electron/agent-engine/factory", () => ({
   getAgentEngine: () => { throw new Error("unused") },
   getAllAgentEngines: () => [{ resetSessionContext: (k: string) => { h.resetCalls.push(k) } }],
@@ -23,6 +26,7 @@ import {
 } from "../electron/carryover"
 import { sessionEntryDir } from "../src/shared/session-entry-paths"
 import { readSessionMemory, saveSessionMemory } from "../src/shared/session-memory"
+import { hasAppChatTitle, setAppChatTitleIfAbsent } from "../electron/app-chat-title-store"
 
 describe("resetAllSessionContext", () => {
   beforeEach(() => {
@@ -59,6 +63,16 @@ describe("resetAllSessionContext", () => {
 
     expect(readSessionMemory(h.userData, "sk")).toEqual([])
     expect(readSessionMemory(h.userData, "other")).toMatchObject([{ key: "b", content: "2" }])
+  })
+
+  it("会话标题也删掉：重置后是全新会话，标题留着会让新会话不重新起标题、提示词里也不再带起名提醒；别的会话的不动", () => {
+    expect(setAppChatTitleIfAbsent("sk", "旧话题的标题")).toBe(true)
+    expect(setAppChatTitleIfAbsent("other", "别的话题")).toBe(true)
+
+    resetAllSessionContext("sk")
+
+    expect(hasAppChatTitle("sk")).toBe(false)
+    expect(hasAppChatTitle("other")).toBe(true)
   })
 
   it("只清本会话，别的会话的待搬运块不受影响", () => {

@@ -291,6 +291,8 @@ export interface AppChatResult {
   sessionGroups?: SessionGroupStates;
   /** send：发送时带的图片路径 → 收进会话目录后消息里记的路径（手机端据此把本机已有的图当作这条消息里的图，不用再下载）；被丢掉的图不在里面 */
   adoptedImages?: Record<string, string>;
+  /** questions-close：重置时关掉的未交付问题数 */
+  closed?: number;
 }
 
 /**

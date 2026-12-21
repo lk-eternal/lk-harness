@@ -9,9 +9,13 @@ import type { QueuedMessageRef } from "./send-queued-now"
  * 重置是用户（或 Agent 自己）主动叫停的，不是掉线。不丢的话，新 Agent 一起来就领到同一批消息：
  * 「重置一下会话」被当成新活再执行一遍、再重置、再被重投……一直循环，用户新发的消息也被卷进去一起重投。
  *
- * 两个顺序上的要求：
+ * 三个顺序上的要求：
  * - 先丢再停：旧 Agent 一退出，调度器马上就会看队列，停完再丢就来不及了；
- * - 只丢已投递的：还在排队、没投递的（pending）是重置之后才该处理的，留着，新会话会领到。
+ * - 只丢已投递的：还在排队、没投递的（pending）是重置之后才该处理的，留着，新会话会领到；
+ * - 关未交付的问题放在停完之后：旧 Agent 没停时它还能继续发新题，先关会被漏过；停完再关，
+ *   并只做记录收口、不向新 Agent 投递——已选的答案是旧会话的，不能在新会话第一条消息时被当成汇总交出。
+ *   标题是同一类残留：在清上下文时一并删掉（见 resetAllSessionContext），这样新会话重新起标题、
+ *   提示词里也会重新带上「给新会话起个标题」的提醒；不在本文件里另开一步。
  */
 
 /** 丢队列消息只用到这几个：读队列、删一条、会话键归一、记日志 */
@@ -28,6 +32,11 @@ export interface ResetSessionDeps extends DropSessionMessagesDeps {
   stopAgent(sessionKey: string): Promise<void>
   /** 清 resume、账本、镜像和待搬运块 */
   resetContext(sessionKey: string): void
+  /**
+   * 关掉这个会话还没交给 Agent 的问题（应用内聊天记录在 daemon 里，Electron 够不到，只能走它的接口），
+   * 返回关掉的题数。没接的入口（测试、非应用内通道）不传，就跳过这步。
+   */
+  closeUndeliveredQuestions?(sessionKey: string): Promise<number>
 }
 
 export interface ResetSessionResult {
@@ -35,6 +44,8 @@ export interface ResetSessionResult {
   stopped: boolean
   /** 丢掉了几条「已投递、没确认」的旧消息 */
   dropped: number
+  /** 关掉了几条还没交给 Agent 的问题（接了 closeUndeliveredQuestions 才有） */
+  closedQuestions: number
 }
 
 /** 丢哪些：delivered = 已投递给 Agent、还没确认的（processing）；all = 连还在排队的（pending）也算 */
@@ -71,5 +82,16 @@ export async function resetSessionFlow(sessionKey: string, deps: ResetSessionDep
   const stopped = deps.isRunning(sessionKey)
   if (stopped) await deps.stopAgent(sessionKey)
   deps.resetContext(sessionKey)
-  return { stopped, dropped }
+  // 关未交付的问题要同丢消息一样不挡重置：关不掉最多是问题条还留着（下一条消息会被收口交出），
+  // 不能因为它失败就把整个重置卡住——上下文已经清了
+  let closedQuestions = 0
+  if (deps.closeUndeliveredQuestions) {
+    try {
+      closedQuestions = await deps.closeUndeliveredQuestions(sessionKey)
+    } catch (e: unknown) {
+      deps.log("WARN", `[${sessionKey}] 重置：关未交付的问题失败: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    if (closedQuestions > 0) deps.log("INFO", `[${sessionKey}] 重置：关闭 ${closedQuestions} 条未交付给旧 Agent 的问题`)
+  }
+  return { stopped, dropped, closedQuestions }
 }

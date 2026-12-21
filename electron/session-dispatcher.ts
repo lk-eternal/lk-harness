@@ -506,6 +506,13 @@ export function resetSessionConversation(sessionKey: string): Promise<ResetSessi
     isRunning: isSessionAgentRunning,
     stopAgent: stopSessionAgent,
     resetContext: resetAllSessionContext,
+    // 应用内的问题记录在 daemon 里：重置停完 Agent 后让它把未交付的题关掉（答案不投给新会话）
+    closeUndeliveredQuestions: async (sk) => {
+      const lock = readLockFile()
+      if (!lock?.port) return 0
+      const r = await httpPost(`http://127.0.0.1:${lock.port}/api/app-chat/questions-close`, { sessionKey: sk }, 5000) as { ok?: boolean; closed?: number } | null
+      return r?.ok ? r.closed ?? 0 : 0
+    },
     log: (level, msg) => broadcastLog(`[Reset] ${msg}`, level),
   })
 }
