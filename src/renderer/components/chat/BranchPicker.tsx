@@ -102,7 +102,7 @@ interface Props {
 }
 
 /**
- * 输入框下方的分支选择：分支是工作目录的，所以和目录选择放在一起，不和模型挤在一行。
+ * 输入框底部行的分支选择：分支是工作目录的，和目录选择放一起。
  * 项目会话不显示它（分支由项目管，项目栏里有）。
  */
 export default function BranchPicker({ sessionKey, branch, shared, working, onSwitched, onError }: Props) {
@@ -136,16 +136,21 @@ export default function BranchPicker({ sessionKey, branch, shared, working, onSw
     onSwitched()
   }
 
+  const title = working
+    ? `${label}（有会话正在这个目录里回复，暂时不能切换分支）`
+    : detached
+      ? `${label}（游离 HEAD：不在任何分支上，点开可以切回某个分支）`
+      : `${label}（点击切换分支）`
   return (
     <div className="relative min-w-0" ref={rootRef}>
       <button
         type="button"
         onClick={() => { setQuery(""); setOpen((o) => !o) }}
-        title={working ? "有会话正在这个目录里回复，暂时不能切换分支" : detached ? "游离 HEAD：不在任何分支上，点开可以切回某个分支" : "切换分支"}
-        className={`inline-flex max-w-[16rem] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] transition ${open ? "border-accent bg-raised" : "border-line hover:border-line-strong"} ${working ? "text-fg-faint" : detached ? "text-warning" : "text-fg-2"}`}
+        title={title}
+        className={`inline-flex max-w-[11rem] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] transition ${open ? "border-accent bg-raised" : "border-line hover:border-line-strong"} ${working ? "text-fg-faint" : detached ? "text-warning" : "text-fg-2"}`}
       >
         <GitBranch size={14} className="shrink-0 text-fg-muted" />
-        <span className="truncate">{label}</span>
+        <span className="min-w-0 truncate">{label}</span>
         {menu.switching ? <Loader2 size={12} className="shrink-0 animate-spin text-accent" /> : <ChevronDown size={12} className="shrink-0 text-fg-faint" />}
       </button>
       {open && (

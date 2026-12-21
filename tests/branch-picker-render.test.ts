@@ -117,7 +117,7 @@ describe("桌面端分支按钮", () => {
   it("没点开时只有一个显示当前分支的按钮，不读 git、不渲染菜单", () => {
     const html = picker()
     expect(html).toContain(">main<")
-    expect(html).toContain('title="切换分支"')
+    expect(html).toContain('title="main（点击切换分支）"')
     expect(html).not.toContain("搜索分支")
   })
 
@@ -184,13 +184,13 @@ describe("手机端分支抽屉", () => {
   })
 })
 
-describe("输入框下方一行（目录、分支）", () => {
+describe("输入框下方一行（用量小字）", () => {
   const composer = (props: Record<string, unknown>) =>
     renderToStaticMarkup(createElement(Composer, {
       draftKey: null, disabled: false, busy: false, onSend: vi.fn(), onStop: vi.fn(), onError: vi.fn(), ...props,
     }))
 
-  it("below 的内容在输入框下面，不在输入框底栏里（底栏只放模型等）", () => {
+  it("below 的内容在输入框下面，不在输入框底栏里（底栏放目录、分支、模型）", () => {
     const html = composer({
       footer: createElement("span", { id: "footer-mark" }),
       below: createElement("span", { id: "below-mark" }),
@@ -203,7 +203,7 @@ describe("输入框下方一行（目录、分支）", () => {
     expect(below).toBeGreaterThan(footer)
   })
 
-  it("没有 below（项目会话）：不留空行", () => {
+  it("没有 below（没有用量时）：不留空行", () => {
     const html = composer({ footer: createElement("span", { id: "footer-mark" }) })
     expect(html).toContain('id="footer-mark"')
     expect(html).not.toContain("mt-2 flex min-w-0 flex-wrap")

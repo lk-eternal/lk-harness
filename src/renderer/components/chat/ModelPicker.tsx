@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { createPortal } from "react-dom"
-import { Check, ChevronDown, ChevronRight, Loader2, Search, Star, Zap } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Cpu, Loader2, Search, Star, Zap } from "lucide-react"
 import type { AgentResource } from "../../../shared/channel-types"
 import type { FavoriteModel } from "../../../shared/favorite-models"
 import {
@@ -281,11 +281,14 @@ export default function ModelPicker({
   /** 紧凑标签上不显示供应商，悬停时补在提示里 */
   const providerName = entries.find((e) => e.id === (currentResourceId ?? ""))?.name
   const currentName = providerName && !text.empty ? `${providerName} / ${text.model}` : ""
+  const isChip = variant !== "field" && variant !== "compact"
   const triggerTitle = disabled && disabledReason
     ? (currentName && variant === "compact" ? `${currentName}（${disabledReason}）` : disabledReason)
     : variant === "compact"
       ? (currentName ? `${currentName}（点击切换）` : "切换本会话模型")
-      : "切换供应商 / 模型"
+      : isChip
+        ? (currentName ? `${currentName}（点击切换）` : "切换本会话模型")
+        : "切换供应商 / 模型"
 
   const renderRow = (row: PickerRow) => {
     const cur = shownIsCurrent && isCurrentRow(row, current)
@@ -401,10 +404,10 @@ export default function ModelPicker({
     ? `flex h-[34px] w-full items-center gap-1.5 rounded-md border bg-raised px-3 text-left text-sm outline-none transition disabled:cursor-not-allowed disabled:opacity-60 ${open ? "border-focus" : "border-line hover:border-line-strong"}`
     : variant === "compact"
       ? `inline-flex max-w-[10rem] items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] text-fg-3 transition disabled:cursor-not-allowed disabled:opacity-60 ${open ? "border-focus" : "border-line hover:border-focus"}`
-      : `inline-flex max-w-[22rem] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] text-fg-2 transition ${open ? "border-accent bg-raised" : "border-line hover:border-line-strong"}`
+      : `inline-flex max-w-[16.5rem] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] text-fg-2 transition ${open ? "border-accent bg-raised" : "border-line hover:border-line-strong"}`
 
   return (
-    <div className={variant === "field" ? "relative w-full" : "relative"} ref={rootRef}>
+    <div className={variant === "field" ? "relative w-full" : isChip ? "relative min-w-0" : "relative"} ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -414,10 +417,11 @@ export default function ModelPicker({
         className={triggerCls}
       >
         {switching && <Loader2 size={variant === "compact" ? 10 : 12} className="shrink-0 animate-spin" />}
+        {isChip && <Cpu size={14} className="shrink-0 text-fg-muted" />}
         {text.provider && (
           <>
-            <span className="shrink-0 text-fg-muted">{text.provider}</span>
-            <span className="text-fg-ghost">/</span>
+            <span className={isChip ? "min-w-0 truncate text-fg-muted" : "shrink-0 text-fg-muted"}>{text.provider}</span>
+            <span className="shrink-0 text-fg-ghost">/</span>
           </>
         )}
         <span className={`min-w-0 truncate ${variant === "field" ? (text.empty ? "flex-1 text-fg-muted" : "flex-1 text-fg") : ""}`}>{text.model}</span>

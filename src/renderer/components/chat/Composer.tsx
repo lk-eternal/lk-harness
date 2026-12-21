@@ -13,9 +13,9 @@ interface Props {
   busy: boolean
   /** 输入框正上方的内容（排队消息的暂存区） */
   top?: ReactNode
-  /** 输入框内底部一行左侧的会话设置（模型等：决定「怎么回答」） */
+  /** 输入框内底部一行左侧的会话设置（目录、分支、模型等）；图片和发送/停止固定在这一行右侧 */
   footer?: ReactNode
-  /** 输入框下方的一行（目录、分支：决定「在哪干活」）；不传就不占这一行 */
+  /** 输入框下方的一行（只放用量这类小字）；不传就不占这一行 */
   below?: ReactNode
   onSend: (text: string, images: string[]) => void
   onStop: () => void
@@ -199,7 +199,7 @@ export default function Composer({ draftKey, disabled, busy, top, footer, below,
               if (files.some((f) => f.type.startsWith("image/"))) { e.preventDefault(); void addImageFiles(files) }
             }}
             placeholder={disabled ? "请先选择或新建会话" : busy ? "Agent 运行中，发送的消息会排队…" : "输入消息，/ 唤起指令，Enter 发送，Shift+Enter 换行"}
-            className="block max-h-[200px] min-h-[3.5rem] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-sm outline-none disabled:cursor-not-allowed"
+            className="block max-h-[200px] min-h-[4.875rem] w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-sm outline-none disabled:cursor-not-allowed"
           />
           <div className="flex items-center gap-2 px-2.5 pb-2.5 pt-1">
             {footer}
@@ -209,7 +209,7 @@ export default function Composer({ draftKey, disabled, busy, top, footer, below,
               disabled={disabled}
               onClick={() => fileInputRef.current?.click()}
               title="添加图片"
-              className="rounded-lg p-1.5 text-fg-muted transition hover:bg-raised hover:text-fg-soft disabled:opacity-40"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-fg-muted transition hover:bg-raised hover:text-fg-soft disabled:opacity-40"
             ><ImagePlus size={17} /></button>
             <input
               ref={fileInputRef}

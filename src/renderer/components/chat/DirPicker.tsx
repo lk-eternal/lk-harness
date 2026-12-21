@@ -27,16 +27,17 @@ export default function DirPicker({ currentName, options, onSelect, onPickNew, i
   const close = useCallback(() => setOpen(false), [])
   useOutsideClose(open, rootRef, close)
 
+  const currentPath = options.find((o) => isCurrent(o.dir))?.dir
   return (
-    <div className="relative" ref={rootRef}>
+    <div className="relative min-w-0" ref={rootRef}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        title="工作目录"
-        className={`inline-flex max-w-[14rem] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] transition ${open ? "border-accent bg-raised" : "border-line hover:border-line-strong"} ${currentName ? "text-fg-2" : "border-dashed text-fg-muted"}`}
+        title={currentPath ? `工作目录：${currentPath}` : "选择工作目录"}
+        className={`inline-flex max-w-[10.5rem] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] transition ${open ? "border-accent bg-raised" : "border-line hover:border-line-strong"} ${currentName ? "text-fg-2" : "border-dashed text-fg-muted"}`}
       >
         <FolderOpen size={14} className="shrink-0 text-fg-muted" />
-        <span className="truncate">{currentName ?? "选择目录"}</span>
+        <span className="min-w-0 truncate">{currentName ?? "选择目录"}</span>
         <ChevronDown size={12} className="shrink-0 text-fg-faint" />
       </button>
       {open && (

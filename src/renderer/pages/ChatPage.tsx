@@ -936,11 +936,14 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                       <QuestionStrip key={`question:${selected}`} items={items} onAnswer={(q, o) => void answer(q, o)} />
                     </>
                   }
-                  below={!projectId || usageText ? (
-                    // 目录和分支决定「在哪干活」，放在输入框下方，和输入框里「怎么回答」的模型分开。
-                    // 项目会话的目录和分支是项目自己的（项目栏里看），在这里选目录只会另开一个无关的新会话，所以不显示；
-                    // 用量文本也在框外这一行、最右边（不进框内底部行）
+                  below={usageText ? (
+                    // 用量小字在框外这一行最右边（不进框内底部行）；没用量时整行不渲染
+                    // key 按会话：切会话后 React 复用同一节点时不残留上一个会话的用量
+                    <span key={selected ?? ""} className="ml-auto truncate text-[11px] text-fg-faint">{usageText}</span>
+                  ) : undefined}
+                  footer={
                     <>
+                      {/* 目录、分支和模型同在输入框底部一行；项目会话的目录和分支是项目自己的（项目栏里看），在这里选目录只会另开一个无关的新会话，所以不显示 */}
                       {!projectId && (
                         <>
                           <DirPicker
@@ -964,12 +967,6 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                           )}
                         </>
                       )}
-                      {/* key 按会话：切会话后 React 复用同一节点时不残留上一个会话的用量 */}
-                      {usageText && <span key={selected ?? ""} className="ml-auto truncate text-[11px] text-fg-faint">{usageText}</span>}
-                    </>
-                  ) : undefined}
-                  footer={
-                    <>
                       <ModelPicker
                         resources={resources}
                         currentResourceId={tab.resourceId ?? ownerView?.agentResourceId}

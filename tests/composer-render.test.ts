@@ -61,6 +61,10 @@ describe("Composer 的草稿按会话分开", () => {
     expect(render(composerDraftKey("app:main::d:/proj/a"))).toContain("共用的草稿")
   })
 
+  it("空输入框留 3 行文字的高度（4.875rem）", () => {
+    expect(render(composerDraftKey(A))).toContain("min-h-[4.875rem]")
+  })
+
   it("会话被删除后草稿一并丢弃；没选中会话时输入框为空", () => {
     composerDrafts.update(composerDraftKey(A), (d) => ({ ...d, text: "要被丢掉的草稿" }))
     discardComposerDraft(A)
