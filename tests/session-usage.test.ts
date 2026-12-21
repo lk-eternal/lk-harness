@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { accumulateSessionUsage, formatSessionUsage } from "../src/shared/session-usage"
+import { accumulateSessionUsage, formatSessionUsage, sessionUsageLink } from "../src/shared/session-usage"
 
 describe("formatSessionUsage", () => {
   it("Antigravity：显示每个额度桶的剩余和重置日", () => {
@@ -34,6 +34,16 @@ describe("formatSessionUsage", () => {
     expect(formatSessionUsage(undefined)).toBe("")
     expect(formatSessionUsage({ updatedAt: 0 })).toBe("")
     expect(formatSessionUsage({ updatedAt: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })).toBe("")
+  })
+})
+
+describe("sessionUsageLink", () => {
+  it("Cursor 跳官方用量页、Antigravity 跳官方设置页、大模型不跳", () => {
+    expect(sessionUsageLink({ engine: "cursor", updatedAt: 0 })).toBe("https://cursor.com/dashboard/usage")
+    expect(sessionUsageLink({ engine: "antigravity", updatedAt: 0, agyQuota: [{ label: "Gemini Models", remainingPercent: 78 }] }))
+      .toBe("https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models")
+    expect(sessionUsageLink({ engine: "llm", updatedAt: 0 })).toBeUndefined()
+    expect(sessionUsageLink(undefined)).toBeUndefined()
   })
 })
 

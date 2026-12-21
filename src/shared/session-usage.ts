@@ -43,6 +43,17 @@ export function accumulateSessionUsage(current: SessionUsageInfo | undefined, en
   return { engine, tokens: addTokenUsage(current?.tokens, delta), updatedAt: Date.now() }
 }
 
+/** 用量行点开去看的地址：Cursor / Antigravity 各有官方用量页；自定义大模型没有对应页，不跳转 */
+export const CURSOR_USAGE_URL = "https://cursor.com/dashboard/usage"
+export const ANTIGRAVITY_USAGE_URL = "https://antigravity.google.com/remote?settingsOpen=true&settingsScreen=Models"
+
+export function sessionUsageLink(info: SessionUsageInfo | undefined): string | undefined {
+  if (!info) return undefined
+  if (info.agyQuota?.length) return ANTIGRAVITY_USAGE_URL
+  if (info.engine === "cursor") return CURSOR_USAGE_URL
+  return undefined
+}
+
 function compactCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
   if (n >= 10_000) return `${Math.round(n / 1000)}k`

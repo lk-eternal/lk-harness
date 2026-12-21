@@ -42,7 +42,7 @@ import { useFindShortcut } from "../hooks/useFindShortcut"
 import { appChatSessionDir, appChatSessionId, appChatSessionName, canRebindSessionDir, chatDirOptions, chatStreamItems, isQueuedUserItem, planDirChoice, sameChatDir, visibleChatTabs } from "../../shared/app-chat-types"
 import { hideDeletedTabs, markSessionDeleted, type DeletedSessions } from "../../shared/deleted-sessions"
 import { canSwitchBranch, sharedSessionCount } from "../../shared/git-branch"
-import { formatSessionUsage } from "../../shared/session-usage"
+import { formatSessionUsage, sessionUsageLink } from "../../shared/session-usage"
 import { CHANNEL_TYPE_LABELS, workspaceDirFromSessionKey, type AgentResource } from "../../shared/channel-types"
 import { describeAppChannelIssue, ensureAppChannel, planAppChannel, type AppChannelIssue, type EnsureAppChannelIO } from "../../shared/app-channel-ensure"
 import { emptyChannel } from "../channel-defaults"
@@ -615,13 +615,17 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
 
   // 输入框下方的用量行：切会话读一次、回合收尾（busy 落下）再读一次、每分钟兜底
   const [usageText, setUsageText] = useState("")
+  const [usageLink, setUsageLink] = useState<string | undefined>(undefined)
   useEffect(() => {
-    if (!selected) { setUsageText(""); return }
+    if (!selected) { setUsageText(""); setUsageLink(undefined); return }
     let cancelled = false
     const load = async () => {
       try {
         const r = await window.electronAPI.getSessionUsage([selected])
-        if (!cancelled) setUsageText(formatSessionUsage(r[selected]))
+        if (!cancelled) {
+          setUsageText(formatSessionUsage(r[selected]))
+          setUsageLink(sessionUsageLink(r[selected]))
+        }
       } catch { /* 用量只是展示，读不到就不显示 */ }
     }
     void load()
@@ -937,9 +941,14 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                     </>
                   }
                   below={usageText ? (
-                    // 用量小字在框外这一行最右边（不进框内底部行）；没用量时整行不渲染
-                    // key 按会话：切会话后 React 复用同一节点时不残留上一个会话的用量
-                    <span key={selected ?? ""} className="ml-auto truncate text-[11px] text-fg-faint">{usageText}</span>
+                    // 用量小字在框外这一行最右边（不进框内底部行）；没用量时整行不渲染。
+                    // key 按会话：切会话后 React 复用同一节点时不残留上一个会话的用量。
+                    // 有对应用量页的引擎（Cursor/Antigravity）渲染成链接，悬停下划线、点开去看官方页；自定义大模型没有对应页、保持纯文字
+                    usageLink ? (
+                      <a key={selected ?? ""} href={usageLink} target="_blank" rel="noreferrer" title={usageLink} className="ml-auto truncate text-[11px] text-fg-faint hover:underline">{usageText}</a>
+                    ) : (
+                      <span key={selected ?? ""} className="ml-auto truncate text-[11px] text-fg-faint">{usageText}</span>
+                    )
                   ) : undefined}
                   footer={
                     <>
