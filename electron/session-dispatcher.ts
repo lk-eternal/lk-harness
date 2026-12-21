@@ -507,11 +507,11 @@ export function resetSessionConversation(sessionKey: string): Promise<ResetSessi
     isRunning: isSessionAgentRunning,
     stopAgent: stopSessionAgent,
     resetContext: resetAllSessionContext,
-    // 应用内的问题记录和任务清单在 daemon 里：重置停完 Agent 后让它关掉未交付的题（答案不投给新会话）、取消清单里没做完的活
+    // 应用内的问题记录、任务清单、飞书卡上的问题页和轮次都在 daemon 里：重置停完 Agent 后让它统一收口
     closeOutOnReset: async (sk) => {
       const lock = readLockFile()
       if (!lock?.port) return { questions: 0, todos: 0 }
-      const r = await httpPost(`http://127.0.0.1:${lock.port}/api/app-chat/questions-close`, { sessionKey: sk }, 5000) as { ok?: boolean; closed?: number; todosClosed?: number } | null
+      const r = await httpPost(`http://127.0.0.1:${lock.port}/api/app-chat/session-closeout`, { sessionKey: sk }, 5000) as { ok?: boolean; closed?: number; todosClosed?: number } | null
       return r?.ok ? { questions: r.closed ?? 0, todos: r.todosClosed ?? 0 } : { questions: 0, todos: 0 }
     },
     log: (level, msg) => broadcastLog(`[Reset] ${msg}`, level),

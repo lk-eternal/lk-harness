@@ -3735,16 +3735,18 @@ async function closeOrphanStreamQuestions(
  * 用户打字替代了没选的题：按 session 关闭未决问题（禁止按 chat 扩散，避免同私聊多会话误伤）。
  * 只关所属那一轮已经结束的卡；那一轮还在跑的卡不动（用户可能还没看到这一轮后面发的题）。
  * 群里别人的题不关：mayClose 判断题归属人是不是打字的人（默认不限）。
+ * force（重置收口用）：整轮作废，不看轮次是否已结束，这个会话开着的题全关——重置后新会话不该再收到旧题的答案。
  */
 async function expireOpenCardQuestionsForSession(
   sessionKey: string | undefined,
   note: string,
   mayClose: OwnerFilter = () => true,
+  opts?: { force?: boolean },
 ): Promise<void> {
   if (!sessionKey) return;
   const targets: { messageId: string; entry: CardQuestionEntry }[] = [];
   for (const [messageId, entry] of cardQuestionMap) {
-    if (isSameSession(entry.sessionKey, sessionKey) && cardQuestionRoundsEnded(entry) && cardQuestionsOpenToTypist(entry, mayClose)) {
+    if (isSameSession(entry.sessionKey, sessionKey) && (opts?.force || cardQuestionRoundsEnded(entry)) && cardQuestionsOpenToTypist(entry, mayClose)) {
       targets.push({ messageId, entry });
     }
   }
@@ -6647,15 +6649,20 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
     return true;
   }
 
-  // 重置会话时关掉还没交给 Agent 的问题（不经汇总入队，答案不进新会话），并取消最近任务清单的未完成项
-  //（任务条是渲染时从记录反推出来的，不清掉新会话还会挂着旧清单）
-  if (pathname === "/api/app-chat/questions-close") {
+  // 重置会话的收口：关掉还没交给 Agent 的问题（不经汇总入队，答案不进新会话）、取消最近任务清单的
+  // 未完成项（任务条是渲染时从记录反推出来的，不清掉新会话还会挂着旧清单）、把飞书卡上还开着的题
+  // 全部关掉、收尾提问轮次、撤掉「保活中」。
+  // 顺序要紧：关题和强关飞书卡必须在收尾轮次之前——收尾轮次会把已答完的题当汇总入队，
+  // 先关掉它们就不会再被交出；强关不等轮次结束判定，因为重置就是整轮作废。
+  if (pathname === "/api/app-chat/session-closeout") {
     questionWaits.cancel(sessionKey);
-    json(res, {
-      ok: true,
-      closed: appChat.closeUndeliveredQuestions(sessionKey, "会话已重置，问题已关闭"),
-      todosClosed: appChat.clearLatestTodosOnReset(sessionKey),
-    });
+    const closed = appChat.closeUndeliveredQuestions(sessionKey, "会话已重置，问题已关闭");
+    const todosClosed = appChat.clearLatestTodosOnReset(sessionKey);
+    await expireOpenCardQuestionsForSession(sessionKey, "会话已重置，问题已关闭", () => true, { force: true });
+    endQuestionRound(sessionKey);
+    appChat.clearStandby(sessionKey);
+    void clearStandbyStreamCard(sessionKey);
+    json(res, { ok: true, closed, todosClosed });
     return true;
   }
 

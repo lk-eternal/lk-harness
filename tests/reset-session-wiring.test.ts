@@ -34,10 +34,10 @@ describe("resetSessionConversation 的真实接线", () => {
     expect(body).toMatch(/resetContext:\s*resetAllSessionContext\b/)
   })
 
-  it("关未交付问题走 daemon 的 questions-close 接口：问题记录在 daemon 里，本进程够不到", () => {
+  it("重置收口走 daemon 的 session-closeout 接口：问题记录、飞书卡问题页和轮次都在 daemon 里，本进程够不到", () => {
     const body = sliceFrom(dispatcherSrc, "export function resetSessionConversation(", "\n}\n")
     expect(body).toMatch(/closeOutOnReset:/)
-    expect(body).toContain("/api/app-chat/questions-close")
+    expect(body).toContain("/api/app-chat/session-closeout")
     expect(body).toContain("readLockFile()")
   })
 
@@ -76,11 +76,24 @@ describe("重置入口", () => {
     expect(body).not.toContain("resetAllSessionContext")
   })
 
-  it("daemon 的 questions-close：关问题只做记录收口，不入队汇总，并作废原地等答案的提问", () => {
-    const body = sliceFrom(daemonSrc, 'if (pathname === "/api/app-chat/questions-close") {', 'if (pathname !== "/api/app-chat/send")')
+  it("daemon 的 session-closeout：关题只做记录收口不入队、强关飞书卡上开着的题、收尾轮次、撤保活标", () => {
+    const body = sliceFrom(daemonSrc, 'if (pathname === "/api/app-chat/session-closeout") {', 'if (pathname !== "/api/app-chat/send")')
     expect(body).toContain("appChat.closeUndeliveredQuestions(sessionKey")
     expect(body).toContain("appChat.clearLatestTodosOnReset(sessionKey)")
     expect(body).toContain("questionWaits.cancel(sessionKey)")
+    expect(body).toContain("expireOpenCardQuestionsForSession(sessionKey")
+    expect(body).toContain("{ force: true }")
+    expect(body).toContain("endQuestionRound(sessionKey)")
+    expect(body).toContain("appChat.clearStandby(sessionKey)")
+    expect(body).toContain("clearStandbyStreamCard(sessionKey)")
     expect(body).not.toContain("enqueueAppAnswers")
+    expect(body).not.toContain("enqueueCardAnswers")
+  })
+
+  it("session-closeout 的顺序：关题和强关飞书卡在收尾轮次之前（收尾轮次会把已答完的答案当汇总入队）", () => {
+    const body = sliceFrom(daemonSrc, 'if (pathname === "/api/app-chat/session-closeout") {', 'if (pathname !== "/api/app-chat/send")')
+    const endRound = body.indexOf("endQuestionRound(sessionKey)")
+    expect(endRound).toBeGreaterThan(body.indexOf("closeUndeliveredQuestions(sessionKey"))
+    expect(endRound).toBeGreaterThan(body.indexOf("expireOpenCardQuestionsForSession(sessionKey"))
   })
 })
