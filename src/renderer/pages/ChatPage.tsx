@@ -936,29 +936,36 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                       <QuestionStrip key={`question:${selected}`} items={items} onAnswer={(q, o) => void answer(q, o)} />
                     </>
                   }
-                  below={!projectId ? (
+                  below={!projectId || usageText ? (
                     // 目录和分支决定「在哪干活」，放在输入框下方，和输入框里「怎么回答」的模型分开。
-                    // 项目会话的目录和分支是项目自己的（项目栏里看），在这里选目录只会另开一个无关的新会话，所以不显示
+                    // 项目会话的目录和分支是项目自己的（项目栏里看），在这里选目录只会另开一个无关的新会话，所以不显示；
+                    // 用量文本也在框外这一行、最右边（不进框内底部行）
                     <>
-                      <DirPicker
-                        currentName={dirName(workspaceDir)}
-                        options={dirOptions}
-                        isCurrent={(dir) => sameChatDir(dir, workspaceDir)}
-                        onSelect={(dir) => void chooseDir(dir)}
-                        onPickNew={() => void pickNewDir()}
-                        hint={canRebindDir ? "为这个会话选择工作目录，多个会话可以共用同一个目录" : "会话开始后目录不再更换，选择目录会用它新开一个会话"}
-                      />
-                      {tab.branch && workspaceDir && canSwitchBranch(tab.kind) && (
-                        <BranchPicker
-                          key={selected}
-                          sessionKey={selected}
-                          branch={tab.branch}
-                          shared={branchShared}
-                          working={branchWorking}
-                          onSwitched={() => void refresh()}
-                          onError={setActionError}
-                        />
+                      {!projectId && (
+                        <>
+                          <DirPicker
+                            currentName={dirName(workspaceDir)}
+                            options={dirOptions}
+                            isCurrent={(dir) => sameChatDir(dir, workspaceDir)}
+                            onSelect={(dir) => void chooseDir(dir)}
+                            onPickNew={() => void pickNewDir()}
+                            hint={canRebindDir ? "为这个会话选择工作目录，多个会话可以共用同一个目录" : "会话开始后目录不再更换，选择目录会用它新开一个会话"}
+                          />
+                          {tab.branch && workspaceDir && canSwitchBranch(tab.kind) && (
+                            <BranchPicker
+                              key={selected}
+                              sessionKey={selected}
+                              branch={tab.branch}
+                              shared={branchShared}
+                              working={branchWorking}
+                              onSwitched={() => void refresh()}
+                              onError={setActionError}
+                            />
+                          )}
+                        </>
                       )}
+                      {/* key 按会话：切会话后 React 复用同一节点时不残留上一个会话的用量 */}
+                      {usageText && <span key={selected ?? ""} className="ml-auto truncate text-[11px] text-fg-faint">{usageText}</span>}
                     </>
                   ) : undefined}
                   footer={
@@ -977,8 +984,6 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                         switching={modelBusy}
                         onSelect={(m) => void switchModel(m)}
                       />
-                      {/* key 按会话：切会话后 React 复用同一节点时不残留上一个会话的用量 */}
-                      {usageText && <span key={selected ?? ""} className="truncate text-[11px] text-fg-faint">{usageText}</span>}
                     </>
                   }
                   onSend={(t, imgs) => void send(t, imgs)}
