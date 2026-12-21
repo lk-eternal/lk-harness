@@ -8,7 +8,7 @@ import { LOOP_WAIT_CAP_MS, type LoopWaitResult } from "../src/shared/loop-protoc
  * 这里不碰任何 Electron / SDK 细节：领消息、收口、开轮都由调用方注入，方便单测。
  */
 
-export type LoopExitReason = "daemon-end" | "poll-failed" | "begin-failed" | "idle"
+export type LoopExitReason = "daemon-end" | "poll-failed" | "begin-failed" | "idle" | "user-end"
 
 /** 一轮：这一批消息，以及随这一轮交给模型的宿主提示词（收口时用来记指纹） */
 export interface LoopTurn<D = unknown> {
@@ -74,6 +74,9 @@ export interface LoopRun<D = unknown> {
   undelivered(): boolean
   /** run 结束：掐掉挂着的等待，返回还开着的那一轮（交给调用方按原来的回合收尾逻辑处理） */
   close(): LoopTurn<D> | null
+  /** 用户点了「结束保活」：让正在挂着的等待以 end 返回（模型收尾结束这个 run），返回是否生效。
+   *  run 已结束、或正有一轮在进行中（保活钮本不该出现）时不生效，返回 false */
+  endByUser(): boolean
 }
 
 /** 事件流（agent-sdk 的 handleSdkEvent）需要看到的那一小块：要不要丢事件、要不要藏等待命令的调用 */
@@ -87,6 +90,7 @@ const END_TEXT: Record<LoopExitReason, string> = {
   "poll-failed": "",
   "begin-failed": "",
   idle: "已经很久没有新消息，先收尾（用户下一条消息会自动接上这段对话）",
+  "user-end": "用户已结束本次连续对话（保活）",
 }
 
 export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
@@ -147,10 +151,18 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     return { kind: "end", reason: END_TEXT[reason] }
   }
 
+  /** 用户点了结束保活：等待被 aborted 时不是出错，是干净的 end（模型收尾即可） */
+  let userEnded = false
+  function abortResult(): LoopWaitResult {
+    return userEnded
+      ? { kind: "end", reason: END_TEXT["user-end"] }
+      : { kind: "error", reason: "等待被中止" }
+  }
+
   async function waitInner(sig: AbortSignal, rerun: boolean): Promise<LoopWaitResult> {
     if (open) {
       await waitForCallEvent(sig)
-      if (sig.aborted) return { kind: "error", reason: "等待被中止" }
+      if (sig.aborted) return abortResult()
       const concluded = deps.turnEndsWithReply()
       if (!concluded && !nudged) {
         // 这一轮还没收口：模型补发的回复要进同一张卡
@@ -181,17 +193,17 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     }
     const deadline = now() + waitCapMs
     for (;;) {
-      if (sig.aborted) return { kind: "error", reason: "等待被中止" }
+      if (sig.aborted) return abortResult()
       let polled: HostPollResult
       try {
         polled = await deps.poll(sig)
       } catch (e: unknown) {
-        if (sig.aborted) return { kind: "error", reason: "等待被中止" }
+        if (sig.aborted) return abortResult()
         const msg = e instanceof Error ? e.message : String(e)
         log("WARN", `等待下一条消息时读取失败: ${msg}`)
         return leave("poll-failed", `读取消息失败：${msg}`)
       }
-      if (sig.aborted) return { kind: "error", reason: "等待被中止" }
+      if (sig.aborted) return abortResult()
       if (polled.reason === "end") return leave("daemon-end")
 
       const fresh = polled.messages.length > 0 ? await deps.freshOf(polled.messages) : []
@@ -221,7 +233,7 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
       }
       if (sig.aborted || closed) {
         // 命令的读者已经没了：这批消息模型没看到，保持未确认，之后会被重投。这里没有可开的轮
-        return { kind: "error", reason: "等待被中止" }
+        return abortResult()
       }
       open = { messages: fresh, delivery: begun.delivery, fromWait: true }
       nudged = false
@@ -284,6 +296,13 @@ export function createLoopRun<D = unknown>(deps: LoopRunDeps<D>): LoopRun<D> {
     isCallHidden(callId) { return hidden.has(callId) },
     noteOutput() { produced = true },
     undelivered() { return open !== null && open.fromWait === true && !produced },
+    endByUser() {
+      if (closed || exitReason || open) return false
+      userEnded = true
+      exitReason = "user-end"
+      activeWait?.abort()
+      return true
+    },
     close() {
       closed = true
       life.abort()

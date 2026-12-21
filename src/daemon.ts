@@ -2658,7 +2658,9 @@ function buildAgentStreamCardJson(
     segments: cardSegs,
     panelState: state,
     ...(footer ? { footer } : {}),
-    ...(terminal ? {} : { stopValue: { kind: "stop_turn" } }),
+    ...(terminal
+      ? (state.standby && !state.interrupted ? { stopValue: { kind: "end_standby" }, stopHoverText: "结束保活" } : {})
+      : { stopValue: { kind: "stop_turn" } }),
   });
   return { cardJson };
 }
@@ -3215,6 +3217,7 @@ const QUESTION_WAIT_TOAST_SUFFIX = "，AI 说完后一起提交";
 const NOT_YOUR_QUESTION_TOAST = "这道题是问另一位成员的，请让他本人选择";
 const STOP_TURN_DENIED_TOAST = "只有提问的人和主用户能停止";
 const STOP_TURN_ENDED_TOAST = "这一轮已经结束";
+const END_STANDBY_DENIED_TOAST = "只有提问的人和主用户能结束保活";
 /** 独立题卡（不在流式卡里）只有一道题，勾选框 name 前缀固定即可 */
 const STANDALONE_FORM_PREFIX = "qm";
 const MULTI_LEGACY_CARD_TOAST = "这张多选卡是旧版样式，已失效，请直接回复选项文字，或让 Agent 重新提问";
@@ -4510,7 +4513,7 @@ async function handleStandalonePageAction(
 }
 
 // 测试入口：卡片回调是个有状态的状态机（提交 / 作答），要在测试里连同它读写的卡片状态一起驱动
-export { handleCardAction, agentStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, clearStandbyStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, streamQuestionElementId, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
+export { handleCardAction, agentStreamCards, standbyStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, clearStandbyStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, streamQuestionElementId, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
 
 /** 卡片按钮点击回调；返回值作为 card.action.trigger 响应（toast + 更新卡片） */
 async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): Promise<unknown> {
@@ -4679,6 +4682,22 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
     // 流式卡自己会收口成「已中断」：不回写这张卡（fromCard），成功也不再另发结果（quiet），失败才发
     handleCommand("/x", evt.messageId, chatKey, chatType, undefined, evt.operatorOpenId, true).catch((e: any) => log("ERROR", `卡片停止失败: ${e?.message ?? e}`));
     return { toast: { type: "info", content: "正在停止…" } };
+  }
+
+  if (value?.kind === "end_standby") {
+    // 保活中的卡已收口摘卡，只在保活登记里（按 messageId 反查会话）
+    const hit = [...standbyStreamCards.entries()].find(([, s]) => s.messageId === evt.messageId);
+    if (!hit) return { toast: { type: "warning", content: STOP_TURN_ENDED_TOAST } };
+    const sessionKey = hit[0];
+    const owner = questionRounds.owner(sessionKey);
+    if (!mayStopTurn(owner, evt.operatorOpenId, isMainUserSender(chatKey, evt.operatorOpenId))) {
+      return { toast: { type: "warning", content: END_STANDBY_DENIED_TOAST } };
+    }
+    log("INFO", `[${rt.cfg.name}] 卡片结束保活点击 session=${sessionKey} operator=${evt.operatorOpenId ?? "-"}`);
+    const chatType = resolveCardActionChatType(rt, chatKey, evt.chatId);
+    // 入内部指令队列让 electron 结束该会话的连续对话等待（quiet：成了不另回结果，页脚标记随 run 收尾撤掉）
+    pushCommandToQueue("/end-standby", evt.messageId, "card", chatKey, chatType, true, evt.operatorOpenId, isMainUserSender(chatKey, evt.operatorOpenId), true, sessionKey);
+    return { toast: { type: "info", content: "正在结束保活…" } };
   }
 
   if (value?.kind === "cmd") {

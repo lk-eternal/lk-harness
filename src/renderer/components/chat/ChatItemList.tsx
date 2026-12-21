@@ -22,6 +22,8 @@ interface Props {
   onLoadEarlier: () => void
   /** AI 正在工作；最后一条是用户消息时补一个"正在处理"占位，覆盖流式卡出现前的空窗 */
   busy: boolean
+  /** 当前会话的 key；给回合页脚「结束保活」钮用，没传就不画钮 */
+  sessionKey?: string
   /** 会话的目录名；临时会话没有指定目录，为空 */
   workspaceName?: string
   /** 项目会话的项目名；有值时空白页讲项目，不讲目录 */
@@ -42,10 +44,10 @@ interface Props {
 }
 
 /** reveal：搜索刚定位到这条记录的时刻；折叠着的提示条据此自动展开；renderInline：画回合卡里引用的记录 */
-function renderItem(it: AppChatItem, onCommand: Props["onCommand"], renderInline: (itemId: string) => ReactNode, reveal?: number): ReactNode {
+function renderItem(it: AppChatItem, onCommand: Props["onCommand"], renderInline: (itemId: string) => ReactNode, reveal?: number, sessionKey?: string): ReactNode {
   switch (it.kind) {
     case "user": return <UserBubble item={it} />
-    case "assistant": return <AssistantTurn item={it} renderInline={renderInline} />
+    case "assistant": return <AssistantTurn item={it} renderInline={renderInline} sessionKey={sessionKey} />
     case "text": return <Markdown text={it.text} />
     case "question": return <QuestionRecord item={it} />
     case "image": return <LocalImage path={it.path} className="max-h-72 max-w-sm self-start" />
@@ -84,7 +86,7 @@ function EmptyChat({ workspaceName, projectName }: { workspaceName?: string; pro
   )
 }
 
-export default function ChatItemList({ items, loading, hasMore, loadingEarlier, onLoadEarlier, busy, workspaceName, projectName, onCommand, search }: Props) {
+export default function ChatItemList({ items, loading, hasMore, loadingEarlier, onLoadEarlier, busy, sessionKey, workspaceName, projectName, onCommand, search }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const { sentinelRef, atBottom, stickRef, scrollToBottom } = useStickToBottom(scrollRef, [items])
@@ -148,7 +150,7 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
   const renderInline = (id: string): ReactNode => {
     const it = itemById.get(id)
     // 同样套定位锚点：搜索命中这条记录时，滚到卡里的那一块
-    return it && !isUndeliveredQuestion(it) && <div data-item-id={id} className="flex flex-col">{renderItem(it, onCommand, renderInline, revealAt(id))}</div>
+    return it && !isUndeliveredQuestion(it) && <div data-item-id={id} className="flex flex-col">{renderItem(it, onCommand, renderInline, revealAt(id), sessionKey)}</div>
   }
 
   /**
@@ -191,7 +193,7 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
           {streamEntries(items).map((entry) => (
             entry.kind === "questions"
               ? <QuestionRecordBubble key={entry.items[0].id} items={entry.items} />
-              : <div key={entry.item.id} data-item-id={entry.item.id} className="flex flex-col">{renderItem(entry.item, onCommand, renderInline, revealAt(entry.item.id))}</div>
+              : <div key={entry.item.id} data-item-id={entry.item.id} className="flex flex-col">{renderItem(entry.item, onCommand, renderInline, revealAt(entry.item.id), sessionKey)}</div>
           ))}
           {waiting && <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>}
           <div ref={sentinelRef} />

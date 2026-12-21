@@ -908,7 +908,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                   </div>
                 </div>
 
-                <ChatItemList key={selected} items={items} loading={loading} hasMore={hasMore} loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} busy={busy} workspaceName={dirName(workspaceDir)} projectName={projectId ? tab.label : undefined} onCommand={(c) => void send(c)} search={{ open: searchOpen, focusTick: searchFocusTick, prefill: searchPrefill, sessionKey: selected, onClose: () => setSearchSession(null), onLoadUntil: loadUntil, onSearchText: openSearch }} />
+                <ChatItemList key={selected} items={items} loading={loading} hasMore={hasMore} loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} busy={busy} sessionKey={selected} workspaceName={dirName(workspaceDir)} projectName={projectId ? tab.label : undefined} onCommand={(c) => void send(c)} search={{ open: searchOpen, focusTick: searchFocusTick, prefill: searchPrefill, sessionKey: selected, onClose: () => setSearchSession(null), onLoadUntil: loadUntil, onSearchText: openSearch }} />
                 {(actionError || historyError) && <p className="shrink-0 px-6 pb-1 text-center text-xs text-danger">{actionError || historyError}</p>}
                 <Composer
                   draftKey={composerDraftKey(selected)}

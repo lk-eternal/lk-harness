@@ -29,7 +29,7 @@ const BASE_MS = Date.parse("2026-11-17T07:31:28Z")
 
 const RUNNING = "<font color='turquoise'>运行中…</font>"
 const INTERRUPTED = "<font color='orange'>已中断</font>"
-const STANDBY = "<font color='green'>保活中 · 回复不新开请求</font>"
+const STANDBY = "<font color='green'>连续对话中</font>"
 
 const updates: El[] = []
 const sender = {
@@ -377,9 +377,15 @@ describe("单次请求连续对话：收口时 run 还活着，页脚写「保�
     await finishAgentStreamCard(SESSION, reply("好了"), ch, cardId, MODEL, false, true)
   }
 
-  it("收口页脚：模型 · 保活中（绿色）· 耗时 · 完成时间", async () => {
+  it("收口页脚：模型 · 连续对话中（绿色）· 耗时 · 完成时间，右侧带结束保活钮", async () => {
     await finishStandby()
     expect(lastFooter()).toBe(`${MODEL} · ${STANDBY} · 耗时 12s · ${clock(BASE_MS + 12_000)}`)
+    const row = footerRowOf(updates.at(-1)!)
+    expect(row.columns).toHaveLength(2)
+    const btn = row.columns[1].elements[0]
+    expect(btn.tag).toBe("button")
+    expect(btn.hover_tips.content).toBe("结束保活")
+    expect(btn.behaviors).toEqual([{ type: "callback", value: { kind: "end_standby" } }])
   })
 
   it("撤掉：只改写页脚这一个元素，改回正常完成的样子；不重画整卡，sequence 比收口时更大", async () => {

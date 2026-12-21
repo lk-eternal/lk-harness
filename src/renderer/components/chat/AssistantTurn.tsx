@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react"
-import { Brain, Check, ChevronDown, ChevronRight, Circle, Layers, Loader2, Wrench, XCircle } from "lucide-react"
+import { Brain, Check, ChevronDown, ChevronRight, Circle, Layers, Loader2, Square, Wrench, XCircle } from "lucide-react"
 import { assistantReplyText, type AppChatAssistantItem, type AppChatSegment, type AppChatTool } from "../../../shared/app-chat-types"
 import { buildTurnFooter, type TurnFooterPart, type TurnFooterStatus } from "../../../shared/turn-footer"
 import { formatFoldCounts } from "../../../shared/turn-fold"
@@ -147,9 +147,24 @@ const FOOTER_STATUS_CLASS: Record<TurnFooterStatus, string> = {
   standby: "text-success",
 }
 
-function FooterPart({ part }: { part: TurnFooterPart }) {
+function FooterPart({ part, sessionKey }: { part: TurnFooterPart; sessionKey?: string }) {
   switch (part.kind) {
-    case "status": return <span className={FOOTER_STATUS_CLASS[part.status]}>{part.text}</span>
+    case "status":
+      // 连续对话中后面紧跟一颗小方块钮：点它结束保活（这一轮结束后不再等下一条，下一条消息另开请求）
+      return (
+        <span className={FOOTER_STATUS_CLASS[part.status]}>
+          {part.text}
+          {part.status === "standby" && sessionKey && (
+            <button
+              type="button"
+              title="结束保活（点后这轮连续对话结束，下一条消息另开请求继续）"
+              aria-label="结束保活"
+              onClick={() => void window.electronAPI?.endStandby(sessionKey)}
+              className="mb-px ml-1 inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border border-line text-fg-muted transition hover:bg-raised hover:text-fg-2"
+            ><Square size={8} fill="currentColor" /></button>
+          )}
+        </span>
+      )
     case "time": return <MessageTime ts={part.ts} />
     default: return <span>{part.text}</span>
   }
@@ -159,7 +174,7 @@ function FooterPart({ part }: { part: TurnFooterPart }) {
  * 回合页脚：显示哪几项、什么顺序由共享的 buildTurnFooter 定（飞书卡片页脚用的是同一个函数），这里只负责画。
  * 时间是回合完成的时刻；旧记录没存完成时间，退回显示开始时间，也就没有耗时。
  */
-function TurnFooter({ item, replyText }: { item: AppChatAssistantItem; replyText: string }) {
+function TurnFooter({ item, replyText, sessionKey }: { item: AppChatAssistantItem; replyText: string; sessionKey?: string }) {
   const parts = buildTurnFooter({
     modelLabel: item.modelLabel,
     status: item.interrupted ? "interrupted" : item.standby ? "standby" : undefined,
@@ -171,7 +186,7 @@ function TurnFooter({ item, replyText }: { item: AppChatAssistantItem; replyText
       {parts.map((part, i) => (
         <Fragment key={part.kind}>
           {i > 0 && <span>·</span>}
-          <FooterPart part={part} />
+          <FooterPart part={part} sessionKey={sessionKey} />
         </Fragment>
       ))}
       {replyText && <CopyButton text={replyText} className="ml-1.5" />}
@@ -191,7 +206,7 @@ function lastStreamedIndex(segments: AppChatSegment[]): number {
  * 只管展示：item.segments 就是要显示出来的部分；typing 为真表示文字还在逐字显示，页脚先不出。
  * renderInline：画这个回合里引用的那条记录（问题、图片、文件）；找不到记录时什么都不画
  */
-export function AssistantTurnView({ item, typing, renderInline }: { item: AppChatAssistantItem; typing: boolean; renderInline: (itemId: string) => ReactNode }) {
+export function AssistantTurnView({ item, typing, renderInline, sessionKey }: { item: AppChatAssistantItem; typing: boolean; renderInline: (itemId: string) => ReactNode; sessionKey?: string }) {
   // 任务清单画在输入框上方（TodoStrip），不在回合里；先滤掉，免得它把前后的思考/工具行拆开
   const segments = item.segments.filter((s) => s.type !== "todos")
   const last = lastStreamedIndex(segments)
@@ -232,12 +247,12 @@ export function AssistantTurnView({ item, typing, renderInline }: { item: AppCha
       {!item.finished && segments.length === 0 && (
         <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>
       )}
-      {item.finished && !typing && <TurnFooter item={item} replyText={replyText} />}
+      {item.finished && !typing && <TurnFooter item={item} replyText={replyText} sessionKey={sessionKey} />}
     </div>
   )
 }
 
-export default function AssistantTurn({ item, renderInline }: { item: AppChatAssistantItem; renderInline: (itemId: string) => ReactNode }) {
+export default function AssistantTurn({ item, renderInline, sessionKey }: { item: AppChatAssistantItem; renderInline: (itemId: string) => ReactNode; sessionKey?: string }) {
   const typed = useTypedItem(item)
-  return <AssistantTurnView item={typed.item} typing={typed.typing} renderInline={renderInline} />
+  return <AssistantTurnView item={typed.item} typing={typed.typing} renderInline={renderInline} sessionKey={sessionKey} />
 }

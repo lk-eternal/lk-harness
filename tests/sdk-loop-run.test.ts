@@ -281,6 +281,42 @@ describe("回合控制器", () => {
     expect(loop.exitReason).toBe("daemon-end")
   })
 
+  it("用户点结束保活（等待中）：当前等待返回 end 不是 error，再点不生效", async () => {
+    const deps = makeDeps({ poll: scriptedPoll([]) })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    const pending = loop.wait(new AbortController().signal)
+    await vi.waitFor(() => expect(loop.waiting).toBe(true))
+    expect(loop.endByUser()).toBe(true)
+    const r = await pending
+    expect(r).toEqual({ kind: "end", reason: expect.stringContaining("用户已结束") })
+    expect(loop.exitReason).toBe("user-end")
+    expect(loop.endByUser()).toBe(false)
+  })
+
+  it("用户点结束保活（两次等待之间）：下一次等待直接返回 end，不再 poll", async () => {
+    let t = 0
+    const deps = makeDeps({
+      poll: scriptedPoll([{ messages: [], reason: "timeout" }]),
+      now: () => (t += 6 * 60_000),
+      waitCapMs: 5 * 60_000,
+    })
+    const loop = createLoopRun(deps)
+    loop.begin(firstTurn)
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("timeout")
+    expect(loop.endByUser()).toBe(true)
+    const polls = vi.mocked(deps.poll).mock.calls.length
+    expect((await loop.wait(new AbortController().signal)).kind).toBe("end")
+    expect(vi.mocked(deps.poll).mock.calls.length).toBe(polls)
+  })
+
+  it("回合进行中点结束保活不生效（钮本不该出现，防误触掐掉正在跑的一轮）", async () => {
+    const loop = createLoopRun(makeDeps({ poll: scriptedPoll([]) }))
+    loop.begin(firstTurn)
+    expect(loop.inTurn).toBe(true)
+    expect(loop.endByUser()).toBe(false)
+  })
+
   it("读消息失败：返回 error（带原因）而不是抛，run 之后由 worker 的常规流程接手", async () => {
     const loop = createLoopRun(makeDeps({ poll: scriptedPoll([new Error("Daemon 未运行")]) }))
     loop.begin(firstTurn)

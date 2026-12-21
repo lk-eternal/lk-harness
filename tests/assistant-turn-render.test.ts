@@ -208,16 +208,23 @@ describe("AssistantTurn 页脚", () => {
     expect(text(html)).not.toContain("Agent")
   })
 
-  it("保活中：排在模型和耗时之间，绿色，说明回复不新开请求", () => {
-    const html = renderItem({ modelLabel: "gpt-5.5", finishedAt: DONE, standby: true })
-    expect(text(html)).toBe(`gpt-5.5 · 保活中 · 回复不新开请求 · 耗时 2m9s · ${formatMessageTime(DONE)}`)
-    expect(html).toContain('<span class="text-success">保活中 · 回复不新开请求</span>')
+  it("连续对话中：排在模型和耗时之间，绿色，紧跟结束保活小钮", () => {
+    const html = renderToStaticMarkup(createElement(AssistantTurnView, {
+      item: { ...base, modelLabel: "gpt-5.5", finishedAt: DONE, standby: true },
+      typing: false,
+      renderInline: () => null,
+      sessionKey: "ch_footer_test|app_main::D:\\ws\\x",
+    }))
+    expect(text(html)).toBe(`gpt-5.5 · 连续对话中 · 耗时 2m9s · ${formatMessageTime(DONE)}`)
+    expect(html).toContain('<span class="text-success">连续对话中')
+    expect(html).toContain('aria-label="结束保活"')
+    expect(html).toContain('title="结束保活（点后这轮连续对话结束，下一条消息另开请求继续）"')
   })
 
-  it("又被中断了：只显示已中断，不再写保活中", () => {
+  it("又被中断了：只显示已中断，不再写连续对话中", () => {
     const html = renderItem({ modelLabel: "gpt-5.5", finishedAt: DONE, interrupted: true, standby: true })
     expect(text(html)).toContain("已中断")
-    expect(text(html)).not.toContain("保活中")
+    expect(text(html)).not.toContain("连续对话中")
   })
 
   it("时间是完成时刻不是开始时刻：悬停提示里是完成时刻的完整时间", () => {

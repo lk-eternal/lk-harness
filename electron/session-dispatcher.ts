@@ -135,6 +135,13 @@ export function interruptSessionTurn(key: string): Promise<InterruptTurnResult> 
   return interruptRunningEngine(key, getAllAgentEngines(), launchReserved.has(key))
 }
 
+/** 「结束保活」钮（应用内页脚、飞书卡）：只结束 SDK 单次连续对话的等待，不停 worker、也不丢消息。
+ *  worker 模块懒加载（和 agent-sdk 的 worker 拉起同理，避开静态环）。 */
+export async function endSessionStandby(key: string): Promise<boolean> {
+  const { endSdkStandby } = await import("./sdk-session-worker.js")
+  return endSdkStandby(key)
+}
+
 export async function stopAllSessionAgents(): Promise<void> {
   await Promise.all(getAllAgentEngines().map((e) => e.stopAll()))
   launchReserved.clear()

@@ -105,7 +105,7 @@ import {
   pushChannelRuntimeToDaemon,
 } from "./workspace-switch"
 import {
-  isSessionAgentRunning, stopSessionAgent, stopAllSessionAgents, interruptSessionTurn,
+  isSessionAgentRunning, stopSessionAgent, stopAllSessionAgents, interruptSessionTurn, endSessionStandby,
   dispatchSessionAgents, launchSessionAgent, triggerScheduledTaskNow,
   notifyChatFallback,
   getSessionAgentList, handleChatCommand, clearMessageQueue, getQueueMessages, deleteQueueMessage, formatSessionStatusBlock,
@@ -1332,6 +1332,18 @@ async function checkAndExecutePendingCommands(): Promise<void> {
           break
         }
 
+        case "/end-standby": {
+          // 「结束保活」钮（飞书卡）：只让 SDK 连续对话的等待返回 end 收尾，不停 worker、不丢消息；
+          // quiet（卡钮来源）不回结果，失败也静默（页脚会随 run 收尾撤掉保活标记，钮点击已有 toast）
+          const sessionKey = claimed.sessionKey ?? cmdSessionKey ?? undefined
+          const ended = sessionKey ? await endSessionStandby(sessionKey) : false
+          pushUiLog("Electron", "INFO", `[指令] 结束保活 session=${sessionKey ?? "-"} ended=${ended}`)
+          if (!claimed.quiet) {
+            await reply(ended, ended ? "✅ 已结束保活" : "❌ 当前没有进行中的连续对话")
+          }
+          break
+        }
+
         case "/f": {
           // 打断：先入队，再走「立即发送」流程：被打断那一回合的消息放弃，本条成为下一批
           if (!isAdmin && !isProjectGroup && !isMainUserSender) { await denyNonAdmin(); break }
@@ -2019,6 +2031,7 @@ export function initDaemonManager(): void {
     return { ok: true }
   })
   ipcMain.handle("agent:send-queued-now", (_e, sessionKey: string) => sendQueuedNow(sessionKey))
+  ipcMain.handle("agent:end-standby", async (_e, sessionKey: string) => ({ ok: await endSessionStandby(sessionKey) }))
   ipcMain.handle("session:set-model", (_e, sessionKey: string, model: string, modelParams?: string, resourceId?: string) =>
     applySessionModelChange(sessionKey, model, modelParams, resourceId))
   ipcMain.handle("session:list-tabs", () => listMainSessionTabs())

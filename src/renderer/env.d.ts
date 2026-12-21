@@ -330,6 +330,8 @@ declare global {
     stopSessionAgent(sessionKey: string, clearQueue?: boolean): Promise<{ ok: boolean }>
     /** via：soft=只打断当前回合（Agent 没重启）；launching=Agent 正在拉起，等它起来；relaunch/hard=重新拉起 */
     sendQueuedNow(sessionKey: string): Promise<{ ok: boolean; error?: string; via?: "soft" | "launching" | "relaunch" | "hard" }>
+    /** 点「结束保活」：让这个会话的连续对话等待以 end 收尾（worker 不停）；没有在保活就 ok=false */
+    endStandby(sessionKey: string): Promise<{ ok: boolean }>
     setSessionModel(sessionKey: string, model: string, modelParams?: string, resourceId?: string): Promise<{ ok: boolean; deferred?: boolean; error?: string }>
     listSessionTabs(): Promise<{ ok: boolean; chatId?: string; activeKey?: string; tabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; model?: string; modelParams?: string; resourceId?: string }[]; error?: string }>
     listDashboardTree(): Promise<{

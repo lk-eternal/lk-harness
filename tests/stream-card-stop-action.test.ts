@@ -21,7 +21,7 @@ const h = vi.hoisted(() => {
   return { dir }
 })
 
-import { agentStreamCards, channels, handleCardAction, questionRounds } from "../src/daemon.js"
+import { agentStreamCards, channels, handleCardAction, questionRounds, standbyStreamCards } from "../src/daemon.js"
 import { ensureGlobalCommandsDir } from "../src/shared/session-entry-paths.js"
 
 type El = Record<string, any>
@@ -57,6 +57,18 @@ function seedCard(messageId = MESSAGE) {
 const stop = (operatorOpenId?: string, messageId = MESSAGE) =>
   handleCardAction(rt, { messageId, chatId: CHAT_ID, operatorOpenId, value: { kind: "stop_turn" } } as any) as Promise<El>
 
+/** 一张已经收口、标着连续对话中的流式卡（只登记在保活表里） */
+function seedStandbyCard(messageId = MESSAGE) {
+  standbyStreamCards.set(SESSION, {
+    cardId: "card_stop_turn_test", messageId, standby: true, sequence: 0, channelId: CHANNEL, showThinking: false,
+    lastHash: "", lastSegments: [], mcpReplies: [], createdAt: Date.now(), inflight: Promise.resolve(),
+    panelSeq: 0, knownPanelIds: new Set(), expandedPanelIds: new Set(), questionBlocks: [],
+  } as any)
+}
+
+const endStandby = (operatorOpenId?: string, messageId = MESSAGE) =>
+  handleCardAction(rt, { messageId, chatId: CHAT_ID, operatorOpenId, value: { kind: "end_standby" } } as any) as Promise<El>
+
 beforeEach(() => {
   channels.set(CHANNEL, rt)
   questionRounds.setOwner(SESSION, undefined) // questionRounds 是 daemon 里的单例，别让上一条的发言人漏进来
@@ -65,6 +77,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   agentStreamCards.delete(SESSION)
+  standbyStreamCards.delete(SESSION)
   channels.delete(CHANNEL)
   questionRounds.setOwner(SESSION, undefined)
 })
@@ -136,6 +149,42 @@ describe("流式卡停止按钮：谁点有效", () => {
   it("这张卡已经不在了（这一轮结束、或重启后的旧卡）：提示已结束，不发指令", async () => {
     questionRounds.setOwner(SESSION, OWNER)
     const r = await stop(OWNER, "om_gone")
+    expect(r.toast).toMatchObject({ type: "warning", content: "这一轮已经结束" })
+    expect(commandFiles()).toHaveLength(0)
+  })
+})
+
+describe("流式卡结束保活钮：谁点有效", () => {
+  it("提问者点：放行，发出一条带会话的 /end-standby（fromCard、quiet）", async () => {
+    seedStandbyCard()
+    questionRounds.setOwner(SESSION, OWNER)
+    const r = await endStandby(OWNER)
+    expect(r.toast).toMatchObject({ type: "info", content: "正在结束保活…" })
+    const cmds = commandFiles()
+    expect(cmds).toHaveLength(1)
+    expect(cmds[0]).toMatchObject({ command: "/end-standby", messageId: MESSAGE, sessionKey: SESSION, senderOpenId: OWNER, fromCard: true, quiet: true })
+  })
+
+  it("主用户点：放行", async () => {
+    seedStandbyCard()
+    questionRounds.setOwner(SESSION, OWNER)
+    const r = await endStandby(MAIN)
+    expect(r.toast).toMatchObject({ type: "info" })
+    expect(commandFiles()).toHaveLength(1)
+  })
+
+  it("群里的其他成员点：拒绝，一条指令都不发", async () => {
+    seedStandbyCard()
+    questionRounds.setOwner(SESSION, OWNER)
+    const r = await endStandby(OTHER)
+    expect(r.toast).toMatchObject({ type: "warning", content: "只有提问的人和主用户能结束保活" })
+    expect(commandFiles()).toHaveLength(0)
+  })
+
+  it("这张卡已经不在保活登记里（已结束、或只是张运行中的卡）：提示已结束，不发指令", async () => {
+    seedCard()
+    questionRounds.setOwner(SESSION, OWNER)
+    const r = await endStandby(OWNER)
     expect(r.toast).toMatchObject({ type: "warning", content: "这一轮已经结束" })
     expect(commandFiles()).toHaveLength(0)
   })

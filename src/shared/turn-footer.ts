@@ -17,7 +17,7 @@ export type TurnFooterPart =
 const TURN_STATUS_TEXT: Record<TurnFooterStatus, string> = {
   running: "运行中…",
   interrupted: "已中断",
-  standby: "保活中 · 回复不新开请求",
+  standby: "连续对话中",
 }
 
 /** 回合耗时：取整秒，至少 1s。12s、2m9s、整分 2m、1h5m（满一小时不再带秒） */

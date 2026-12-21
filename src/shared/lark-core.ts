@@ -1017,7 +1017,7 @@ export class LarkSender {
    * 页脚始终是一个分栏行：飞书不许把组件换成别的类型，孤儿卡收口时单独替换页脚，新旧必须是同一种组件。
    * 带不带停止按钮只是多一列；stopValue 是点按钮时回传给 daemon 的数据。
    */
-  static turnFooterElement(content: string, opts?: { stopValue?: Record<string, unknown> }): Record<string, unknown> {
+  static turnFooterElement(content: string, opts?: { stopValue?: Record<string, unknown>; stopHoverText?: string }): Record<string, unknown> {
     const columns: Record<string, unknown>[] = [{
       tag: "column", width: "weighted", weight: 1, vertical_align: "center",
       elements: [{ tag: "markdown", content, text_size: "notation" }],
@@ -1028,7 +1028,7 @@ export class LarkSender {
         elements: [{
           tag: "button", type: "text", size: "tiny",
           icon: { tag: "standard_icon", token: "stop_outlined", color: "grey" },
-          hover_tips: { tag: "plain_text", content: "停止" },
+          hover_tips: { tag: "plain_text", content: opts.stopHoverText ?? "停止" },
           behaviors: [{ type: "callback", value: opts.stopValue }],
         }],
       });
@@ -1043,7 +1043,7 @@ export class LarkSender {
   };
 
   /**
-   * 把共享的页脚项拼成飞书 notation 小字。运行中用青绿（与工具「运行中」同色），已中断用橙色，保活中用绿色；
+   * 把共享的页脚项拼成飞书 notation 小字。运行中用青绿（与工具「运行中」同色），已中断用橙色，连续对话中用绿色；
    * 完成时间只写 HH:mm（静态文字，按本机时区，不带今天/昨天）。
    */
   static turnFooterMarkdown(parts: TurnFooterPart[]): string {
@@ -1785,6 +1785,8 @@ export class LarkSender {
     footer?: string;
     /** 运行中的卡：页脚行带停止按钮，点击回传这份数据 */
     stopValue?: Record<string, unknown>;
+    /** 页脚右侧小钮的悬停提示；默认「停止」，保活收口时换成「结束保活」 */
+    stopHoverText?: string;
     /** @deprecated 旧卡末尾问题区；新卡用 segments 内联 question */
     questionText?: string;
     panelState?: { knownPanelIds: Set<string>; expandedPanelIds?: Set<string> };
@@ -1944,7 +1946,7 @@ export class LarkSender {
         } else if (foot) {
           els.push({ tag: "hr" });
         }
-        if (foot && !qText) els.push(LarkSender.turnFooterElement(foot, { stopValue: opts?.stopValue }));
+        if (foot && !qText) els.push(LarkSender.turnFooterElement(foot, { stopValue: opts?.stopValue, stopHoverText: opts?.stopHoverText }));
       }
       return els;
     };
