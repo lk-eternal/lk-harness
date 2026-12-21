@@ -419,29 +419,39 @@ export class LarkSender {
   static readonly CARD_DISMISSED_MD = "<font color='grey'>菜单已关闭</font>";
   static readonly CARD_BUTTON_BUDGET = 20;
 
-  static dismissCardButton(): CardButton {
-    return { label: "✕ 关闭", value: { kind: "dismiss" }, type: "default" };
-  }
-
   static isDismissedCardText(text: string): boolean {
     return text.includes("菜单已关闭");
   }
 
-  /** 指令卡统一追加关闭按钮（飞书单卡按钮上限 20） */
-  static appendDismissButton(buttons: CardButton[]): CardButton[] {
-    if (!buttons.length) return buttons;
-    if (buttons.some((b) => (b.value as { kind?: string })?.kind === "dismiss")) return buttons;
-    const budget = LarkSender.CARD_BUTTON_BUDGET - 1;
-    const trimmed = buttons.length > budget ? buttons.slice(0, budget) : buttons;
-    return [...trimmed, LarkSender.dismissCardButton()];
+  /** 关闭小叉：与页脚停止按钮同款（tiny 纯图标按钮），只放在卡片首行右侧，不进操作按钮行 */
+  static dismissButtonElement(): Record<string, unknown> {
+    return {
+      tag: "button", type: "text", size: "tiny",
+      icon: { tag: "standard_icon", token: "close_outlined", color: "grey" },
+      hover_tips: { tag: "plain_text", content: "关闭" },
+      behaviors: [{ type: "callback", value: { kind: "dismiss" } }],
+    };
   }
 
-  static appendDismissToSections(sections: { text: string; buttons?: CardButton[] }[]): { text: string; buttons?: CardButton[] }[] {
-    if (!sections.length || !sections.some((s) => s.buttons?.length)) return sections;
-    const copy = sections.map((s) => ({ ...s, buttons: s.buttons ? [...s.buttons] : undefined }));
-    const last = copy[copy.length - 1]!;
-    last.buttons = LarkSender.appendDismissButton(last.buttons ?? []);
-    return copy;
+  /** 卡片首行：左列放原有内容（如会话横幅），右上角放关闭小叉；没有左列内容时整行右对齐 */
+  static dismissTopRowElement(leftElements?: Record<string, unknown>[]): Record<string, unknown> {
+    const buttonColumn = { tag: "column", width: "auto", vertical_align: "center", elements: [LarkSender.dismissButtonElement()] };
+    if (!leftElements?.length) {
+      return { tag: "column_set", horizontal_align: "right", flex_mode: "none", horizontal_spacing: "8px", columns: [buttonColumn] };
+    }
+    return {
+      tag: "column_set", flex_mode: "none", horizontal_spacing: "8px",
+      columns: [
+        { tag: "column", width: "weighted", weight: 1, vertical_align: "center", elements: leftElements },
+        buttonColumn,
+      ],
+    };
+  }
+
+  /** 关闭小叉也占一个按钮名额（飞书单卡按钮上限 20）：操作按钮超上限时从末尾裁 */
+  static fitButtonsWithDismiss(buttons: CardButton[]): CardButton[] {
+    const budget = LarkSender.CARD_BUTTON_BUDGET - 1;
+    return buttons.length > budget ? buttons.slice(0, budget) : buttons;
   }
 
   static buildDismissedCard(): Record<string, unknown> {
@@ -510,13 +520,14 @@ export class LarkSender {
   ): any {
     let cardButtons = buttons;
     let cardSections = sections;
-    if (offerDismiss && !input && !LarkSender.isDismissedCardText(text)) {
+    const showDismiss = offerDismiss && !input && !LarkSender.isDismissedCardText(text);
+    if (showDismiss) {
       if (cardSections?.length) {
-        cardSections = LarkSender.appendDismissToSections(cardSections);
+        cardSections = cardSections.map((s, i, arr) => i === arr.length - 1 && s.buttons?.length
+          ? { ...s, buttons: LarkSender.fitButtonsWithDismiss(s.buttons) }
+          : s);
       } else if (cardButtons?.length) {
-        cardButtons = LarkSender.appendDismissButton(cardButtons);
-      } else {
-        cardButtons = [LarkSender.dismissCardButton()];
+        cardButtons = LarkSender.fitButtonsWithDismiss(cardButtons);
       }
     }
     const elements: any[] = [];
@@ -567,7 +578,14 @@ export class LarkSender {
       body: { horizontal_align: "left", elements },
     };
     if (title && LarkSender.normalizeCardTitle(title).title) {
-      elements.unshift(...LarkSender.buildSessionBannerElements(title));
+      const banner = LarkSender.buildSessionBannerElements(title);
+      if (showDismiss) {
+        elements.unshift(LarkSender.dismissTopRowElement([banner[0]!]), { tag: "hr" });
+      } else {
+        elements.unshift(...banner);
+      }
+    } else if (showDismiss) {
+      elements.unshift(LarkSender.dismissTopRowElement());
     }
     return card;
   }
@@ -594,9 +612,10 @@ export class LarkSender {
       value: { kind: "project_new_feishu_manual", worktreeRoot: wt },
       type: "primary" as const,
     })
+    elements.unshift(LarkSender.dismissTopRowElement());
     LarkSender.appendButtonRows(
       elements,
-      LarkSender.appendDismissButton([
+      LarkSender.fitButtonsWithDismiss([
         ...buttons,
         { label: "← 返回菜单", value: { kind: "cmd", cmd: "/p menu --back" }, type: "default" },
       ]),
@@ -748,9 +767,10 @@ export class LarkSender {
     )
 
     elements.push({ tag: "form", name: "project_new", elements: formElements })
-    LarkSender.appendButtonRows(elements, LarkSender.appendDismissButton([
+    elements.unshift(LarkSender.dismissTopRowElement());
+    LarkSender.appendButtonRows(elements, [
       { label: "← 返回菜单", value: { kind: "cmd", cmd: "/p menu --back" }, type: "default" },
-    ]))
+    ])
 
     return {
       schema: "2.0",
@@ -800,9 +820,10 @@ export class LarkSender {
         },
       ],
     }]
-    LarkSender.appendButtonRows(elements, LarkSender.appendDismissButton([
+    elements.unshift(LarkSender.dismissTopRowElement());
+    LarkSender.appendButtonRows(elements, [
       { label: "← 返回", value: { kind: "project_new_back_main", worktreeRoot: opts?.worktreeRoot || "" }, type: "default" },
-    ]))
+    ])
     return {
       schema: "2.0",
       config: { update_multi: true, width_mode: "fill" },
@@ -845,9 +866,10 @@ export class LarkSender {
         ],
       },
     ]
-    LarkSender.appendButtonRows(elements, LarkSender.appendDismissButton([
+    elements.unshift(LarkSender.dismissTopRowElement());
+    LarkSender.appendButtonRows(elements, [
       { label: "← 返回 setup", value: { kind: "cmd", cmd: "/p setup" }, type: "default" },
-    ]))
+    ])
     return {
       schema: "2.0",
       config: { update_multi: true, width_mode: "fill" },
@@ -922,9 +944,10 @@ export class LarkSender {
       { tag: "markdown", content: isWorktree ? "项目 worktree 将在此目录下创建；不存在会自动创建。" : "保存后立即生效；Token 仅用于开提测 MR。" },
       { tag: "form", name: `setup_${opts.form}`, elements: formElements },
     ]
-    LarkSender.appendButtonRows(elements, LarkSender.appendDismissButton([
+    elements.unshift(LarkSender.dismissTopRowElement());
+    LarkSender.appendButtonRows(elements, [
       { label: "← 返回 setup", value: { kind: "cmd", cmd: "/p setup" }, type: "default" },
-    ]))
+    ])
     return {
       schema: "2.0",
       config: { update_multi: true, width_mode: "fill" },
