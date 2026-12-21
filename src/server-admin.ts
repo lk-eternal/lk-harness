@@ -91,9 +91,9 @@ export function registerAdminTools(mcpServer: McpServer, deps: AdminToolDeps = {
 
   mcpServer.tool(
     "manage_agent",
-    "管理应用自身。支持查询状态、停止Agent、重启应用、重置会话、清空队列、启动临时会话。",
+    "管理应用自身。支持查询状态、停止Agent、重启应用、重置会话、清空队列、启动临时会话。reset 只重置调用者所在的会话（认不出调用者会直接报错，不会重置别处）；stop/clean/restart 是全局操作（停全部会话、清全局队列、重启整个应用），不要向用户承诺成「当前会话」。",
     {
-      action: z.enum(["status", "stop", "restart", "reset", "clean", "launch"]).describe("status=查询状态; stop=停止Agent; restart=重启应用; reset=重置会话; clean=清空队列; launch=新建临时工作目录会话并入队首条消息"),
+      action: z.enum(["status", "stop", "restart", "reset", "clean", "launch"]).describe("status=查询状态; stop=停止全部会话的 Agent（全局）; restart=重启整个应用（全局）; reset=只重置调用者所在会话的上下文，认不出调用者会报错、本次不重置任何会话; clean=清空全局消息队列; launch=新建临时工作目录会话并入队首条消息"),
       message: z.string().optional().describe("launch 时必填：首轮交给 Agent 的任务说明"),
     },
     async ({ action, message }) => {
@@ -124,6 +124,18 @@ export function registerAdminTools(mcpServer: McpServer, deps: AdminToolDeps = {
           });
           if (!res.ok) return txt(`❌ ${res.error ?? "启动失败"}`);
           return txt(`✅ 已切换临时目录会话\n📂 ${res.workspaceDir ?? ""}\n🔑 ${res.sessionKey ?? ""}`);
+        }
+        if (action === "reset") {
+          // reset 只动调用者自己的会话：必须带上调用者 sessionKey，认不出就拒绝。
+          // 以前不带调用者、daemon 兜底到主用户飞书会话，结果是在应用内说「清空当前聊天」
+          // 实际清了飞书主会话，还误报已清空——这种静默兜底不能再有。
+          const invokerSessionKey = getMcpInvokerSessionKey();
+          if (!invokerSessionKey) {
+            return txt("❌ 无法确定你所在的会话，不能重置（本次没有重置任何会话；需要重置当前会话时，让用户在该会话里用 /reset 或会话栏「清空本会话记录」）");
+          }
+          const res = await daemonPost("/api/agent", { action, invokerSessionKey });
+          if (!res.ok) return txt(`❌ ${res.error ?? "重置失败"}`);
+          return txt(`✅ 已重置调用者所在的会话（${res.sessionKey ?? invokerSessionKey}），请重新发消息开启新会话`);
         }
         const res = await daemonPost("/api/agent", { action });
         return txt(res.ok ? `✅ /${action} 已执行` : `❌ ${res.error ?? "操作失败"}`);

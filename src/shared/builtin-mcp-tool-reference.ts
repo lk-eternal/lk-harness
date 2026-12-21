@@ -160,7 +160,7 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
           type: "enum",
           enumValues: ["status", "stop", "restart", "reset", "clean", "launch"],
           description:
-            "status：查询 Daemon/Agent/队列/定时任务。stop：停止 Agent。restart：重启应用。reset：重置会话。clean：清空消息队列。launch：新建临时工作目录会话并入队首条消息。",
+            "status：查询 Daemon/Agent/队列/定时任务。stop：停止全部会话的 Agent（全局）。restart：重启整个应用（全局）。reset：只重置调用者所在会话的上下文，认不出调用者会报错且不重置任何会话。clean：清空全局消息队列。launch：新建临时工作目录会话并入队首条消息。",
         },
         { name: "message", required: false, type: "string", description: "launch 时必填：首轮交给 Agent 的任务说明。" },
       ],

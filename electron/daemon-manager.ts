@@ -1268,12 +1268,12 @@ async function checkAndExecutePendingCommands(): Promise<void> {
   if (!cmds || cmds.length === 0) return
 
   for (const cmd of cmds) {
-    let claimed: { command: string; messageId: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean } | null
+    let claimed: { command: string; messageId: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean; sessionKey?: string } | null
     try {
       const claimRes = await httpPost(`http://127.0.0.1:${lock.port}/commands/claim`, { id: cmd.id }) as
-        { ok: boolean; command?: string; messageId?: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean }
+        { ok: boolean; command?: string; messageId?: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean; sessionKey?: string }
       if (!claimRes.ok) continue
-      claimed = { command: claimRes.command!, messageId: claimRes.messageId!, chatId: claimRes.chatId, chatType: claimRes.chatType, fromCard: claimRes.fromCard, senderOpenId: claimRes.senderOpenId, senderIsMainUser: claimRes.senderIsMainUser, quiet: claimRes.quiet }
+      claimed = { command: claimRes.command!, messageId: claimRes.messageId!, chatId: claimRes.chatId, chatType: claimRes.chatType, fromCard: claimRes.fromCard, senderOpenId: claimRes.senderOpenId, senderIsMainUser: claimRes.senderIsMainUser, quiet: claimRes.quiet, sessionKey: claimRes.sessionKey }
     } catch { continue }
 
     const rawCmd = claimed.command.trim()
@@ -1540,7 +1540,9 @@ async function checkAndExecutePendingCommands(): Promise<void> {
 
         case "/r":
         case "/reset": {
-          const sessionKey = await resolveEffectiveSessionKey(claimed.chatId, claimed.chatType, lock.port)
+          // 命令带了显式 sessionKey（如 AI 调 manage_agent reset 时带的调用者会话）就优先认它：
+          // 它是调用方点名的精确会话；按 chat 解析在应用内多会话共用一个 chat 时会指错。
+          const sessionKey = claimed.sessionKey?.trim() || await resolveEffectiveSessionKey(claimed.chatId, claimed.chatType, lock.port)
           // 停 Agent、丢上下文（丢弃 resume 映射，下条消息全新会话），并丢掉已投递给旧 Agent 的消息：
           // 不丢的话调度器会当它掉线、拉起新 Agent 重投，「重置」本身也被重投，一直循环
           if (sessionKey) await resetSessionConversation(sessionKey)

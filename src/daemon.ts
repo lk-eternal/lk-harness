@@ -5095,7 +5095,7 @@ function commandQueueDir(): string | null {
   return ensureGlobalCommandsDir(APP_DATA_DIR);
 }
 
-function pushCommandToQueue(command: string, messageId: string, source: string, chatId?: string, chatType?: string, fromCard?: boolean, senderOpenId?: string, senderIsMainUser?: boolean, quiet?: boolean): boolean {
+function pushCommandToQueue(command: string, messageId: string, source: string, chatId?: string, chatType?: string, fromCard?: boolean, senderOpenId?: string, senderIsMainUser?: boolean, quiet?: boolean, sessionKey?: string): boolean {
   const queueDir = commandQueueDir();
   if (!queueDir) return false;
   const ts = Date.now();
@@ -5107,20 +5107,20 @@ function pushCommandToQueue(command: string, messageId: string, source: string, 
   } catch { /* ignore */ }
 
   try {
-    const data = JSON.stringify({ command, messageId, timestamp: ts, source, chatId, chatType, fromCard, senderOpenId, senderIsMainUser, quiet });
+    const data = JSON.stringify({ command, messageId, timestamp: ts, source, chatId, chatType, fromCard, senderOpenId, senderIsMainUser, quiet, sessionKey });
     const filename = `${ts}_${safeId}.fcmd`;
     const tmpPath = path.join(queueDir, filename + ".tmp");
     const finalPath = path.join(queueDir, filename);
     fs.writeFileSync(tmpPath, data, "utf-8");
     fs.renameSync(tmpPath, finalPath);
-    if (messageId && chatId) trackMessageSession(messageId, lookupActiveSessionKey(chatId) || chatId);
+    if (messageId && chatId) trackMessageSession(messageId, sessionKey || lookupActiveSessionKey(chatId) || chatId);
     log("INFO", `指令已入队: ${command} (msgId=${messageId}, source=${source})`);
     broadcastCommandEvent();
     return true;
   } catch { return false; }
 }
 
-interface CmdEntry { id: string; command: string; messageId: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean }
+interface CmdEntry { id: string; command: string; messageId: string; chatId?: string; chatType?: string; fromCard?: boolean; senderOpenId?: string; senderIsMainUser?: boolean; quiet?: boolean; sessionKey?: string }
 
 function getPendingCommands(): CmdEntry[] {
   const queueDir = commandQueueDir();
@@ -5131,7 +5131,7 @@ function getPendingCommands(): CmdEntry[] {
       try {
         const raw = fs.readFileSync(path.join(queueDir, f), "utf-8");
         const p = JSON.parse(raw);
-        return { id: f, command: p.command, messageId: p.messageId, chatId: p.chatId, chatType: p.chatType, fromCard: p.fromCard, senderOpenId: p.senderOpenId, senderIsMainUser: p.senderIsMainUser, quiet: p.quiet };
+        return { id: f, command: p.command, messageId: p.messageId, chatId: p.chatId, chatType: p.chatType, fromCard: p.fromCard, senderOpenId: p.senderOpenId, senderIsMainUser: p.senderIsMainUser, quiet: p.quiet, sessionKey: p.sessionKey };
       } catch { return null; }
     }).filter(Boolean) as CmdEntry[];
   } catch { return []; }
@@ -5149,7 +5149,7 @@ function claimCommand(fileId: string): Omit<CmdEntry, "id"> | null {
     const raw = fs.readFileSync(claimedPath, "utf-8");
     fs.unlinkSync(claimedPath);
     const p = JSON.parse(raw);
-    return { command: p.command, messageId: p.messageId, chatId: p.chatId, chatType: p.chatType, fromCard: p.fromCard, senderOpenId: p.senderOpenId, senderIsMainUser: p.senderIsMainUser, quiet: p.quiet };
+    return { command: p.command, messageId: p.messageId, chatId: p.chatId, chatType: p.chatType, fromCard: p.fromCard, senderOpenId: p.senderOpenId, senderIsMainUser: p.senderIsMainUser, quiet: p.quiet, sessionKey: p.sessionKey };
   } catch { return null; }
 }
 
@@ -6480,6 +6480,20 @@ async function handleAgentAdmin(_method: string, req: http.IncomingMessage, res:
     json(res, { ok: true, sessionKey, workspaceDir, message: "已切换临时目录会话并入队" });
     return true;
   }
+  if (action === "reset") {
+    // reset 只重置调用者自己的会话，目标由调用方给出的 sessionKey 定死。
+    // 以前这里不看调用者、拼主用户飞书会话入队 /reset：在应用内调 reset
+    // 实际清的是飞书主会话。认不出调用者就拒绝，绝不兜底到别人会话上。
+    const invokerSessionKey = (body as { invokerSessionKey?: string }).invokerSessionKey?.trim();
+    if (!invokerSessionKey) {
+      json(res, { ok: false, error: "reset 必须带 invokerSessionKey（调用者所在会话），无法确定时拒绝重置" }, 400);
+      return true;
+    }
+    const resetMsgId = `api-${Date.now()}`;
+    pushCommandToQueue("/reset", resetMsgId, "mcp-api", chatIdFromSessionKey(invokerSessionKey), "p2p", undefined, undefined, undefined, undefined, invokerSessionKey);
+    json(res, { ok: true, sessionKey: invokerSessionKey, message: "reset queued for invoker session" });
+    return true;
+  }
   if (supportedActions.includes(action)) {
     if (action === "stop" || action === "restart") {
       for (const key of [...activePollConnections.keys()]) {
@@ -6630,6 +6644,13 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
   if (pathname === "/api/app-chat/clear") {
     appChat.clearSession(sessionKey);
     json(res, { ok: true });
+    return true;
+  }
+
+  // 重置会话时关掉还没交给 Agent 的问题（不经汇总入队，答案不进新会话）
+  if (pathname === "/api/app-chat/questions-close") {
+    questionWaits.cancel(sessionKey);
+    json(res, { ok: true, closed: appChat.closeUndeliveredQuestions(sessionKey, "会话已重置，问题已关闭") });
     return true;
   }
 

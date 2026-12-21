@@ -11,6 +11,7 @@ const read = (...p: string[]) => fs.readFileSync(path.resolve(__dirname, "..", .
 const dispatcherSrc = read("electron", "session-dispatcher.ts")
 const managerSrc = read("electron", "daemon-manager.ts")
 const sessionManagerSrc = read("electron", "session-manager.ts")
+const daemonSrc = read("src", "daemon.ts")
 
 /** 从 startMarker 开始，到下一个同级 case / 函数结尾为止 */
 function sliceFrom(src: string, startMarker: string, endMarker: string): string {
@@ -32,6 +33,19 @@ describe("resetSessionConversation 的真实接线", () => {
     expect(body).toMatch(/stopAgent:\s*stopSessionAgent\b/)
     expect(body).toMatch(/resetContext:\s*resetAllSessionContext\b/)
   })
+
+  it("关未交付问题走 daemon 的 questions-close 接口：问题记录在 daemon 里，本进程够不到", () => {
+    const body = sliceFrom(dispatcherSrc, "export function resetSessionConversation(", "\n}\n")
+    expect(body).toMatch(/closeUndeliveredQuestions:/)
+    expect(body).toContain("/api/app-chat/questions-close")
+    expect(body).toContain("readLockFile()")
+  })
+
+  it("重置清上下文时一并删会话标题：删了新会话提示词才会重新带起名提醒", () => {
+    const controlSrc = read("electron", "agent-engine", "control.ts")
+    const body = sliceFrom(controlSrc, "export function resetAllSessionContext(", "\n}\n")
+    expect(body).toContain("removeAppChatTitle(sessionKey)")
+  })
 })
 
 describe("重置入口", () => {
@@ -42,10 +56,30 @@ describe("重置入口", () => {
     expect(body).not.toContain("resetAllSessionContext")
   })
 
+  it("AI 的 manage_agent reset：daemon 只按调用者 sessionKey 入队，认不出调用者直接拒绝，不兜底到飞书主会话", () => {
+    const body = sliceFrom(daemonSrc, 'if (action === "reset") {', "if (supportedActions.includes(action)) {")
+    expect(body).toContain("invokerSessionKey")
+    expect(body).toContain("pushCommandToQueue(\"/reset\"")
+    expect(body).toContain("invokerSessionKey)")
+    expect(body).not.toContain("adminChatId")
+  })
+
+  it("/reset 命令带了显式 sessionKey 时优先认它，不按 chat 重新解析", () => {
+    const body = sliceFrom(managerSrc, 'case "/reset": {', 'case "/w":')
+    expect(body).toMatch(/claimed\.sessionKey\?\.trim\(\) \|\|/)
+  })
+
   it("会话管理页的「重置」：同一条路", () => {
     const body = sliceFrom(sessionManagerSrc, "export async function resetManagedSession(", "\n}\n")
     expect(body).toMatch(/await resetSessionConversation\(found\.session\.sessionKey\)/)
     expect(body).not.toContain("stopSessionAgent")
     expect(body).not.toContain("resetAllSessionContext")
+  })
+
+  it("daemon 的 questions-close：关问题只做记录收口，不入队汇总，并作废原地等答案的提问", () => {
+    const body = sliceFrom(daemonSrc, 'if (pathname === "/api/app-chat/questions-close") {', 'if (pathname !== "/api/app-chat/send")')
+    expect(body).toContain("appChat.closeUndeliveredQuestions(sessionKey")
+    expect(body).toContain("questionWaits.cancel(sessionKey)")
+    expect(body).not.toContain("enqueueAppAnswers")
   })
 })
