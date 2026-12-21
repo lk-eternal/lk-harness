@@ -32,6 +32,7 @@ function setup(opts: {
   getQueueError?: Error
   deleteResult?: (fileId: string) => boolean | Error
   closedQuestions?: number
+  closedTodos?: number
   closeError?: Error
   omitCloseQuestions?: boolean
 } = {}) {
@@ -53,10 +54,10 @@ function setup(opts: {
     stopAgent: vi.fn(async () => { events.push("stop") }),
     resetContext: vi.fn(() => { events.push("reset-context") }),
     ...(opts.omitCloseQuestions ? {} : {
-      closeUndeliveredQuestions: vi.fn(async () => {
+      closeOutOnReset: vi.fn(async () => {
         if (opts.closeError) throw opts.closeError
-        events.push("close-questions")
-        return opts.closedQuestions ?? 0
+        events.push("closeout")
+        return { questions: opts.closedQuestions ?? 0, todos: opts.closedTodos ?? 0 }
       }),
     }),
     log: vi.fn(),
@@ -67,8 +68,8 @@ function setup(opts: {
 describe("resetSessionFlow：丢已投递的，先丢再停再清上下文、关未交付的问题", () => {
   it("顺序：丢掉已投递的消息 → 停 Agent → 清上下文 → 关未交付的问题（旧 Agent 一退出调度器就会看队列，停完再丢来不及；关题放停完是因为它停着时还会冒新题）", async () => {
     const { deps, events } = setup()
-    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 0 })
-    expect(events).toEqual(["delete:c1", "stop", "reset-context", "close-questions"])
+    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 0, clearedTodos: 0 })
+    expect(events).toEqual(["delete:c1", "stop", "reset-context", "closeout"])
     expect(deps.stopAgent).toHaveBeenCalledWith(KEY)
     expect(deps.resetContext).toHaveBeenCalledWith(KEY)
   })
@@ -85,7 +86,7 @@ describe("resetSessionFlow：丢已投递的，先丢再停再清上下文、关
     const other = "ch_a|oc_222::D:\\ws\\b"
     const { deps, events } = setup({ queue: [msg("c1", "processing"), msg("o1", "processing", other), msg("o2", "pending", other)] })
     expect((await resetSessionFlow(KEY, deps)).dropped).toBe(1)
-    expect(events).toEqual(["delete:c1", "stop", "reset-context", "close-questions"])
+    expect(events).toEqual(["delete:c1", "stop", "reset-context", "closeout"])
   })
 
   it("会话键写法不同（大小写）也认得是同一个会话", async () => {
@@ -95,22 +96,22 @@ describe("resetSessionFlow：丢已投递的，先丢再停再清上下文、关
 
   it("Agent 没在跑（掉线后留下的残留）：照样丢残留、清上下文，不去停", async () => {
     const { deps, events } = setup({ running: false })
-    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: false, dropped: 1, closedQuestions: 0 })
+    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: false, dropped: 1, closedQuestions: 0, clearedTodos: 0 })
     expect(deps.stopAgent).not.toHaveBeenCalled()
-    expect(events).toEqual(["delete:c1", "reset-context", "close-questions"])
+    expect(events).toEqual(["delete:c1", "reset-context", "closeout"])
   })
 
   it("没有已投递的消息：不丢任何东西，停和清上下文照做", async () => {
     const { deps, events } = setup({ queue: [msg("p1", "pending")] })
-    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 0, closedQuestions: 0 })
-    expect(events).toEqual(["stop", "reset-context", "close-questions"])
+    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 0, closedQuestions: 0, clearedTodos: 0 })
+    expect(events).toEqual(["stop", "reset-context", "closeout"])
     expect(deps.log).not.toHaveBeenCalled()
   })
 
   it("读不到队列（daemon 不可达）：不挡住重置，停和清上下文照做，并留一条警告", async () => {
     const { deps, events } = setup({ getQueueError: new Error("ECONNREFUSED") })
-    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 0, closedQuestions: 0 })
-    expect(events).toEqual(["stop", "reset-context", "close-questions"])
+    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 0, closedQuestions: 0, clearedTodos: 0 })
+    expect(events).toEqual(["stop", "reset-context", "closeout"])
     expect(deps.log).toHaveBeenCalledWith("WARN", expect.stringContaining("ECONNREFUSED"))
   })
 
@@ -119,8 +120,8 @@ describe("resetSessionFlow：丢已投递的，先丢再停再清上下文、关
       queue: [msg("c1", "processing"), msg("c2", "processing"), msg("c3", "processing")],
       deleteResult: (id) => (id === "c1" ? new Error("EBUSY") : id === "c2" ? false : true),
     })
-    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 0 })
-    expect(events).toEqual(["delete:c3", "stop", "reset-context", "close-questions"])
+    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 0, clearedTodos: 0 })
+    expect(events).toEqual(["delete:c3", "stop", "reset-context", "closeout"])
   })
 
   it("丢掉了消息才记日志，说明丢了几条", async () => {
@@ -129,23 +130,24 @@ describe("resetSessionFlow：丢已投递的，先丢再停再清上下文、关
     expect(deps.log).toHaveBeenCalledWith("INFO", expect.stringContaining("2 条"))
   })
 
-  it("关掉的未交付问题数进结果，并记一条日志说明几条", async () => {
-    const { deps } = setup({ closedQuestions: 2 })
-    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 2 })
-    expect(deps.closeUndeliveredQuestions).toHaveBeenCalledWith(KEY)
+  it("收口的题数和取消的 todo 项数都进结果，各记一条日志说明几条", async () => {
+    const { deps } = setup({ closedQuestions: 2, closedTodos: 1 })
+    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 2, clearedTodos: 1 })
+    expect(deps.closeOutOnReset).toHaveBeenCalledWith(KEY)
     expect(deps.log).toHaveBeenCalledWith("INFO", expect.stringContaining("关闭 2 条未交付"))
+    expect(deps.log).toHaveBeenCalledWith("INFO", expect.stringContaining("取消任务清单中 1 项"))
   })
 
   it("关问题失败（daemon 不可达）不挡重置：停和清上下文照做，只留一条警告，关掉数算 0", async () => {
     const { deps, events } = setup({ closeError: new Error("ECONNREFUSED") })
-    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 0 })
+    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 0, clearedTodos: 0 })
     expect(events).toEqual(["delete:c1", "stop", "reset-context"])
     expect(deps.log).toHaveBeenCalledWith("WARN", expect.stringContaining("ECONNREFUSED"))
   })
 
   it("没接关题的入口（非应用内通道、测试替身）：跳过这步，重置照常完成", async () => {
     const { deps, events } = setup({ omitCloseQuestions: true })
-    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 0 })
+    expect(await resetSessionFlow(KEY, deps)).toEqual({ stopped: true, dropped: 1, closedQuestions: 0, clearedTodos: 0 })
     expect(events).toEqual(["delete:c1", "stop", "reset-context"])
   })
 })
@@ -194,7 +196,7 @@ describe("真实文件队列：重置后不再重投", () => {
   it("重置后：队列里没有它了，调度器不会白拉起，新会话只领到之后发的消息", async () => {
     agentIsHandlingResetRequest()
     const events: string[] = []
-    expect(await resetSessionFlow(KEY, realDeps(events))).toEqual({ stopped: true, dropped: 1, closedQuestions: 0 })
+    expect(await resetSessionFlow(KEY, realDeps(events))).toEqual({ stopped: true, dropped: 1, closedQuestions: 0, clearedTodos: 0 })
 
     expect(getQueueLength(KEY)).toBe(0)
     expect(getDistinctSessions()).toEqual([])

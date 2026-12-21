@@ -293,6 +293,8 @@ export interface AppChatResult {
   adoptedImages?: Record<string, string>;
   /** questions-close：重置时关掉的未交付问题数 */
   closed?: number;
+  /** questions-close：重置时取消的任务清单未完成项数 */
+  todosClosed?: number;
 }
 
 /**

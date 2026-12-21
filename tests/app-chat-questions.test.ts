@@ -4,6 +4,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { AppChat } from "../src/app-channel"
 import type { AppChatEvent, AppChatQuestionItem } from "../src/shared/app-chat-types"
+import { hasOpenTodos, latestTodos } from "../src/shared/app-chat-todos"
 
 const SESSION = "app_ch|app::D:\\ws\\a"
 const OTHER_SESSION = "app_ch|app::D:\\ws\\b"
@@ -217,6 +218,49 @@ describe("重置时关未交付的问题", () => {
     expect(chat.closeUndeliveredQuestions(SESSION, "会话已重置，问题已关闭")).toBe(0)
     expect(question(other, OTHER_SESSION).closedNote).toBeUndefined()
     expect(question(other, OTHER_SESSION).held).toBeUndefined()
+  })
+})
+
+describe("重置时取消最近任务清单的未完成项", () => {
+  /** 造一个带任务清单的已收口回合 */
+  const turnWithTodos = (items: Array<{ content: string; status: string }>) => {
+    chat.streamCard(SESSION, "ensure", [{ type: "todos", items }], {})
+    chat.streamCard(SESSION, "finish", [{ type: "todos", items }], {})
+  }
+
+  it("进行中和没开始的标取消，已完成的原样，之后任务条不再显示", () => {
+    turnWithTodos([
+      { content: "已做完", status: "completed" },
+      { content: "正在做", status: "in_progress" },
+      { content: "还没开始", status: "pending" },
+    ])
+    expect(hasOpenTodos(latestTodos(chat.list(SESSION)))).toBe(true)
+
+    expect(chat.clearLatestTodosOnReset(SESSION)).toBe(2)
+    expect(latestTodos(chat.list(SESSION))).toEqual([
+      { content: "已做完", status: "completed" },
+      { content: "正在做", status: "cancelled" },
+      { content: "还没开始", status: "cancelled" },
+    ])
+    expect(hasOpenTodos(latestTodos(chat.list(SESSION)))).toBe(false)
+    // 再收口一次没有可取消的了
+    expect(chat.clearLatestTodosOnReset(SESSION)).toBe(0)
+  })
+
+  it("最近一份已全完成：返回 0，更早那份的未完成项不动（任务条只认最近一份）", () => {
+    turnWithTodos([{ content: "旧清单没做完", status: "pending" }])
+    turnWithTodos([{ content: "新清单做完了", status: "completed" }])
+
+    expect(chat.clearLatestTodosOnReset(SESSION)).toBe(0)
+    const lists = chat.list(SESSION).flatMap((i) => (i.kind === "assistant" ? i.segments.filter((s) => s.type === "todos") : []))
+    expect(lists[0]).toMatchObject({ items: [{ content: "旧清单没做完", status: "pending" }] })
+  })
+
+  it("没有任务清单、别的会话的清单：返回 0 且不碰", () => {
+    expect(chat.clearLatestTodosOnReset(SESSION)).toBe(0)
+    turnWithTodos([{ content: "本会话的活", status: "in_progress" }])
+    expect(chat.clearLatestTodosOnReset(OTHER_SESSION)).toBe(0)
+    expect(latestTodos(chat.list(SESSION))).toEqual([{ content: "本会话的活", status: "in_progress" }])
   })
 })
 

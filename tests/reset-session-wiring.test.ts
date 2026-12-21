@@ -36,7 +36,7 @@ describe("resetSessionConversation 的真实接线", () => {
 
   it("关未交付问题走 daemon 的 questions-close 接口：问题记录在 daemon 里，本进程够不到", () => {
     const body = sliceFrom(dispatcherSrc, "export function resetSessionConversation(", "\n}\n")
-    expect(body).toMatch(/closeUndeliveredQuestions:/)
+    expect(body).toMatch(/closeOutOnReset:/)
     expect(body).toContain("/api/app-chat/questions-close")
     expect(body).toContain("readLockFile()")
   })
@@ -79,6 +79,7 @@ describe("重置入口", () => {
   it("daemon 的 questions-close：关问题只做记录收口，不入队汇总，并作废原地等答案的提问", () => {
     const body = sliceFrom(daemonSrc, 'if (pathname === "/api/app-chat/questions-close") {', 'if (pathname !== "/api/app-chat/send")')
     expect(body).toContain("appChat.closeUndeliveredQuestions(sessionKey")
+    expect(body).toContain("appChat.clearLatestTodosOnReset(sessionKey)")
     expect(body).toContain("questionWaits.cancel(sessionKey)")
     expect(body).not.toContain("enqueueAppAnswers")
   })

@@ -6647,10 +6647,15 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
     return true;
   }
 
-  // 重置会话时关掉还没交给 Agent 的问题（不经汇总入队，答案不进新会话）
+  // 重置会话时关掉还没交给 Agent 的问题（不经汇总入队，答案不进新会话），并取消最近任务清单的未完成项
+  //（任务条是渲染时从记录反推出来的，不清掉新会话还会挂着旧清单）
   if (pathname === "/api/app-chat/questions-close") {
     questionWaits.cancel(sessionKey);
-    json(res, { ok: true, closed: appChat.closeUndeliveredQuestions(sessionKey, "会话已重置，问题已关闭") });
+    json(res, {
+      ok: true,
+      closed: appChat.closeUndeliveredQuestions(sessionKey, "会话已重置，问题已关闭"),
+      todosClosed: appChat.clearLatestTodosOnReset(sessionKey),
+    });
     return true;
   }
 

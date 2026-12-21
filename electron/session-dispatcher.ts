@@ -495,7 +495,8 @@ async function endTurnAfterStop(sessionKey: string): Promise<boolean> {
 }
 
 /**
- * 重置会话：丢掉已投递给旧 Agent 的消息 → 停 Agent → 清上下文。顺序和为什么要丢，见 reset-session.ts。
+ * 重置会话：丢掉已投递给旧 Agent 的消息 → 停 Agent → 清上下文 → 收口旧会话残留（未交付问题、任务清单）。
+ * 顺序和为什么，见 reset-session.ts。
  * 所有「重置」入口（/reset 指令、AI 的 manage_agent reset、会话管理页）都走这一个，别各自拼停止 + 清上下文。
  */
 export function resetSessionConversation(sessionKey: string): Promise<ResetSessionResult> {
@@ -506,12 +507,12 @@ export function resetSessionConversation(sessionKey: string): Promise<ResetSessi
     isRunning: isSessionAgentRunning,
     stopAgent: stopSessionAgent,
     resetContext: resetAllSessionContext,
-    // 应用内的问题记录在 daemon 里：重置停完 Agent 后让它把未交付的题关掉（答案不投给新会话）
-    closeUndeliveredQuestions: async (sk) => {
+    // 应用内的问题记录和任务清单在 daemon 里：重置停完 Agent 后让它关掉未交付的题（答案不投给新会话）、取消清单里没做完的活
+    closeOutOnReset: async (sk) => {
       const lock = readLockFile()
-      if (!lock?.port) return 0
-      const r = await httpPost(`http://127.0.0.1:${lock.port}/api/app-chat/questions-close`, { sessionKey: sk }, 5000) as { ok?: boolean; closed?: number } | null
-      return r?.ok ? r.closed ?? 0 : 0
+      if (!lock?.port) return { questions: 0, todos: 0 }
+      const r = await httpPost(`http://127.0.0.1:${lock.port}/api/app-chat/questions-close`, { sessionKey: sk }, 5000) as { ok?: boolean; closed?: number; todosClosed?: number } | null
+      return r?.ok ? { questions: r.closed ?? 0, todos: r.todosClosed ?? 0 } : { questions: 0, todos: 0 }
     },
     log: (level, msg) => broadcastLog(`[Reset] ${msg}`, level),
   })

@@ -641,6 +641,34 @@ export class AppChat {
   }
 
   /**
+   * 重置收口：把最近一份任务清单里没做完的项标为已取消，只改记录状态，不产生任何投递。
+   * 输入框上方的任务条是渲染时从记录反推出来的（latestTodos 取最近一份带清单的回合），
+   * 不在这里清掉，重置后新会话还会挂着旧清单；更早的回合不动——条只认最近一份，
+   * 最近一份全完/全取消时它本来也不会显示。返回标掉的项数。
+   */
+  clearLatestTodosOnReset(sessionKey: string): number {
+    const entry = this.entry(sessionKey);
+    for (let i = entry.items.length - 1; i >= 0; i--) {
+      const item = entry.items[i];
+      if (item.kind !== "assistant") continue;
+      for (let j = item.segments.length - 1; j >= 0; j--) {
+        const seg = item.segments[j];
+        if (seg.type !== "todos") continue;
+        const cleared = seg.items.filter((t) => t.status !== "completed" && t.status !== "cancelled").length;
+        if (cleared === 0) return 0;
+        const segments = item.segments.slice();
+        segments[j] = {
+          ...seg,
+          items: seg.items.map((t) => (t.status === "completed" || t.status === "cancelled" ? t : { ...t, status: "cancelled" })),
+        };
+        this.upsert(entry, { ...item, segments });
+        return cleared;
+      }
+    }
+    return 0;
+  }
+
+  /**
    * 阻塞式提问：把这一轮里指定题号的几道题当作一批来等（见 question-wait）。
    * 答完了就把这批的答案消费掉（去掉 held，算已交付，不会再作为消息交给 Agent）；
    * 用户打字时已选的同样消费、没选的关掉。nos 里有这一轮没有的题号返回 undefined。
