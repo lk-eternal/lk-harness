@@ -6,6 +6,7 @@ import * as path from "node:path"
 const h = vi.hoisted(() => ({
   userData: "",
   resources: [] as Array<Record<string, unknown>>,
+  agyOk: false,
 }))
 
 vi.mock("electron", () => ({
@@ -18,10 +19,13 @@ vi.mock("../electron/config-store", () => ({
     return hit ?? h.resources[0] ?? { id: "unset", type: "sdk", name: "未配置 Agent" }
   },
 }))
-// agy 拉取一律失败：额度桶为空，视图那条路返回 undefined
+// agy 拉取默认失败（额度桶为空，视图那条路返回 undefined）；冷缓存用例把 h.agyOk 打开
 vi.mock("../electron/agy-cli", () => ({
-  locateAgy: async () => ({ ok: false }),
-  agyUsage: async () => ({ ok: false, buckets: [] }),
+  locateAgy: async () => (h.agyOk ? { ok: true, bin: "agy", version: "1" } : { ok: false }),
+  agyUsage: async () =>
+    h.agyOk
+      ? { ok: true, buckets: [{ group: "Gemini Models", name: "Weekly Limit Remaining", remainingFraction: 0.41, resetTime: "2026-12-23T07:45:40Z" }] }
+      : { ok: false, buckets: [] },
 }))
 
 import { getSessionUsageView, resetSessionUsageCacheForTests } from "../electron/session-usage-view"
@@ -49,30 +53,39 @@ describe("getSessionUsageView 按当前供应商判引擎", () => {
     ]
     initSessionModelStore(h.userData)
     resetSessionUsageCacheForTests()
+    h.agyOk = false
   })
   afterEach(() => {
     fs.rmSync(h.userData, { recursive: true, force: true })
   })
 
-  it("供应商与记录引擎一致 → 正常返回", () => {
+  it("供应商与记录引擎一致 → 正常返回", async () => {
     patchSessionRecord("sk1", { resourceId: "res-sdk", usage: cursorUsage })
-    expect(getSessionUsageView("sk1")?.engine).toBe("cursor")
+    expect((await getSessionUsageView("sk1"))?.engine).toBe("cursor")
     patchSessionRecord("sk2", { resourceId: "res-llm", usage: llmUsage })
-    expect(getSessionUsageView("sk2")?.engine).toBe("llm")
+    expect((await getSessionUsageView("sk2"))?.engine).toBe("llm")
   })
 
-  it("切到 antigravity 后记录里留着 cursor 残留数 → 不显示旧数（额度桶也没有）", () => {
+  it("切到 antigravity 后记录里留着 cursor 残留数 → 不显示旧数（额度桶也没有）", async () => {
     patchSessionRecord("sk1", { resourceId: "res-agy", usage: cursorUsage })
-    expect(getSessionUsageView("sk1")).toBeUndefined()
+    expect(await getSessionUsageView("sk1")).toBeUndefined()
   })
 
-  it("切到 cursor 后记录里留着 llm 残留数 → 不显示", () => {
+  it("切到 cursor 后记录里留着 llm 残留数 → 不显示", async () => {
     patchSessionRecord("sk1", { resourceId: "res-sdk", usage: llmUsage })
-    expect(getSessionUsageView("sk1")).toBeUndefined()
+    expect(await getSessionUsageView("sk1")).toBeUndefined()
   })
 
-  it("没有用量记录 → undefined", () => {
+  it("没有用量记录 → undefined", async () => {
     patchSessionRecord("sk1", { resourceId: "res-sdk" })
-    expect(getSessionUsageView("sk1")).toBeUndefined()
+    expect(await getSessionUsageView("sk1")).toBeUndefined()
+  })
+
+  it("antigravity 冷缓存首次读 → 等拉取完成返回额度，不用等下一轮轮询", async () => {
+    h.agyOk = true
+    patchSessionRecord("sk1", { resourceId: "res-agy" })
+    const view = await getSessionUsageView("sk1")
+    expect(view?.engine).toBe("antigravity")
+    expect(view?.agyQuota?.[0]?.remainingPercent).toBeCloseTo(41)
   })
 })

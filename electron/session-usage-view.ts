@@ -10,7 +10,8 @@ import {
 
 /**
  * 用量视图的服务端：每会话记录里存 usage（cursor/llm 回合结束时写入），
- * Antigravity 的账号额度单独缓存、读取时发现过期就后台刷新一份（不让界面等 agy 进程）。
+ * Antigravity 的账号额度单独缓存：有缓存时过期只后台刷新、立刻返回旧值；
+ * 冷缓存（重启后首次读）没有旧值可返，等在途的首次拉取完成再返回，避免界面等下一轮轮询才有数。
  * 显示哪家的数按会话当前供应商类型判，记录里别家残留数一律不返回。
  */
 
@@ -56,9 +57,9 @@ function currentResourceType(resourceId: string | undefined): string | undefined
   }
 }
 
-function refreshAgyQuotaIfStale(): void {
-  if (agyCache && Date.now() - agyCache.fetchedAt < AGY_QUOTA_TTL_MS) return
-  if (agyInflight) return
+function refreshAgyQuotaIfStale(): Promise<void> {
+  if (agyCache && Date.now() - agyCache.fetchedAt < AGY_QUOTA_TTL_MS) return Promise.resolve()
+  if (agyInflight) return agyInflight
   agyInflight = (async () => {
     try {
       const resources = getConfig().agentResources ?? []
@@ -75,9 +76,10 @@ function refreshAgyQuotaIfStale(): void {
       agyInflight = null
     }
   })()
+  return agyInflight
 }
 
-export function getSessionUsageView(sessionKey: string): SessionUsageInfo | undefined {
+export async function getSessionUsageView(sessionKey: string): Promise<SessionUsageInfo | undefined> {
   let base: SessionUsageInfo | undefined
   let resourceType: string | undefined
   try {
@@ -95,7 +97,9 @@ export function getSessionUsageView(sessionKey: string): SessionUsageInfo | unde
     : undefined
   if (expectedEngine && base?.engine !== expectedEngine) base = undefined
   if (resourceType !== "antigravity") return base
-  refreshAgyQuotaIfStale()
+  // 冷缓存没有旧值可返：等首次拉取完成（内部自带超时）；有旧缓存则照旧先返旧值、后台刷新
+  if (!agyCache) await refreshAgyQuotaIfStale()
+  else void refreshAgyQuotaIfStale()
   const quota = agyCache?.buckets.map((b) => ({
     label: b.group || b.name || "额度",
     remainingPercent: b.remainingFraction * 100,
@@ -108,10 +112,10 @@ export function getSessionUsageView(sessionKey: string): SessionUsageInfo | unde
   return undefined
 }
 
-export function getSessionUsages(sessionKeys: string[]): Record<string, SessionUsageInfo> {
+export async function getSessionUsages(sessionKeys: string[]): Promise<Record<string, SessionUsageInfo>> {
   const out: Record<string, SessionUsageInfo> = {}
   for (const key of sessionKeys) {
-    const view = getSessionUsageView(key)
+    const view = await getSessionUsageView(key)
     if (view) out[key] = view
   }
   return out

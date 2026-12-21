@@ -555,7 +555,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       // 输入框下方的用量行（和桌面端 session:usage 一致）
       const sessionKeys = Array.isArray(body.sessionKeys) ? body.sessionKeys.map(String).slice(0, 50) : []
       initSessionModelStore(app.getPath("userData"))
-      sendJson(res, 200, { ok: true, usage: getSessionUsages(sessionKeys) })
+      sendJson(res, 200, { ok: true, usage: await getSessionUsages(sessionKeys) })
       return
     }
     case "/api/mobile/list-models": {
