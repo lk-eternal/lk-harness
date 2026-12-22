@@ -273,6 +273,7 @@ export function assembleSdkWorkerTurnPrompt(
       group: opts?.group,
       taskMessage: opts?.taskMessage,
       historyTurns: opts?.historyTurns,
+      titleHint: false,
     }),
     sessionTitleHint(ctx),
     opts?.loopProtocol ? LOOP_REPLY_REMINDER : "",
@@ -324,14 +325,18 @@ function toEnvelopeMessage(m: TurnMessage): EnvelopeMessage {
   }
 }
 
-/** Session Worker 向 Agent 交付一批用户消息：包成 turn 标签，正文原样放入（格式见 turn-envelope） */
+/**
+ * Session Worker 向 Agent 交付一批用户消息：包成 turn 标签，正文原样放入（格式见 turn-envelope）。
+ * 信封末尾带起标题提醒（见 sessionTitleHint）——所有引擎统一由会话内 AI 自己起标题；SDK 路径要把提醒插在连续对话提醒之前，
+ * 自己插的时候传 titleHint:false 关掉这里。
+ */
 export function assembleTurnPrompt(
   messages: TurnMessage[],
   ctx: PromptAssemblyContext,
-  opts?: { withMemory?: boolean; group?: EnvelopeGroup; taskMessage?: string; historyTurns?: HistoryTurn[] },
+  opts?: { withMemory?: boolean; group?: EnvelopeGroup; taskMessage?: string; historyTurns?: HistoryTurn[]; titleHint?: boolean },
 ): string {
   const channelType = resolvePromptChannel(ctx).channel?.type
-  return buildTurnEnvelope({
+  const envelope = buildTurnEnvelope({
     chat: ctx.meta?.chatType,
     channel: channelType ? CHANNEL_TYPE_LABELS[channelType] : undefined,
     now: Date.now(),
@@ -342,4 +347,6 @@ export function assembleTurnPrompt(
     messages: messages.map(toEnvelopeMessage),
     nodeRouting: projectNodeRouting(ctx.sessionKey, messages),
   })
+  const hint = opts?.titleHint === false ? "" : sessionTitleHint(ctx)
+  return hint ? joinPromptBlocks([envelope, hint]) : envelope
 }

@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto"
 import { readLockFile } from "./daemon-client"
 import { getAgentResource, getChannel } from "./config-store"
 import { deleteUserSession, truncateAppChatConversation } from "./session-dispatcher"
-import { ensureAppChatTitle, getAppChatTitles, removeAppChatChannelTitles, removeAppChatTitle, renameAppChatTitle, setAppChatTitleIfAbsent } from "./app-chat-title"
+import { getAppChatTitles, removeAppChatChannelTitles, removeAppChatTitle, renameAppChatTitle, setAppChatTitleIfAbsent } from "./app-chat-title"
 import { getAppChatPins, moveAppChatPin, removeAppChatPin, setAppChatPinned } from "./app-chat-pins"
 import { getSessionGroupStates, setSessionGroupState } from "./app-chat-session-groups"
 import { listSessionBranches, subscribeBranchChanged, switchSessionBranch } from "./session-branch"
@@ -141,15 +141,8 @@ export function setAppChatSessionGroup(group: unknown, patch: unknown): AppChatR
 }
 
 export async function sendAppChatMessage(payload: AppChatSendPayload): Promise<AppChatResult> {
-  const r = await callAppChatDaemon("send", payload)
-  if (r.ok && !payload.questionId) {
-    // 起标题的素材就是刚发出的这条：新会话里它是第一条，重置后它是重置后的第一条。
-    // 从全历史捞「第一条非指令消息」在重置后会捞到重置前的消息，标题就起错了话题；
-    // 指令和纯图片没有可起标题的文字，这次不起、等下一条文字消息再试
-    const text = payload.text?.trim() ?? ""
-    void ensureAppChatTitle(payload.sessionKey, async () => (text && !text.startsWith("/") ? text : undefined))
-  }
-  return r
+  // 标题由会话内的 AI 自己起（提示词提醒见 prompt-assembler），这里不再触发宿主生成
+  return callAppChatDaemon("send", payload)
 }
 
 /**

@@ -1,6 +1,6 @@
 // ── 应用内对话：会话标题的存取 ─────────────────────────────────────────
 // 标题存在本机 JSON 里（userData/app-chat-titles.json），对话页拿它当会话名。
-// 谁来写：手动改名（覆盖）、生成标题（app-chat-title.ts）、AI 自己起的标题 / 兜底标题（只在还没有标题时写）。
+// 谁来写：手动改名（覆盖）、AI 自己起的标题（只在还没有标题时写）。
 // 清空记录 / 删除会话时一并清掉，下一条消息会重新起。
 // 这个模块只管存取，不依赖引擎，提示词组装也能直接用（不会把引擎一起拖进来）。
 
@@ -15,8 +15,6 @@ import { projectIdFromSessionKey } from "../src/shared/project-types"
 export const MAX_TITLE_CHARS = 30
 
 let cache: Record<string, string> | null = null
-/** 正在起标题的会话；清空/删除/手动改名会把它摘掉，迟到的结果据此作废 */
-export const inflight = new Map<string, symbol>()
 const titleListeners = new Set<(titles: Record<string, string>) => void>()
 
 export function subscribeAppChatTitles(listener: (titles: Record<string, string>) => void): () => void {
@@ -64,13 +62,12 @@ export function hasAppChatTitle(sessionKey: string): boolean {
 
 export function removeAppChatTitle(sessionKey: string): void {
   const id = appChatSessionId(sessionKey)
-  inflight.delete(id)
   if (!(id in titles())) return
   delete titles()[id]
   persistAndNotify()
 }
 
-/** 手动改名：覆盖自动标题并作废正在起的那次；留空等于删掉标题，恢复自动命名 */
+/** 手动改名：覆盖已有标题；留空等于删掉标题，恢复自动命名 */
 export function renameAppChatTitle(sessionKey: string, name: string): void {
   const title = Array.from(name.trim()).slice(0, MAX_TITLE_CHARS).join("")
   if (!title) {
@@ -78,16 +75,12 @@ export function renameAppChatTitle(sessionKey: string, name: string): void {
     return
   }
   const id = appChatSessionId(sessionKey)
-  inflight.delete(id)
   titles()[id] = title
   persistAndNotify()
 }
 
 export function removeAppChatChannelTitles(channelId: string): void {
   const owner = channelId.toLowerCase()
-  for (const id of [...inflight.keys()]) {
-    if (channelIdFromSessionKey(id) === owner) inflight.delete(id)
-  }
   const stale = Object.keys(titles()).filter((id) => channelIdFromSessionKey(id) === owner)
   if (stale.length === 0) return
   for (const id of stale) delete titles()[id]
@@ -104,7 +97,7 @@ export function normalizeTitle(raw: string): string {
 }
 
 /**
- * 只在会话还没有标题时写入（AI 自己起的标题、兜底标题走这里）：已经有了（用户手动改过名、别人先写了）就不动。
+ * 只在会话还没有标题时写入（AI 自己起的标题走这里）：已经有了（用户手动改过名、别人先写了）就不动。
  * 项目会话不写：它的名字就是项目名。返回是否真的写入了。
  */
 export function setAppChatTitleIfAbsent(sessionKey: string, raw: string): boolean {

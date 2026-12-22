@@ -1,5 +1,5 @@
 /**
- * 会话标题让 AI 自己起（省掉单独的一次请求）：新会话没有标题时，SDK 的每一轮提示词带一句起标题的提醒；
+ * 会话标题让 AI 自己起（所有引擎统一，宿主不再单独花一次请求生成）：新会话没有标题时，每一轮提示词带一句起标题的提醒；
  * 起好后、用户改过名后不再带；项目会话、飞书、独立定时任务、访客都不带。
  * 走真实的提示词组装 + 真实的标题存取（临时数据目录），只桩掉 Electron / 配置 / daemon。
  */
@@ -109,7 +109,10 @@ describe("SDK 一轮的提示词里提醒放哪", () => {
     expect(p.endsWith("不要结束本回合。）")).toBe(true)
   })
 
-  it("Pi 引擎的 assembleTurnPrompt 不带（它没有这个工具，标题仍由引擎补全生成）", () => {
+  it("Pi 引擎的 assembleTurnPrompt 也带（所有引擎统一由会话内 AI 起标题，不再走宿主补全）", () => {
+    const p = asm.assembleTurnPrompt(MSGS, { sessionKey: APP })
+    expect(p.endsWith(`</turn>\n\n${asm.SESSION_TITLE_HINT}`)).toBe(true)
+    expect(store.setAppChatTitleIfAbsent(APP, "查日志")).toBe(true)
     expect(asm.assembleTurnPrompt(MSGS, { sessionKey: APP })).not.toContain("set_session_title")
   })
 })

@@ -27,7 +27,7 @@ import { cancelAgyLogin } from "../agy-installer"
 /**
  * Antigravity（本机 agy，ACP）引擎。登录态在 agy 自己的目录里，没有 API Key；
  * 推理档在模型 id 里（gemini-4-hydrogen-low/medium/high/xhigh），所以不提供单独的切推理档。
- * 没有一次性文本补全（complete）：会话标题走 AI 自己调 set_session_title，和 Cursor SDK 引擎一样。
+ * 没有一次性文本补全（complete）：会话标题由会话内 AI 自己调 set_session_title 起（所有引擎统一）。
  */
 export const antigravityEngine: AgentEngine = {
   kind: "antigravity" as const,
