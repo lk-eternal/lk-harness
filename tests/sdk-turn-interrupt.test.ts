@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 /**
  * 真实的 executeSdkTurn / 流式卡 + 假的 @cursor/sdk 与假的 daemon：
  * 「立即发送」软打断一轮时，被取消的那张流式卡必须封成「已打断」并让下一轮开新卡；
- * 而 /stop、断线等其它取消路径照旧把卡挂起以便续写（不能被这次改动带歪）。
+ * 而 /stop、断线等其它取消路径照旧把卡挂起，下一轮开始时清掉旧段落、同卡重新流式（不能被这次改动带歪）。
  */
 const h = vi.hoisted(() => ({
   dir: "",
@@ -198,6 +198,39 @@ describe("软打断：被取消的那张卡封成「已打断」，下一轮开�
     expect(session.streamAgg?.finished).toBeFalsy()
     expect(postsOf("finish")).toHaveLength(0)
     await finishInterruptedTurn(session) // 没人调它：这里只确认挂起态不会被误当成已结束
+  })
+
+  it("挂起后下一轮开始：同卡清掉旧段落重新流式，恢复后的正文不与报错前正文粘连", async () => {
+    const { fr, turn } = await startTurnWithCard()
+    const oldAgg = session.streamAgg!
+    const oldCardId = oldAgg.cardId!
+    fr.push(text("报错前的半截正文"))
+    fr.push(status("CANCELLED"))
+    fr.end("cancelled")
+    await turn
+    expect(session.streamAgg?.suspended).toBe(true)
+    expect(postsOf("finish")).toHaveLength(0)
+
+    const next = fakeRun()
+    agent.send.mockResolvedValueOnce(next.run)
+    const turn2 = executeSdkTurn(session, "继续")
+    await vi.waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2))
+    next.push(text("恢复后的正文"))
+    next.push(status("FINISHED"))
+    next.end("finished")
+    expect((await turn2).ok).toBe(true)
+
+    // 同一张卡：没有第二次 ensure，finish 的还是原卡号，agg 是同一个对象且挂起标记已清
+    expect(postsOf("ensure")).toHaveLength(1)
+    expect(session.streamAgg).toBe(oldAgg)
+    expect(session.streamAgg?.suspended).toBeFalsy()
+    const finishes = postsOf("finish")
+    expect(finishes).toHaveLength(1)
+    expect(finishes[0]).toMatchObject({ card_id: oldCardId })
+    // 卡上最终只剩恢复后的正文，报错前的半截正文已被清掉，不粘连
+    const replyText = (finishes[0].segments as Array<{ type: string; text?: string }>).filter((s) => s.type === "reply").map((s) => s.text).join("")
+    expect(replyText).toContain("恢复后的正文")
+    expect(replyText).not.toContain("报错前的半截正文")
   })
 
   it("取消没赶上、回合其实自然结束了：卡正常 finish 一次，finishInterruptedTurn 不会再补一个「已打断」", async () => {

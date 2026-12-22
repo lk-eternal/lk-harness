@@ -38,6 +38,7 @@ import {
   needsOrphanCardFinish,
   newStreamAgg,
   postStreamCard,
+  clearStreamSegmentsForRetry,
   scheduleFlushStreamCard,
   sealAllThinking,
   sealRunningTools,
@@ -186,7 +187,7 @@ function isResumeEligible(session: SdkSessionAgent): boolean {
 
 /**
  * 会话记录里要留的「未收口卡」cardId。
- * 只有还没结束的卡（进行中，或断线挂起待续写）才值得留给 Resume 收口；已收口的卡必须从记录里去掉。
+ * 只有还没结束的卡（进行中，或断线挂起待下一轮清屏重流）才值得留给 Resume 收口；已收口的卡必须从记录里去掉。
  * flushStreamCard(finish) 不会换掉 session.streamAgg，回合末尾它仍指着那张已结束的卡：
  * 直接取它的 cardId 会把刚清掉的记录写回去，之后每次 Resume 都对这张早已结束的卡再 PATCH 一遍，
  * 飞书会把这次更新当成新事件重推给卡里被 @ 的机器人。
@@ -622,13 +623,13 @@ function broadcastSdkSessionStatus(): void {
 // 这里按类型聚合，切换类型 / 超过阈值 / 遇到 tool·status·结束时才落一条日志
 const LOG_FLUSH_LEN = 400
 
-/** 可 Resume 的异常终态：不把流式卡标成已完成，便于重连续写 */
+/** 可 Resume 的异常终态：不把流式卡标成已完成，留到下一轮开始时清掉旧段落、同卡重新流式 */
 function shouldSuspendStreamCard(session: SdkSessionAgent, status: string): boolean {
   if (!session.keepSession) return false
   return status === "ERROR" || status === "EXPIRED" || status === "CANCELLED"
 }
 
-/** 宿主 worker 回合开始：打开流式卡（新建或复用未收口的） */
+/** 宿主 worker 回合开始：打开流式卡（新建；上一轮挂起未收口的同卡清掉旧段落重新流式，错误残文不保留） */
 export function openStreamForSdkTurn(session: SdkSessionAgent): void {
   // 发回复的记录按轮算，和有没有流式卡无关（微信没有卡，也要判断这一轮回复过没有）
   session.turnReplies = undefined
@@ -636,6 +637,7 @@ export function openStreamForSdkTurn(session: SdkSessionAgent): void {
   if (!session.streamAgg || session.streamAgg.finished) {
     session.streamAgg = newStreamAgg(true)
   } else {
+    clearStreamSegmentsForRetry(session.streamAgg)
     session.streamAgg.gateOpen = true
   }
 }

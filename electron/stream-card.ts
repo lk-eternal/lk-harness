@@ -40,7 +40,7 @@ export interface StreamAgg {
   inflight: Promise<void>
   finished: boolean
   gateOpen: boolean
-  /** 断线挂起：刷帧但不 finish，Resume 后续写同卡 */
+  /** 断线挂起：刷帧但不 finish，下一轮开始时清掉旧段落、同卡重新流式 */
   suspended?: boolean
   bornAt: number
 }
@@ -239,6 +239,19 @@ export function enqueueReply(stream: StreamAgg, text: string): void {
   }
   stream.segments.push({ type: "reply", text })
   stream.dirty = true
+}
+
+/** 同卡重试前的清屏：挂起卡的旧段落全部丢掉，后续输出在同一张卡上从零流式；卡号与队列位置不变 */
+export function clearStreamSegmentsForRetry(stream: StreamAgg): void {
+  const hadSegments = stream.segments.length > 0
+  stream.segments = []
+  stream.suspended = false
+  if (!hadSegments) return
+  stream.dirty = true
+  if (stream.timer) {
+    clearTimeout(stream.timer)
+    stream.timer = null
+  }
 }
 
 export function summarizeToolArgs(args: unknown): string {

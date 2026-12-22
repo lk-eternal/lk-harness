@@ -7112,6 +7112,18 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
     return true;
   }
 
+  if (method === "POST" && pathname === "/api/delete-message") {
+    const body = JSON.parse(await readBody(req));
+    const { message_id, session_key } = body as { message_id?: string; session_key?: string };
+    if (!message_id) { json(res, { ok: false, error: "message_id is required" }, 400); return true; }
+    const ch = resolveChannel(routeTargetKey(session_key, message_id), { allowDefault: false });
+    if (ch.type === "error") { log("WARN", `[delete-message] 通道解析失败: ${ch.message} (session=${session_key ?? "-"})`); json(res, { ok: false, error: ch.message }, 400); return true; }
+    if (ch.type !== "feishu") { json(res, { ok: true, skipped: true }); return true; }
+    const ok = await ch.rt.sender!.deleteMessage(message_id);
+    json(res, { ok });
+    return true;
+  }
+
   if (method === "POST" && pathname === "/api/send-image") {
     const body = JSON.parse(await readBody(req));
     const { image_path, message_id, session_key, invoker_session_key } = body as { image_path: string; message_id?: string; session_key?: string; invoker_session_key?: string };

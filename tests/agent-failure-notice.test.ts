@@ -52,6 +52,22 @@ describe("reportAgentFailure：把失败告诉用户", () => {
     expect(body.text).toContain("API Key 无效")
   })
 
+  it("恢复清除时撤回已发出的提示卡：按记下的 message_id 调删除入口，且只撤一次", async () => {
+    h.httpPost.mockResolvedValueOnce({ ok: true, message_id: "om_notice1" })
+    await reportAgentFailure(MAIN_CHAT, { kind: "network", retry: "auto", replyToMessageId: "om_1" })
+    expect(h.httpPost).toHaveBeenCalledTimes(1)
+
+    clearFailureNotices(MAIN_CHAT)
+    await Promise.resolve()
+    expect(h.httpPost).toHaveBeenCalledTimes(2)
+    expect(h.httpPost.mock.calls[1][0]).toBe("http://127.0.0.1:7777/api/delete-message")
+    expect(h.httpPost.mock.calls[1][1]).toEqual({ message_id: "om_notice1", session_key: MAIN_CHAT })
+
+    clearFailureNotices(MAIN_CHAT)
+    await Promise.resolve()
+    expect(h.httpPost).toHaveBeenCalledTimes(2) // 已撤过的不重复撤
+  })
+
   it("没有消息在处理就没有失败可报：什么都不发", async () => {
     await reportAgentFailure(MAIN_CHAT, { kind: "auth", retry: "auto" })
     expect(h.httpPost).not.toHaveBeenCalled()
@@ -145,13 +161,13 @@ describe("自动重试的失败：同一会话同一类原因 10 分钟最多提
 })
 
 describe("需要重发的失败：用户的每一条消息都要得到回应", () => {
-  it("不限频，并说明这条消息不会自动重试", async () => {
+  it("不限频，并说明请稍后重新发送", async () => {
     await reportAgentFailure(MAIN_CHAT, { kind: "quota", retry: "resend", replyToMessageId: "om_1" })
     await reportAgentFailure(MAIN_CHAT, { kind: "quota", retry: "resend", replyToMessageId: "om_2" })
 
     expect(h.httpPost).toHaveBeenCalledTimes(2)
     expect(sentBodies().map((b) => b.message_id)).toEqual(["om_1", "om_2"])
-    expect(sentBodies()[0].text).toContain("不会自动重试")
+    expect(sentBodies()[0].text).toContain("请稍后重新发送")
   })
 
   it("不占用自动重试的限频名额", async () => {

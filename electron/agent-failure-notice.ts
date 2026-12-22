@@ -25,13 +25,38 @@ function releaseAutoRetryNotice(sessionKey: string, kind: AgentFailureKind): voi
   noticedAt.get(sessionKey)?.delete(kind)
 }
 
-/** 会话恢复或用户重置后，下一次失败要重新提示 */
+/** 已发出的失败提示消息 id（仅带 message_id 的通道才拿得到，如飞书）：恢复成功后撤回它，提示就不留在聊天里了 */
+const noticeMessageIds = new Map<string, Set<string>>()
+
+function withdrawNotices(sessionKey: string, ids: string[]): void {
+  if (!ids.length) return
+  void (async () => {
+    try {
+      const lock = readLockFile()
+      if (!lock?.port) return
+      for (const id of ids) {
+        await httpPost(`http://127.0.0.1:${lock.port}/api/delete-message`, { message_id: id, session_key: sessionKey }, 10_000)
+      }
+    } catch (e: unknown) {
+      broadcastLog(`[Notify] 失败提示撤回失败 (${sessionKey}): ${e instanceof Error ? e.message : String(e)}`, "WARN")
+    }
+  })()
+}
+
+/** 会话恢复或用户重置后，下一次失败要重新提示；之前发出的提示卡一并撤回 */
 export function clearFailureNotices(sessionKey: string): void {
   noticedAt.delete(sessionKey)
+  const ids = noticeMessageIds.get(sessionKey)
+  if (ids) {
+    noticeMessageIds.delete(sessionKey)
+    withdrawNotices(sessionKey, [...ids])
+  }
 }
 
 export function clearAllFailureNotices(): void {
   noticedAt.clear()
+  for (const [sessionKey, ids] of noticeMessageIds) withdrawNotices(sessionKey, [...ids])
+  noticeMessageIds.clear()
 }
 
 /**
@@ -77,8 +102,16 @@ export async function reportAgentFailure(sessionKey: string, input: ReportFailur
       `http://127.0.0.1:${lock.port}/api/send-text`,
       { text, message_id: replyToMessageId },
       10_000,
-    ) as { ok?: boolean; error?: string } | null
+    ) as { ok?: boolean; error?: string; message_id?: string } | null
     if (res?.ok === false) throw new Error(res.error ?? "daemon 拒绝发送")
+    if (res?.message_id) {
+      let ids = noticeMessageIds.get(sessionKey)
+      if (!ids) {
+        ids = new Set()
+        noticeMessageIds.set(sessionKey, ids)
+      }
+      ids.add(res.message_id)
+    }
   } catch (e: unknown) {
     if (retry === "auto") releaseAutoRetryNotice(sessionKey, kind)
     broadcastLog(`[Notify] 失败提示发送失败 (${sessionKey}): ${e instanceof Error ? e.message : String(e)}`, "WARN")
