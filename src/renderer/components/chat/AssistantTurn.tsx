@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react"
-import { Brain, Check, ChevronDown, ChevronRight, Circle, Layers, Loader2, Square, Wrench, XCircle } from "lucide-react"
+import { Brain, Check, ChevronDown, ChevronRight, Circle, Layers, Loader2, RotateCcw, Square, Trash2, Wrench, XCircle } from "lucide-react"
 import { assistantReplyText, type AppChatAssistantItem, type AppChatSegment, type AppChatTool } from "../../../shared/app-chat-types"
 import { buildTurnFooter, type TurnFooterPart, type TurnFooterStatus } from "../../../shared/turn-footer"
 import { formatFoldCounts } from "../../../shared/turn-fold"
@@ -174,7 +174,7 @@ function FooterPart({ part, sessionKey }: { part: TurnFooterPart; sessionKey?: s
  * 回合页脚：显示哪几项、什么顺序由共享的 buildTurnFooter 定（飞书卡片页脚用的是同一个函数），这里只负责画。
  * 时间是回合完成的时刻；旧记录没存完成时间，退回显示开始时间，也就没有耗时。
  */
-function TurnFooter({ item, replyText, sessionKey }: { item: AppChatAssistantItem; replyText: string; sessionKey?: string }) {
+function TurnFooter({ item, replyText, sessionKey, onRegen, onDelete }: { item: AppChatAssistantItem; replyText: string; sessionKey?: string; onRegen?: () => void; onDelete?: () => void }) {
   const parts = buildTurnFooter({
     modelLabel: item.modelLabel,
     status: item.interrupted ? "interrupted" : item.standby ? "standby" : undefined,
@@ -190,6 +190,16 @@ function TurnFooter({ item, replyText, sessionKey }: { item: AppChatAssistantIte
         </Fragment>
       ))}
       {replyText && <CopyButton text={replyText} className="ml-1.5" />}
+      {onRegen && (
+        <button type="button" title="重新回答（删掉这条回复，重新问上一条）" aria-label="重新回答" onClick={onRegen} className="ml-1 transition hover:text-fg-2">
+          <RotateCcw size={12} />
+        </button>
+      )}
+      {onDelete && (
+        <button type="button" title="删除这条消息及之后的内容" aria-label="删除这条回复" onClick={onDelete} className="transition hover:text-danger">
+          <Trash2 size={12} />
+        </button>
+      )}
     </div>
   )
 }
@@ -206,7 +216,7 @@ function lastStreamedIndex(segments: AppChatSegment[]): number {
  * 只管展示：item.segments 就是要显示出来的部分；typing 为真表示文字还在逐字显示，页脚先不出。
  * renderInline：画这个回合里引用的那条记录（问题、图片、文件）；找不到记录时什么都不画
  */
-export function AssistantTurnView({ item, typing, renderInline, sessionKey }: { item: AppChatAssistantItem; typing: boolean; renderInline: (itemId: string) => ReactNode; sessionKey?: string }) {
+export function AssistantTurnView({ item, typing, renderInline, sessionKey, onRegen, onDelete }: { item: AppChatAssistantItem; typing: boolean; renderInline: (itemId: string) => ReactNode; sessionKey?: string; onRegen?: () => void; onDelete?: () => void }) {
   // 任务清单画在输入框上方（TodoStrip），不在回合里；先滤掉，免得它把前后的思考/工具行拆开
   const segments = item.segments.filter((s) => s.type !== "todos")
   const last = lastStreamedIndex(segments)
@@ -247,12 +257,12 @@ export function AssistantTurnView({ item, typing, renderInline, sessionKey }: { 
       {!item.finished && segments.length === 0 && (
         <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>
       )}
-      {item.finished && !typing && <TurnFooter item={item} replyText={replyText} sessionKey={sessionKey} />}
+      {item.finished && !typing && <TurnFooter item={item} replyText={replyText} sessionKey={sessionKey} onRegen={onRegen} onDelete={onDelete} />}
     </div>
   )
 }
 
-export default function AssistantTurn({ item, renderInline, sessionKey }: { item: AppChatAssistantItem; renderInline: (itemId: string) => ReactNode; sessionKey?: string }) {
+export default function AssistantTurn({ item, renderInline, sessionKey, onRegen, onDelete }: { item: AppChatAssistantItem; renderInline: (itemId: string) => ReactNode; sessionKey?: string; onRegen?: () => void; onDelete?: () => void }) {
   const typed = useTypedItem(item)
-  return <AssistantTurnView item={typed.item} typing={typed.typing} renderInline={renderInline} sessionKey={sessionKey} />
+  return <AssistantTurnView item={typed.item} typing={typed.typing} renderInline={renderInline} sessionKey={sessionKey} onRegen={onRegen} onDelete={onDelete} />
 }

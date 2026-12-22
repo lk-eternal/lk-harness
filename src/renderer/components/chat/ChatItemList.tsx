@@ -29,6 +29,9 @@ interface Props {
   /** 项目会话的项目名；有值时空白页讲项目，不讲目录 */
   projectName?: string
   onCommand: (cmd: string) => void
+  /** 删除/重新回答已投递的消息（截断语义在上层处理）；没传或会话忙时不给按钮与菜单项 */
+  onItemDelete?: (item: AppChatItem) => void
+  onItemRegen?: (item: AppChatItem) => void
   /** 搜索：open 时在顶部显示搜索条；点命中时，还没加载的旧记录由 onLoadUntil 先加载进来 */
   search?: {
     open: boolean
@@ -43,11 +46,16 @@ interface Props {
   }
 }
 
+interface ItemActions {
+  onDelete: (item: AppChatItem) => void
+  onRegen: (item: AppChatItem) => void
+}
+
 /** reveal：搜索刚定位到这条记录的时刻；折叠着的提示条据此自动展开；renderInline：画回合卡里引用的记录 */
-function renderItem(it: AppChatItem, onCommand: Props["onCommand"], renderInline: (itemId: string) => ReactNode, reveal?: number, sessionKey?: string): ReactNode {
+function renderItem(it: AppChatItem, onCommand: Props["onCommand"], renderInline: (itemId: string) => ReactNode, reveal?: number, sessionKey?: string, itemActions?: ItemActions): ReactNode {
   switch (it.kind) {
-    case "user": return <UserBubble item={it} />
-    case "assistant": return <AssistantTurn item={it} renderInline={renderInline} sessionKey={sessionKey} />
+    case "user": return <UserBubble item={it} onDelete={itemActions ? () => itemActions.onDelete(it) : undefined} />
+    case "assistant": return <AssistantTurn item={it} renderInline={renderInline} sessionKey={sessionKey} onRegen={itemActions ? () => itemActions.onRegen(it) : undefined} onDelete={itemActions ? () => itemActions.onDelete(it) : undefined} />
     case "text": return <Markdown text={it.text} />
     case "question": return <QuestionRecord item={it} />
     case "image": return <LocalImage path={it.path} className="max-h-72 max-w-sm self-start" />
@@ -86,7 +94,7 @@ function EmptyChat({ workspaceName, projectName }: { workspaceName?: string; pro
   )
 }
 
-export default function ChatItemList({ items, loading, hasMore, loadingEarlier, onLoadEarlier, busy, sessionKey, workspaceName, projectName, onCommand, search }: Props) {
+export default function ChatItemList({ items, loading, hasMore, loadingEarlier, onLoadEarlier, busy, sessionKey, workspaceName, projectName, onCommand, onItemDelete, onItemRegen, search }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const { sentinelRef, atBottom, stickRef, scrollToBottom } = useStickToBottom(scrollRef, [items])
@@ -147,14 +155,30 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
   // 待回答的问题画在输入框上方的问题条里，流里（列表和回合卡里）都不画，答完才留一行记录
   const itemById = useMemo(() => new Map(items.map((it) => [it.id, it] as const)), [items])
   const revealAt = (id: string) => (revealed?.id === id ? revealed.at : undefined)
+  // 删除/重新回答：会话忙时整组不给（在跑的回合会被截断卷进去）；按钮与菜单共用这一道闸
+  const itemActions: ItemActions | undefined = !busy && (onItemDelete || onItemRegen)
+    ? { onDelete: (item) => onItemDelete?.(item), onRegen: (item) => onItemRegen?.(item) }
+    : undefined
+  const lastFinishedAssistantId = useMemo(
+    () => [...items].reverse().find((i) => i.kind === "assistant" && i.finished)?.id,
+    [items],
+  )
+  const itemActionOf = (item: AppChatItem) => {
+    if (item.kind === "user" && !item.queued) return { id: item.id, canRegen: false }
+    if (item.kind === "assistant" && item.finished) {
+      return { id: item.id, canRegen: true, ...(item.id === lastFinishedAssistantId ? {} : { regenLabel: "从这里重新回答" }) }
+    }
+    return undefined
+  }
   const renderInline = (id: string): ReactNode => {
     const it = itemById.get(id)
     // 同样套定位锚点：搜索命中这条记录时，滚到卡里的那一块
-    return it && !isUndeliveredQuestion(it) && <div data-item-id={id} className="flex flex-col">{renderItem(it, onCommand, renderInline, revealAt(id), sessionKey)}</div>
+    return it && !isUndeliveredQuestion(it) && <div data-item-id={id} className="flex flex-col">{renderItem(it, onCommand, renderInline, revealAt(id), sessionKey, itemActions)}</div>
   }
 
   /**
-   * 右键：选中了文字 → 复制 / 在本会话中搜索；点在链接上 → 打开 / 复制地址；消息有文字 → 复制整条消息。
+   * 右键：选中了文字 → 复制 / 在本会话中搜索；点在链接上 → 打开 / 复制地址；消息有文字 → 复制整条消息；
+   * 这条是已投递的用户消息/已完成的 AI 回复 → 重新回答（仅 AI 回复）、删除这条消息。
    * 图片自己有菜单（它先 preventDefault，这里就不再弹）；输入框和什么都没有的地方交给原生菜单
    */
   const openContextMenu = (e: MouseEvent<HTMLElement>) => {
@@ -162,14 +186,20 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
     if (e.defaultPrevented || !(target instanceof Element) || isEditableTarget(target)) return
     const id = entryItemId(target)
     const item = id ? itemById.get(id) : undefined
-    const items = buildMessageMenu(
-      { selection: selectionAt(target), linkUrl: httpLinkAt(target), messageText: item ? itemCopyText(item) : "" },
+    const itemAction = item && itemActions ? itemActionOf(item) : undefined
+    const menuItems = buildMessageMenu(
+      { selection: selectionAt(target), linkUrl: httpLinkAt(target), messageText: item ? itemCopyText(item) : "", ...(itemAction ? { itemAction } : {}) },
       // 链接交给主进程的「新窗口」处理：和点链接一样走系统浏览器
-      { searchText: search?.onSearchText, openLink: (url) => { window.open(url, "_blank", "noopener,noreferrer") } },
+      {
+        searchText: search?.onSearchText,
+        openLink: (url) => { window.open(url, "_blank", "noopener,noreferrer") },
+        deleteItem: (itemId) => { const it = itemById.get(itemId); if (it) onItemDelete?.(it) },
+        regenItem: (itemId) => { const it = itemById.get(itemId); if (it) onItemRegen?.(it) },
+      },
     )
-    if (items.length === 0) return
+    if (menuItems.length === 0) return
     e.preventDefault()
-    void popupMenu(items)
+    void popupMenu(menuItems)
   }
 
   return (
@@ -193,7 +223,7 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
           {streamEntries(items).map((entry) => (
             entry.kind === "questions"
               ? <QuestionRecordBubble key={entry.items[0].id} items={entry.items} />
-              : <div key={entry.item.id} data-item-id={entry.item.id} className="flex flex-col">{renderItem(entry.item, onCommand, renderInline, revealAt(entry.item.id), sessionKey)}</div>
+              : <div key={entry.item.id} data-item-id={entry.item.id} className="flex flex-col">{renderItem(entry.item, onCommand, renderInline, revealAt(entry.item.id), sessionKey, itemActions)}</div>
           ))}
           {waiting && <div className="flex items-center gap-2 text-xs text-fg-muted"><Loader2 size={12} className="animate-spin" />Agent 正在处理…</div>}
           <div ref={sentinelRef} />

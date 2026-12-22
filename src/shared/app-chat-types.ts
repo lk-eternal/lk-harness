@@ -295,6 +295,10 @@ export interface AppChatResult {
   closed?: number;
   /** session-closeout：重置时取消的任务清单未完成项数 */
   todosClosed?: number;
+  /** truncate-plan：这次截断将删的界面记录条数（尾部 + 孤儿内联记录） */
+  removedCount?: number;
+  /** truncate-plan：截断后带进新会话的历史轮次数（已按搬运上限截尾） */
+  primingCount?: number;
 }
 
 /**

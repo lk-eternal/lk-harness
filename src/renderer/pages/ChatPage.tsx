@@ -39,7 +39,7 @@ import { buildSessionRowMenu } from "../components/chat/session-row-menu"
 import { popupMenu } from "../popup-menu"
 import useOutsideClose from "../hooks/useOutsideClose"
 import { useFindShortcut } from "../hooks/useFindShortcut"
-import { appChatSessionDir, appChatSessionId, appChatSessionName, canRebindSessionDir, chatDirOptions, chatStreamItems, isQueuedUserItem, planDirChoice, sameChatDir, visibleChatTabs } from "../../shared/app-chat-types"
+import { appChatSessionDir, appChatSessionId, appChatSessionName, canRebindSessionDir, chatDirOptions, chatStreamItems, isQueuedUserItem, planDirChoice, sameChatDir, visibleChatTabs, type AppChatItem } from "../../shared/app-chat-types"
 import { hideDeletedTabs, markSessionDeleted, type DeletedSessions } from "../../shared/deleted-sessions"
 import { canSwitchBranch, sharedSessionCount } from "../../shared/git-branch"
 import { formatSessionUsage, sessionUsageLink } from "../../shared/session-usage"
@@ -367,6 +367,27 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     if (!r.ok) setActionError(r.error ?? "发送失败")
     // 发送会拉起/排队会话，稍后刷新运行态与用量
     window.setTimeout(() => { void refresh(); void refreshUsage() }, 600)
+  }
+
+  /**
+   * 删除消息 / 重新回答（真截断）：先拿计划（将删几条、带进新会话几轮历史），确认后再执行；
+   * 执行会重置 Agent 的上下文，已改过的文件不会回滚，确认文案里要说清。
+   */
+  const actOnChatItem = async (mode: "delete" | "regen", item: AppChatItem) => {
+    if (!selected) return
+    const plan = await window.electronAPI.appChatTruncatePlan(selected, item.id, mode)
+    if (!plan.ok) { setActionError(plan.error ?? "操作失败"); return }
+    const removed = plan.removedCount ?? 0
+    const priming = plan.primingCount ?? 0
+    const message = mode === "regen"
+      ? `将删掉这条回复和它前面的提问、之后共 ${removed} 条记录，重置 Agent 的上下文后把提问重新发出去。\n会带上最近 ${priming} 轮历史进新会话（只带文字，工具过程不带）。\n已经改过的文件不会回滚。`
+      : `将删除这条消息及之后共 ${removed} 条记录，并重置 Agent 的上下文（新会话会带上最近 ${priming} 轮历史）。\n已经改过的文件不会回滚。`
+    const title = mode === "regen" ? "重新回答这条回复？" : "删除这条消息？"
+    if (!await showConfirm(title, message, mode === "regen" ? "重新回答" : "删除")) return
+    setActionError("")
+    const r = await window.electronAPI.appChatTruncateApply(selected, item.id, mode)
+    if (!r.ok) { setActionError(r.error ?? "操作失败"); return }
+    void refreshUsage()
   }
 
   /** 清空一个会话的对话记录：标题栏「更多」里清空当前会话、会话栏右键清空任一会话，共用这一条 */
@@ -910,7 +931,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                   </div>
                 </div>
 
-                <ChatItemList key={selected} items={items} loading={loading} hasMore={hasMore} loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} busy={busy} sessionKey={selected} workspaceName={dirName(workspaceDir)} projectName={projectId ? tab.label : undefined} onCommand={(c) => void send(c)} search={{ open: searchOpen, focusTick: searchFocusTick, prefill: searchPrefill, sessionKey: selected, onClose: () => setSearchSession(null), onLoadUntil: loadUntil, onSearchText: openSearch }} />
+                <ChatItemList key={selected} items={items} loading={loading} hasMore={hasMore} loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} busy={busy} sessionKey={selected} workspaceName={dirName(workspaceDir)} projectName={projectId ? tab.label : undefined} onCommand={(c) => void send(c)} onItemDelete={(item) => void actOnChatItem("delete", item)} onItemRegen={(item) => void actOnChatItem("regen", item)} search={{ open: searchOpen, focusTick: searchFocusTick, prefill: searchPrefill, sessionKey: selected, onClose: () => setSearchSession(null), onLoadUntil: loadUntil, onSearchText: openSearch }} />
                 {(actionError || historyError) && <p className="shrink-0 px-6 pb-1 text-center text-xs text-danger">{actionError || historyError}</p>}
                 <Composer
                   draftKey={composerDraftKey(selected)}

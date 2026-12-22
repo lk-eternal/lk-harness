@@ -1,10 +1,10 @@
 import type { AgentResource } from "../../src/shared/channel-types"
 import type { PollPhaseEventPayload } from "../stream-card"
 import { resolveSessionChatName } from "../session-chat-name"
-import type { AgentEngine, AgentSessionDiagnostics, AgentSessionInfo } from "./types"
+import type { AgentEngine, AgentSessionDiagnostics, AgentSessionInfo, TranscriptTurn } from "./types"
 import { app } from "electron"
 import { getAgentEngine, getAllAgentEngines, agentEngineKind } from "./factory"
-import { clearMirror, clearSessionCarryover, initCarryoverStore } from "../carryover.js"
+import { appendMirrorTurns, clearMirror, clearSessionCarryover, initCarryoverStore, readMirrorTurns, setMirrorWatermark, stashCarryover } from "../carryover.js"
 import { clearSessionMemory } from "../../src/shared/session-memory.js"
 import { removeAppChatTitle } from "../app-chat-title-store"
 // 静态导入、不要改回动态 import：打包时 Rollup 曾只按另一个「全 null 字面量」调用点
@@ -75,6 +75,35 @@ export function resetAllSessionContext(sessionKey: string): void {
     initSessionModelStore(app.getPath("userData"))
     clearSessionRecordFields(sessionKey, ["usage"])
   } catch { /* 用量清不掉最多显示旧数，不挡重置 */ }
+}
+
+/**
+ * 删除/重新回答的上下文重置：与 resetAllSessionContext 同源（各引擎清账本与 resume），
+ * 但不删镜像、标题、记忆、用量——同一场对话继续，镜像按保留轮次重建（截掉的内容不能再被
+ * 历史搜索或冷启动翻回来），水位同步到新长度；保留历史的最近一尾写成待搬运块，
+ * 下次拉起时由现成的搬运机制带进新会话首轮。
+ */
+export function resetTruncateSessionContext(
+  sessionKey: string,
+  retainedTurns: readonly TranscriptTurn[],
+  primingTurns: readonly TranscriptTurn[],
+): void {
+  for (const e of getAllAgentEngines()) {
+    e.resetSessionContext(sessionKey)
+  }
+  initCarryoverStore(app.getPath("userData"))
+  clearSessionCarryover(sessionKey)
+  clearMirror(sessionKey)
+  if (retainedTurns.length > 0) appendMirrorTurns(sessionKey, [...retainedTurns])
+  setMirrorWatermark(sessionKey, readMirrorTurns(sessionKey).length)
+  if (primingTurns.length > 0) {
+    stashCarryover(sessionKey, {
+      turns: primingTurns.length,
+      fromLabel: "截断前",
+      toLabel: "截断后",
+      history: [...primingTurns],
+    })
+  }
 }
 
 export function clearAllAgentFailStreaks(): void {

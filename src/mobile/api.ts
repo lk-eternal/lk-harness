@@ -403,6 +403,23 @@ export async function removeMobileQueued(baseUrl: string, token: string, session
   return await callApi(baseUrl, token, "/api/mobile/queue-remove", { sessionKey, messageId })
 }
 
+export interface MobileTruncateResult {
+  ok: boolean
+  error?: string
+  removedCount?: number
+  primingCount?: number
+}
+
+/** 删除/重新回答计划（只算不改）：确认框拿条数用 */
+export async function planMobileTruncate(baseUrl: string, token: string, sessionKey: string, anchorId: string, mode: "delete" | "regen"): Promise<MobileTruncateResult> {
+  return await callApi(baseUrl, token, "/api/mobile/truncate-plan", { sessionKey, anchorId, mode })
+}
+
+/** 删除/重新回答执行（真截断：重置上下文，连同之后的内容一起删） */
+export async function applyMobileTruncate(baseUrl: string, token: string, sessionKey: string, anchorId: string, mode: "delete" | "regen"): Promise<MobileTruncateResult> {
+  return await callApi(baseUrl, token, "/api/mobile/truncate-apply", { sessionKey, anchorId, mode })
+}
+
 /** 暂存区「立即发送」：打断当前回合，让排队的消息马上交给 Agent。via 说明走的哪条路（见 queued-strip-text.ts） */
 export async function sendMobileQueuedNow(baseUrl: string, token: string, sessionKey: string): Promise<{ ok: boolean; error?: string; via?: "soft" | "launching" | "relaunch" | "hard" }> {
   return await callApi(baseUrl, token, "/api/mobile/queue-send-now", { sessionKey })

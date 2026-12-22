@@ -259,6 +259,9 @@ declare global {
     appChatClear(target: { sessionKey?: string; channelId?: string }): Promise<AppChatResultType>
     appChatDeleteSession(sessionKey: string): Promise<AppChatResultType>
     appChatRenameSession(sessionKey: string, name: string): Promise<AppChatResultType>
+    /** 删除/重新回答的计划（只算不改）：removedCount 将删条数，primingCount 带入新会话的历史轮数 */
+    appChatTruncatePlan(sessionKey: string, anchorId: string, mode: "delete" | "regen"): Promise<AppChatResultType>
+    appChatTruncateApply(sessionKey: string, anchorId: string, mode: "delete" | "regen"): Promise<AppChatResultType>
     appChatQueueEdit(sessionKey: string, messageId: string, text: string): Promise<AppChatResultType>
     appChatQueueRemove(sessionKey: string, messageId: string): Promise<AppChatResultType>
     /** 带 dir 时新会话直接选好这个工作目录 */

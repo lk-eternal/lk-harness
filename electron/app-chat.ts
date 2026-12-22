@@ -9,7 +9,7 @@ import * as path from "node:path"
 import { randomUUID } from "node:crypto"
 import { readLockFile } from "./daemon-client"
 import { getAgentResource, getChannel } from "./config-store"
-import { deleteUserSession } from "./session-dispatcher"
+import { deleteUserSession, truncateAppChatConversation } from "./session-dispatcher"
 import { ensureAppChatTitle, getAppChatTitles, removeAppChatChannelTitles, removeAppChatTitle, renameAppChatTitle, setAppChatTitleIfAbsent } from "./app-chat-title"
 import { getAppChatPins, moveAppChatPin, removeAppChatPin, setAppChatPinned } from "./app-chat-pins"
 import { getSessionGroupStates, setSessionGroupState } from "./app-chat-session-groups"
@@ -253,6 +253,22 @@ export async function deleteAppChatSession(sessionKey: string): Promise<AppChatR
   return clearAppChatRecords({ sessionKey })
 }
 
+/** 删除/重新回答的计划（只算不改）：界面确认框拿条数用；全量轮次只在 daemon 与主进程之间传 */
+export async function planAppChatTruncate(sessionKey: string, anchorId: string, mode: string): Promise<AppChatResult> {
+  const channelId = channelIdFromSessionKey(sessionKey)
+  if (!channelId || getChannel(channelId)?.type !== "app") return { ok: false, error: "不是应用内对话的会话" }
+  const r = await callAppChatDaemon("truncate-plan", { sessionKey, anchorId, mode: mode === "regen" ? "regen" : "delete" })
+  if (!r.ok) return r
+  return { ok: true, removedCount: r.removedCount, primingCount: r.primingCount }
+}
+
+/** 删除/重新回答执行（真截断）：界面截断与上下文重置在 session-dispatcher 的 truncateAppChatConversation 里 */
+export async function applyAppChatTruncate(sessionKey: string, anchorId: string, mode: string): Promise<AppChatResult> {
+  const channelId = channelIdFromSessionKey(sessionKey)
+  if (!channelId || getChannel(channelId)?.type !== "app") return { ok: false, error: "不是应用内对话的会话" }
+  return truncateAppChatConversation(sessionKey, anchorId, mode === "regen" ? "regen" : "delete")
+}
+
 /** 暂存区：编辑一条还在排队的消息的正文 */
 export function editQueuedAppChatMessage(sessionKey: string, messageId: string, text: string): Promise<AppChatResult> {
   return callAppChatDaemon("queue-edit", { sessionKey, messageId, text })
@@ -388,6 +404,8 @@ export function initAppChat(): void {
   })
   ipcMain.handle("app-chat:delete-session", (_e, sessionKey: string) => deleteAppChatSession(sessionKey))
   ipcMain.handle("app-chat:rename-session", (_e, sessionKey: string, name: string) => renameAppChatSession(sessionKey, name))
+  ipcMain.handle("app-chat:truncate-plan", (_e, sessionKey: string, anchorId: string, mode: string) => planAppChatTruncate(sessionKey, anchorId, mode))
+  ipcMain.handle("app-chat:truncate-apply", (_e, sessionKey: string, anchorId: string, mode: string) => applyAppChatTruncate(sessionKey, anchorId, mode))
   ipcMain.handle("app-chat:queue-edit", (_e, sessionKey: string, messageId: string, text: string) => editQueuedAppChatMessage(sessionKey, messageId, text))
   ipcMain.handle("app-chat:queue-remove", (_e, sessionKey: string, messageId: string) => removeQueuedAppChatMessage(sessionKey, messageId))
   ipcMain.handle("app-chat:new-temp-session", (_e, channelId: string, dir?: string) => createAppChatTempSession(channelId, dir))

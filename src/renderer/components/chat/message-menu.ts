@@ -36,17 +36,24 @@ export interface MessageMenuTarget {
   linkUrl?: string
   /** 这条消息「复制整条消息」要复制的文字；没有可复制的就是空 */
   messageText: string
+  /** 这条是可删除/重新回答的已投递消息（用户消息或已完成的 AI 回复）时给出；canRegen=false 时只有删除 */
+  itemAction?: { id: string; canRegen: boolean; regenLabel?: string }
 }
 
 export interface MessageMenuActions {
   /** 没有搜索条的地方不给「搜索」项 */
   searchText?(query: string): void
   openLink(url: string): void
+  /** 删除这条消息（截断语义由调用方处理） */
+  deleteItem?(id: string): void
+  /** 对这条 AI 回复重新回答 */
+  regenItem?(id: string): void
 }
 
 /**
- * 聊天消息上的右键菜单。三组，有哪组出哪组，组间用分隔线：
- * 选中了文字 → 复制、在本会话中搜索；点在 http 链接上 → 打开、复制地址；这条消息有文字 → 复制整条消息。
+ * 聊天消息上的右键菜单。几组，有哪组出哪组，组间用分隔线：
+ * 选中了文字 → 复制、在本会话中搜索；点在 http 链接上 → 打开、复制地址；这条消息有文字 → 复制整条消息；
+ * 这条是可删的已投递消息 → 重新回答（仅 AI 回复）、删除这条消息。
  * 一项都没有返回空：不拦截右键，交给原生菜单。
  */
 export function buildMessageMenu(target: MessageMenuTarget, actions: MessageMenuActions): ContextMenuItem[] {
@@ -70,6 +77,20 @@ export function buildMessageMenu(target: MessageMenuTarget, actions: MessageMenu
 
   if (target.messageText) {
     groups.push([{ label: "复制整条消息", copyText: target.messageText }])
+  }
+
+  const act = target.itemAction
+  if (act && (actions.deleteItem || actions.regenItem)) {
+    const group: ContextMenuItem[] = []
+    if (act.canRegen && actions.regenItem) {
+      const regenItem = actions.regenItem
+      group.push({ label: act.regenLabel ?? "重新回答", onSelect: () => regenItem(act.id) })
+    }
+    if (actions.deleteItem) {
+      const deleteItem = actions.deleteItem
+      group.push({ label: "删除这条消息", onSelect: () => deleteItem(act.id) })
+    }
+    if (group.length > 0) groups.push(group)
   }
 
   return groups.flatMap((g, i) => (i === 0 ? g : ["separator" as const, ...g]))

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
-import { ArrowDown, Download, Eye, FileText, ImageOff, Loader2, Sparkles, Terminal } from "lucide-react"
+import { ArrowDown, Download, Eye, FileText, ImageOff, Loader2, Sparkles, Terminal, Trash2 } from "lucide-react"
 import { isUndeliveredQuestion, streamEntries, type AppChatFileItem, type AppChatItem, type AppChatUserItem } from "../shared/app-chat-types"
 import { previewTypeOf } from "../shared/preview-kinds"
 import AssistantTurn from "../renderer/components/chat/AssistantTurn"
@@ -107,11 +107,13 @@ function MobileUserBubble({
   baseUrl,
   token,
   sessionKey,
+  onDelete,
 }: {
   item: AppChatUserItem
   baseUrl: string
   token: string
   sessionKey: string
+  onDelete?: () => void
 }) {
   return (
     <div data-user-item={item.id} className="flex max-w-[86%] flex-col items-end gap-1.5 self-end">
@@ -137,6 +139,11 @@ function MobileUserBubble({
       <div className="flex items-center gap-2 text-[11px] text-fg-faint">
         <MessageTime ts={item.ts} />
         {item.text && <CopyButton text={item.text} />}
+        {onDelete && (
+          <button type="button" title="删除这条消息及之后的内容" aria-label="删除这条消息" onClick={onDelete} className="-m-1 p-1.5 text-fg-faint transition hover:text-danger">
+            <Trash2 size={14} />
+          </button>
+        )}
       </div>
     </div>
   )
@@ -216,6 +223,8 @@ function MobileItemListBody({
   baseUrl,
   token,
   onCommand,
+  onItemDelete,
+  onItemRegen,
 }: {
   items: AppChatItem[]
   loading: boolean
@@ -231,6 +240,9 @@ function MobileItemListBody({
   baseUrl: string
   token: string
   onCommand: (cmd: string) => void
+  /** 删除/重新回答已投递的消息；没传或会话忙时不给按钮 */
+  onItemDelete?: (item: AppChatItem) => void
+  onItemRegen?: (item: AppChatItem) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
@@ -308,6 +320,10 @@ function MobileItemListBody({
 
   // 被回合卡引用的记录（Agent 在回合中发的问题、图片、文件）显示在卡里它发的那个位置，不在列表里单独出现；
   // 待回答的问题画在输入框上方的问题条里，流里（列表和回合卡里）都不画，答完才留一行记录
+  // 删除/重新回答：和电脑端同一道闸——忙或有活回合时整组不给
+  const itemActions = !busy && !hasLiveTurn && (onItemDelete || onItemRegen)
+    ? { onDelete: (item: AppChatItem) => onItemDelete?.(item), onRegen: (item: AppChatItem) => onItemRegen?.(item) }
+    : undefined
   const itemById = new Map(items.map((it) => [it.id, it] as const))
   const renderInline = (id: string): ReactNode => {
     const it = itemById.get(id)
@@ -323,10 +339,19 @@ function MobileItemListBody({
             baseUrl={baseUrl}
             token={token}
             sessionKey={sessionKey}
+            onDelete={itemActions ? () => itemActions.onDelete(item) : undefined}
           />
         )
       case "assistant":
-        return <AssistantTurn key={item.id} item={item} renderInline={renderInline} />
+        return (
+          <AssistantTurn
+            key={item.id}
+            item={item}
+            renderInline={renderInline}
+            onRegen={itemActions ? () => itemActions.onRegen(item) : undefined}
+            onDelete={itemActions ? () => itemActions.onDelete(item) : undefined}
+          />
+        )
       case "text":
         return <Markdown key={item.id} text={item.text} />
       case "question":

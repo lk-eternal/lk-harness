@@ -58,6 +58,7 @@ import {
   connectMobileEvents,
   createMobileTempSession,
   deleteMobileSession,
+  applyMobileTruncate,
   editMobileQueued,
   fetchBootstrap,
   fetchHistory,
@@ -67,6 +68,7 @@ import {
   imageExtOf,
   loadMobileTheme,
   loadPairConfig,
+  planMobileTruncate,
   removeMobileQueued,
   renameMobileSession,
   resolveBestRoute,
@@ -832,6 +834,23 @@ export default function MobileApp() {
     if (!r.ok) setActionError(r.error ?? "撤回失败")
   }
 
+  // 删除消息 / 重新回答（真截断）：和电脑端同一套计划加确认，只是通道走手机服务端
+  const handleTruncateItem = async (mode: "delete" | "regen", item: AppChatItem) => {
+    if (!selected || !route.activeUrl || !pairCfg.token) return
+    const plan = await planMobileTruncate(route.activeUrl, pairCfg.token, selected, item.id, mode)
+    if (!plan.ok) { setActionError(plan.error ?? "操作失败"); return }
+    const removed = plan.removedCount ?? 0
+    const priming = plan.primingCount ?? 0
+    const message = mode === "regen"
+      ? `将删掉这条回复和它前面的提问、之后共 ${removed} 条记录，重置 Agent 的上下文后把提问重新发出去。\n会带上最近 ${priming} 轮历史进新会话（只带文字，工具过程不带）。\n已经改过的文件不会回滚。`
+      : `将删除这条消息及之后共 ${removed} 条记录，并重置 Agent 的上下文（新会话会带上最近 ${priming} 轮历史）。\n已经改过的文件不会回滚。`
+    const title = mode === "regen" ? "重新回答这条回复？" : "删除这条消息？"
+    if (!await showConfirm(title, message, mode === "regen" ? "重新回答" : "删除")) return
+    setActionError("")
+    const r = await applyMobileTruncate(route.activeUrl, pairCfg.token, selected, item.id, mode)
+    if (!r.ok) setActionError(r.error ?? "操作失败")
+  }
+
   const handleSendQueuedNow = async (): Promise<SendNowOutcome> => {
     if (!selected || !route.activeUrl || !pairCfg.token) return "none"
     const r = await sendMobileQueuedNow(route.activeUrl, pairCfg.token, selected)
@@ -1335,6 +1354,8 @@ export default function MobileApp() {
           baseUrl={route.activeUrl}
           token={pairCfg.token}
           onCommand={(cmd) => void handleSend(cmd)}
+          onItemDelete={(item) => void handleTruncateItem("delete", item)}
+          onItemRegen={(item) => void handleTruncateItem("regen", item)}
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">

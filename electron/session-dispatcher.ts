@@ -27,14 +27,15 @@ import {
   hasResumableAgentSession,
   agentFailCooldownRemaining,
   resetAllSessionContext,
+  resetTruncateSessionContext,
   clearAllAgentFailStreaks,
   clearAgentFailStreaks,
   setAllAgentIdleHandlers,
   warmupAgentModels,
 } from "./agent-engine"
-import type { InterruptTurnResult } from "./agent-engine/types"
+import type { InterruptTurnResult, TranscriptTurn } from "./agent-engine/types"
 import { interruptRunningEngine } from "./send-queued-now"
-import { resetSessionFlow, type ResetSessionResult } from "./reset-session"
+import { resetSessionFlow, dropSessionMessages, type ResetSessionResult } from "./reset-session"
 import { stopSessionFlow, type StopSessionResult } from "./stop-session"
 import { cleanupWorkspaceDir } from "./workspace-injector"
 import { pushChannelRuntimeToDaemon } from "./workspace-switch"
@@ -523,6 +524,65 @@ export function resetSessionConversation(sessionKey: string): Promise<ResetSessi
     },
     log: (level, msg) => broadcastLog(`[Reset] ${msg}`, level),
   })
+}
+
+interface TruncateDaemonResult {
+  ok?: boolean
+  error?: string
+  removedCount?: number
+  primingCount?: number
+  retainedTurns?: TranscriptTurn[]
+  primingTurns?: TranscriptTurn[]
+  trigger?: { text: string; images?: string[] }
+}
+
+async function postAppChatDaemon(action: string, body: object): Promise<TruncateDaemonResult | null> {
+  const lock = readLockFile()
+  if (!lock?.port) return null
+  try {
+    return await httpPost(`http://127.0.0.1:${lock.port}/api/app-chat/${action}`, body, 10_000) as TruncateDaemonResult
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 删除 / 重新回答（真截断）：计划与界面截断在 daemon 里，中间的上下文重置在这里做。
+ * 顺序：出计划 → Agent 在跑就拒绝（不动任何东西）→ 丢已投递消息 → 清上下文并种待搬运块、
+ * 按保留轮次重建镜像 → daemon 截界面记录 → 重新回答把原用户消息走正常发送链发出去，
+ * 新会话首轮自动带上搬运块里的历史。重置上下文可重复执行，中途失败直接重试即可。
+ */
+export async function truncateAppChatConversation(
+  sessionKey: string,
+  anchorId: string,
+  mode: "delete" | "regen",
+): Promise<{ ok: boolean; error?: string; removedCount?: number }> {
+  const plan = await postAppChatDaemon("truncate-plan", { sessionKey, anchorId, mode })
+  if (!plan?.ok) return { ok: false, error: plan?.error ?? "Daemon 未运行，无法读取会话" }
+  if (isSessionAgentRunning(sessionKey)) return { ok: false, error: "会话正在处理，等这轮结束再操作" }
+
+  const dropped = await dropSessionMessages(sessionKey, {
+    getQueue: getQueueMessages,
+    deleteMessage: deleteQueueMessage,
+    normalizeKey: normalizeSessionKey,
+    log: (level, msg) => broadcastLog(`[Truncate] ${msg}`, level),
+  }, "delivered")
+  if (dropped > 0) broadcastLog(`[Truncate] ${sessionKey} 截断前丢弃 ${dropped} 条已投递给旧 Agent 的消息`, "INFO")
+
+  resetTruncateSessionContext(sessionKey, plan.retainedTurns ?? [], plan.primingTurns ?? [])
+
+  const applied = await postAppChatDaemon("truncate-apply", { sessionKey, anchorId, mode })
+  if (!applied?.ok) return { ok: false, error: applied?.error ?? "已重置 Agent 上下文，但界面记录截断失败，请重试" }
+
+  if (mode === "regen" && applied.trigger) {
+    const sent = await postAppChatDaemon("send", {
+      sessionKey,
+      text: applied.trigger.text,
+      ...(applied.trigger.images?.length ? { images: applied.trigger.images } : {}),
+    })
+    if (!sent?.ok) return { ok: false, error: sent?.error ?? "已截断，但原消息重新发送失败，请手动重发" }
+  }
+  return { ok: true, removedCount: applied.removedCount }
 }
 
 /**

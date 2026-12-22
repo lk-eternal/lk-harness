@@ -6570,7 +6570,7 @@ function dropQueuedAppItems(sessionKey: string, messageIds: string[]): void {
 
 async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res: http.ServerResponse): Promise<boolean> {
   const body = JSON.parse(await readBody(req)) as {
-    sessionKey?: string; sessionKeys?: string[]; channelId?: string; text?: string; images?: string[]; questionId?: string; option?: string; messageId?: string; path?: string; query?: string;
+    sessionKey?: string; sessionKeys?: string[]; channelId?: string; text?: string; images?: string[]; questionId?: string; option?: string; messageId?: string; path?: string; query?: string; anchorId?: string; mode?: string;
   };
   const sessionKey = normalizeSessionKey(body.sessionKey);
 
@@ -6677,6 +6677,44 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
   // 只改界面上的位置，消息还在真实队列里，Agent 之后照常领取
   if (pathname === "/api/app-chat/queue-release") {
     json(res, { ok: true, released: appChat.releaseQueued(sessionKey) });
+    return true;
+  }
+
+  // 删除/重新回答的第一步：只算计划不改任何东西（界面确认框要拿条数；执行时 Electron 还会先重置上下文）
+  if (pathname === "/api/app-chat/truncate-plan") {
+    const anchorId = body.anchorId?.trim() ?? "";
+    const mode = body.mode === "regen" ? "regen" : "delete";
+    const planned = appChat.planTruncate(sessionKey, anchorId, mode);
+    if (!planned.ok) { json(res, { ok: false, error: planned.error }, 409); return true; }
+    json(res, {
+      ok: true,
+      removedCount: planned.plan.removedCount,
+      primingCount: planned.plan.primingTurns.length,
+      retainedTurns: planned.plan.retainedTurns,
+      primingTurns: planned.plan.primingTurns,
+      ...(planned.plan.trigger ? { trigger: planned.plan.trigger } : {}),
+    });
+    return true;
+  }
+
+  // 第二步：界面记录真正截断（引擎上下文的重置在 Electron 侧先做完，这里只动记录）
+  if (pathname === "/api/app-chat/truncate-apply") {
+    const anchorId = body.anchorId?.trim() ?? "";
+    const mode = body.mode === "regen" ? "regen" : "delete";
+    const planned = appChat.planTruncate(sessionKey, anchorId, mode);
+    if (!planned.ok) { json(res, { ok: false, error: planned.error }, 409); return true; }
+    let removed: string[];
+    try {
+      removed = appChat.truncateFrom(sessionKey, planned.plan.cutIndex, planned.plan.orphanIds);
+    } catch (e) {
+      json(res, { ok: false, error: e instanceof Error ? e.message : String(e) }, 409);
+      return true;
+    }
+    json(res, {
+      ok: true,
+      removedCount: removed.length,
+      ...(mode === "regen" && planned.plan.trigger ? { trigger: planned.plan.trigger } : {}),
+    });
     return true;
   }
 

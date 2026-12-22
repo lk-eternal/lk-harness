@@ -9,10 +9,9 @@ import {
 } from "../src/shared/session-entry-paths.js"
 import type { TranscriptTurn } from "./agent-engine/types"
 
-/** 搬运块：最近原文轮次，一整块，不做摘要 */
+/** 搬运块：最近原文轮次，一整块，不做摘要（截尾上限与实现在 shared/history-tail，聊天截断共用） */
 
-export const CARRYOVER_TURNS = 30
-export const CARRYOVER_CHARS = 128 * 1024
+export { HISTORY_TAIL_TURNS as CARRYOVER_TURNS, HISTORY_TAIL_CHARS as CARRYOVER_CHARS, takeHistoryTail as takeLastTurns } from "../src/shared/history-tail.js"
 
 interface PiContentBlock {
   type?: string
@@ -79,20 +78,6 @@ export function turnsFromPiMessages(messages: PiMessage[]): TranscriptTurn[] {
     }
   }
   return turns
-}
-
-/** 取最近 N 轮（总字符封顶，超了砍最旧的） */
-export function takeLastTurns(turns: TranscriptTurn[], maxTurns = CARRYOVER_TURNS, maxChars = CARRYOVER_CHARS): TranscriptTurn[] {
-  const tail = turns.slice(-maxTurns)
-  let chars = 0
-  const out: TranscriptTurn[] = []
-  for (let i = tail.length - 1; i >= 0; i--) {
-    const t = tail[i]
-    if (out.length > 0 && chars + t.text.length > maxChars) break
-    out.unshift(t)
-    chars += t.text.length
-  }
-  return out
 }
 
 /** 流式段里取正文（搬运镜像用；结构化入参，不依赖 stream-card 运行时） */

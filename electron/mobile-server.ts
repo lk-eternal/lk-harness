@@ -30,6 +30,8 @@ import {
   createAppChatTempSession,
   deleteAppChatSession,
   editQueuedAppChatMessage,
+  applyAppChatTruncate,
+  planAppChatTruncate,
   readAppChatImage,
   removeQueuedAppChatMessage,
   renameAppChatSession,
@@ -478,6 +480,14 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
     }
     case "/api/mobile/queue-remove": {
       sendJson(res, 200, await removeQueuedAppChatMessage(String(body.sessionKey ?? ""), String(body.messageId ?? "")))
+      return
+    }
+    case "/api/mobile/truncate-plan": {
+      sendJson(res, 200, await planAppChatTruncate(String(body.sessionKey ?? ""), String(body.anchorId ?? ""), String(body.mode ?? "")))
+      return
+    }
+    case "/api/mobile/truncate-apply": {
+      sendJson(res, 200, await applyAppChatTruncate(String(body.sessionKey ?? ""), String(body.anchorId ?? ""), String(body.mode ?? "")))
       return
     }
     case "/api/mobile/queue-send-now": {

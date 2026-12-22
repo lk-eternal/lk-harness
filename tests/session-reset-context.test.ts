@@ -15,9 +15,10 @@ vi.mock("../electron/agent-engine/factory", () => ({
   agentEngineKind: () => "llm",
 }))
 
-import { resetAllSessionContext } from "../electron/agent-engine/control"
+import { resetAllSessionContext, resetTruncateSessionContext } from "../electron/agent-engine/control"
 import {
   appendMirrorTurns,
+  getMirrorWatermark,
   initCarryoverStore,
   peekCarryover,
   readMirrorTurns,
@@ -103,5 +104,49 @@ describe("resetAllSessionContext", () => {
     const key = "ch_a|oc_gone::D:\\ws\\a"
     resetAllSessionContext(key)
     expect(fs.existsSync(sessionEntryDir(h.userData, key))).toBe(false)
+  })
+})
+
+describe("resetTruncateSessionContext（删除/重新回答的真截断）", () => {
+  beforeEach(() => {
+    h.userData = fs.mkdtempSync(path.join(os.tmpdir(), "claw-truncate-"))
+    h.resetCalls = []
+    initCarryoverStore(h.userData)
+  })
+  afterEach(() => {
+    resetCarryoverStoreForTests()
+    fs.rmSync(h.userData, { recursive: true, force: true })
+  })
+
+  it("镜像按保留轮次重建（截掉的内容翻不回来），旧搬运块换成保留历史，水位同步", () => {
+    appendMirrorTurns("sk", [
+      { role: "user", text: "第一问" },
+      { role: "assistant", text: "第一答" },
+      { role: "user", text: "第二问（要忘掉）" },
+      { role: "assistant", text: "第二答（要忘掉）" },
+    ])
+    stashCarryover("sk", { turns: 1, fromLabel: "A", toLabel: "B", history: [{ role: "user", text: "旧搬运" }] })
+    expect(setAppChatTitleIfAbsent("sk", "保留的话题")).toBe(true)
+
+    const retained = [
+      { role: "user" as const, text: "第一问" },
+      { role: "assistant" as const, text: "第一答" },
+    ]
+    resetTruncateSessionContext("sk", retained, retained)
+
+    expect(h.resetCalls).toEqual(["sk"])
+    expect(readMirrorTurns("sk").map((t) => t.text)).toEqual(["第一问", "第一答"])
+    expect(getMirrorWatermark("sk")).toBe(2)
+    expect(peekCarryover("sk")?.history.map((t) => t.text)).toEqual(["第一问", "第一答"])
+    // 同一场对话继续：标题保留（与全重置的区别）
+    expect(hasAppChatTitle("sk")).toBe(true)
+  })
+
+  it("保留为空：镜像清空、不种搬运块，下轮从零开始", () => {
+    appendMirrorTurns("sk", [{ role: "user", text: "旧问" }])
+    resetTruncateSessionContext("sk", [], [])
+    expect(readMirrorTurns("sk")).toEqual([])
+    expect(peekCarryover("sk")).toBeUndefined()
+    expect(getMirrorWatermark("sk")).toBe(0)
   })
 })

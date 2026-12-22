@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react"
-import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion, MessageCircleReply, SendHorizontal } from "lucide-react"
+import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion, MessageCircleReply, SendHorizontal, Trash2 } from "lucide-react"
 import type { AppChatFileItem, AppChatNoticeItem, AppChatQuestionItem, AppChatUserItem } from "../../../shared/app-chat-types"
 import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL } from "../../../shared/question-answer"
 import type { PageAction, QuestionPageDraft } from "../../../shared/question-page"
@@ -121,7 +121,7 @@ export function MessageTime({ ts }: { ts: number }) {
   return <span title={formatFullTime(ts)}>{formatMessageTime(ts)}</span>
 }
 
-export function UserBubble({ item }: { item: AppChatUserItem }) {
+export function UserBubble({ item, onDelete }: { item: AppChatUserItem; onDelete?: () => void }) {
   return (
     <div data-user-item={item.id} className="flex max-w-[85%] flex-col items-end gap-1.5 self-end">
       {item.images && item.images.length > 0 && (
@@ -133,6 +133,11 @@ export function UserBubble({ item }: { item: AppChatUserItem }) {
       <div className="flex items-center gap-2 text-[11px] text-fg-faint">
         <MessageTime ts={item.ts} />
         {item.text && <CopyButton text={item.text} />}
+        {onDelete && (
+          <button type="button" title="删除这条消息及之后的内容" aria-label="删除这条消息" onClick={onDelete} className="text-fg-faint transition hover:text-danger">
+            <Trash2 size={12} />
+          </button>
+        )}
       </div>
     </div>
   )

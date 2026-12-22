@@ -27,6 +27,7 @@ import {
   type AppChatTool,
   type AppChatUserItem,
 } from "./shared/app-chat-types.js";
+import { planChatTruncate, type ChatTruncateMode, type ChatTruncatePlanResult } from "./shared/chat-truncate.js";
 
 const MAX_ITEMS_PER_SESSION = 1000;
 const PERSIST_DEBOUNCE_MS = 1000;
@@ -355,6 +356,45 @@ export class AppChat {
       const { queued: _queued, ...delivered } = item;
       this.upsert(entry, delivered);
     }
+  }
+
+  /**
+   * 删除/重新回答的计划：会话忙或暂存区还有排队消息时直接拒绝（这两种状态下截断会把
+   * 在途的东西卷进去），其余切点与轮次计算走共享的 planChatTruncate。
+   */
+  planTruncate(sessionKey: string, anchorId: string, mode: ChatTruncateMode): ChatTruncatePlanResult {
+    const entry = this.entry(sessionKey);
+    if (entry.live) return { ok: false, error: "会话正在处理，等这轮结束再操作" };
+    if (entry.items.some(isQueuedUserItem)) return { ok: false, error: "暂存区还有排队消息，先删掉它们或等它们发完" };
+    return planChatTruncate(entry.items, anchorId, mode);
+  }
+
+  /**
+   * 按计划截断：删 cutIndex 起的全部记录和 orphanIds（保留区里只被删方引用过的内联记录），
+   * 图片随记录回收；截掉的部分若有任务清单，保留区最近那份清单也一并去掉，
+   * 免得任务条把已被截掉的那轮工作当成当前清单重新挂上。有活卡时抛错，调用方先拦住。
+   */
+  truncateFrom(sessionKey: string, cutIndex: number, orphanIds: readonly string[]): string[] {
+    const entry = this.entry(sessionKey);
+    if (entry.live) throw new Error("会话正在处理，等这轮结束再操作");
+    const removed = entry.items.splice(cutIndex);
+    for (const id of orphanIds) {
+      const at = entry.items.findIndex((i) => i.id === id);
+      if (at >= 0) removed.push(entry.items.splice(at, 1)[0]);
+    }
+    const removedHadTodos = removed.some(
+      (i) => i.kind === "assistant" && i.segments.some((s) => s.type === "todos"),
+    );
+    this.releaseImages(entry, removed);
+    if (removedHadTodos) {
+      for (const item of [...entry.items]) {
+        if (item.kind !== "assistant" || !item.segments.some((s) => s.type === "todos")) continue;
+        this.upsert(entry, { ...item, segments: item.segments.filter((s) => s.type !== "todos") });
+      }
+    }
+    this.schedulePersist(entry);
+    for (const item of removed) this.emit({ type: "remove", sessionKey: entry.sessionKey, itemId: item.id });
+    return removed.map((i) => i.id);
   }
 
   /**

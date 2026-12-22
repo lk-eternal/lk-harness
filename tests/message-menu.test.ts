@@ -102,4 +102,40 @@ describe("buildMessageMenu：聊天消息上的右键菜单", () => {
     const items = buildMessageMenu({ selection: "x", linkUrl: "https://a.com", messageText: "全文" }, actions())
     expect(labels(items)).toEqual(["复制", "在本会话中搜索「x」", "-", "在系统浏览器中打开链接", "复制链接地址", "-", "复制整条消息"])
   })
+
+  it("可删的消息：重新回答 + 删除这条消息，点了按 id 回调", () => {
+    const a = { ...actions(), deleteItem: vi.fn(), regenItem: vi.fn() }
+    const items = buildMessageMenu(
+      { selection: "", messageText: "全文", itemAction: { id: "a1", canRegen: true } },
+      a,
+    )
+    expect(labels(items)).toEqual(["复制整条消息", "-", "重新回答", "删除这条消息"])
+    run(items[2])
+    expect(a.regenItem).toHaveBeenCalledWith("a1")
+    run(items[3])
+    expect(a.deleteItem).toHaveBeenCalledWith("a1")
+  })
+
+  it("用户消息（不可重答）：只有删除；自定义重答文案（从这里重新回答）原样用", () => {
+    const a = { ...actions(), deleteItem: vi.fn(), regenItem: vi.fn() }
+    const userItems = buildMessageMenu(
+      { selection: "", messageText: "", itemAction: { id: "u1", canRegen: false } },
+      a,
+    )
+    expect(labels(userItems)).toEqual(["删除这条消息"])
+
+    const midItems = buildMessageMenu(
+      { selection: "", messageText: "", itemAction: { id: "a0", canRegen: true, regenLabel: "从这里重新回答" } },
+      a,
+    )
+    expect(labels(midItems)).toEqual(["从这里重新回答", "删除这条消息"])
+  })
+
+  it("调用方没接删除/重答回调时不给这两项", () => {
+    const items = buildMessageMenu(
+      { selection: "", messageText: "全文", itemAction: { id: "a1", canRegen: true } },
+      actions(),
+    )
+    expect(labels(items)).toEqual(["复制整条消息"])
+  })
 })
