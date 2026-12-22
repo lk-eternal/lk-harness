@@ -62,7 +62,7 @@ function ToolsBlock({ tools, live, expanded }: { tools: AppChatTool[]; live: boo
         {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         {running ? <Loader2 size={12} className="animate-spin" /> : <Wrench size={12} />}
         <span>工具调用 {tools.length} 项</span>
-        {failed > 0 && <span className="text-danger">{failed} 失败</span>}
+        {failed > 0 && <span>{failed} 失败</span>}
         {!open && <span className="min-w-0 flex-1 truncate text-fg-faint">{names.slice(0, 4).join(" · ")}{names.length > 4 ? ` +${names.length - 4}` : ""}</span>}
       </button>
       {open && (
@@ -115,7 +115,7 @@ function ProcessGroup({ segs, live, renderSegment }: { segs: ProcessSegment[]; l
         {open ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />}
         {live ? <Loader2 size={12} className="shrink-0 animate-spin" /> : <Layers size={12} className="shrink-0" />}
         <span className="shrink-0">{counts}</span>
-        {summary.failed > 0 && <span className="shrink-0 text-danger">{summary.failed} 失败</span>}
+        {summary.failed > 0 && <span className="shrink-0">{summary.failed} 失败</span>}
         {!open && <><span className="shrink-0 text-fg-faint">·</span><GroupTail summary={summary} live={live} /></>}
       </button>
       {open && <div className="mt-1 space-y-1 pl-4">{segs.map((seg, j) => renderSegment(seg, j))}</div>}
@@ -134,7 +134,7 @@ function FoldedProcess({ segs, children }: { segs: FoldSegment[]; children: Reac
         {open ? <ChevronDown size={13} className="shrink-0" /> : <ChevronRight size={13} className="shrink-0" />}
         <Layers size={12} className="shrink-0" />
         <span className="shrink-0">过程 · {counts}</span>
-        {summary.failed > 0 && <span className="shrink-0 text-danger">{summary.failed} 失败</span>}
+        {summary.failed > 0 && <span className="shrink-0">{summary.failed} 失败</span>}
       </button>
       {open && <div className="mt-1 space-y-2 border-l-2 border-line-subtle pl-3">{children}</div>}
     </div>
