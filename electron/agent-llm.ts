@@ -266,9 +266,11 @@ async function refreshLlmModel(session: LlmSession): Promise<void> {
   const llmModel = resolveLlmModel(resource, modelId)
   if (!llmModel || llmModel.id === session.model.id) return
   session.model = llmModel
-  session.thinkingLevel = thinkingLevelFor(session.sessionKey, llmModel.reasoning)
-  session.modelLabel = llmModelLabel(llmModel, session.thinkingLevel)
   await session.piSession.setModel(llmModel)
+  // setModel 会按 Pi 的全局默认重设推理档，这里改回会话自己的档；页脚用 Pi 实际生效的档（不支持的档会被降）
+  session.piSession.setThinkingLevel(thinkingLevelFor(session.sessionKey, llmModel.reasoning))
+  session.thinkingLevel = session.piSession.thinkingLevel
+  session.modelLabel = llmModelLabel(llmModel, session.thinkingLevel)
 }
 
 function formatLlmError(e: unknown, agentErr?: string): string {
@@ -899,7 +901,12 @@ export async function launchLlmAgent(opts: LlmLaunchOptions): Promise<{ ok: bool
       historyTurns: opts.historyTurns,
     }
     const persistentPoll = opts.keepSession !== false && (opts.persistentPoll ?? true)
-    const thinkingLevel = thinkingLevelFor(sessionKey, model.reasoning)
+    // 用 Pi 实际生效的档，不用设置值：模型不支持的档会被 Pi 降档，页脚要如实显示
+    const wantedLevel = thinkingLevelFor(sessionKey, model.reasoning)
+    const thinkingLevel: ThinkingLevel = piSession.thinkingLevel ?? wantedLevel
+    if (thinkingLevel !== wantedLevel) {
+      pushUiLog("LLM", "WARN", `[${sessionKey}] 推理档 ${wantedLevel} 不可用，实际用 ${thinkingLevel}（${model.id}）`)
+    }
 
     pushUiLog("LLM", "INFO", `[${sessionKey}] ${resumed ? "恢复" : "启动"} Session Worker (persistentPoll=${persistentPoll})`)
 

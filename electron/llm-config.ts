@@ -9,11 +9,29 @@ import {
   lookupCatalogModel,
   lookupPiModel,
 } from "./llm-model-catalog.js"
+import { mapEffortLevels } from "../src/shared/session-thinking-store.js"
 
 export function llmProviderId(resource: AgentResource): string {
   if (resource.type === "llm-builtin") return resource.providerId ?? "openai"
   if (resource.type === "llm-custom") return resource.id
   return ""
+}
+
+/**
+ * Pi 的 xhigh / max 要模型显式声明才放行，没声明会被静默降到 high。
+ * 目录有 effort 取值就按目录声明；目录没有这项信息时沿用 pi 内置表，两边都没有就不声明（不拿没把握的档位去请求网关）。
+ */
+export function customThinkingLevelMap(
+  reasoningLevels: string[] | undefined,
+  fallback?: Model<Api>["thinkingLevelMap"],
+): Model<Api>["thinkingLevelMap"] {
+  const known = mapEffortLevels(reasoningLevels)
+  if (!known) return fallback
+  const map: NonNullable<Model<Api>["thinkingLevelMap"]> = {}
+  for (const level of ["xhigh", "max"] as const) {
+    if (known.includes(level)) map[level] = level
+  }
+  return Object.keys(map).length ? map : undefined
 }
 
 export function resolveLlmModel(resource: AgentResource, modelId?: string): Model<Api> | null {
@@ -43,6 +61,7 @@ export function resolveLlmModel(resource: AgentResource, modelId?: string): Mode
       provider: resource.id,
       baseUrl: normalizeModelBaseUrl(resource.baseUrl, protocol),
       reasoning: meta?.reasoning ?? pi?.reasoning ?? false,
+      thinkingLevelMap: customThinkingLevelMap(meta?.reasoningLevels, pi?.thinkingLevelMap),
       input: meta?.input ?? pi?.input ?? ["text"],
       cost: pi?.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: meta?.contextWindow ?? pi?.contextWindow ?? 128000,

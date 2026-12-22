@@ -167,6 +167,7 @@ export async function createHarnessPiSession(
         api: model.api,
         baseUrl: model.baseUrl,
         reasoning: model.reasoning,
+        thinkingLevelMap: model.thinkingLevelMap,
         input: model.input as ("text" | "image")[],
         cost: model.cost,
         contextWindow: model.contextWindow,
