@@ -12,7 +12,7 @@ import QRCode from "qrcode"
 import { getAgentResource, getConfig, saveConfig } from "./config-store"
 import { getAgentEngine } from "./agent-engine/factory"
 import { applySessionModelChange, applySessionThinkingChange, clearSessionQueue, sendQueuedNow } from "./daemon-manager"
-import { listDashboardTree, listTasksBoundToDelete, resolveSessionModels, stopSessionAgent } from "./session-dispatcher"
+import { endSessionStandby, listDashboardTree, listTasksBoundToDelete, resolveSessionModels, stopSessionAgent } from "./session-dispatcher"
 import {
   createProjectFromApp,
   deleteProjectByUser,
@@ -472,6 +472,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       await clearSessionQueue(sessionKey)
       await stopSessionAgent(sessionKey)
       sendJson(res, 200, { ok: true })
+      return
+    }
+    case "/api/mobile/end-standby": {
+      sendJson(res, 200, { ok: await endSessionStandby(String(body.sessionKey ?? "")) })
       return
     }
     case "/api/mobile/queue-edit": {

@@ -421,6 +421,11 @@ export async function applyMobileTruncate(baseUrl: string, token: string, sessio
   return await callApi(baseUrl, token, "/api/mobile/truncate-apply", { sessionKey, anchorId, mode })
 }
 
+/** 结束连续对话：AI 不再等下一条，下一条消息另开请求 */
+export async function endMobileStandby(baseUrl: string, token: string, sessionKey: string): Promise<{ ok: boolean; error?: string }> {
+  return await callApi(baseUrl, token, "/api/mobile/end-standby", { sessionKey })
+}
+
 /** 暂存区「立即发送」：打断当前回合，让排队的消息马上交给 Agent。via 说明走的哪条路（见 queued-strip-text.ts） */
 export async function sendMobileQueuedNow(baseUrl: string, token: string, sessionKey: string): Promise<{ ok: boolean; error?: string; via?: "soft" | "launching" | "relaunch" | "hard" }> {
   return await callApi(baseUrl, token, "/api/mobile/queue-send-now", { sessionKey })

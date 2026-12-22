@@ -225,6 +225,7 @@ function MobileItemListBody({
   onCommand,
   onItemDelete,
   onItemRegen,
+  onEndStandby,
 }: {
   items: AppChatItem[]
   loading: boolean
@@ -243,6 +244,8 @@ function MobileItemListBody({
   /** 删除/重新回答已投递的消息；没传或会话忙时不给按钮 */
   onItemDelete?: (item: AppChatItem) => void
   onItemRegen?: (item: AppChatItem) => void
+  /** 结束连续对话（回合卡「连续对话中」旁的小方块） */
+  onEndStandby: () => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
@@ -348,6 +351,7 @@ function MobileItemListBody({
             key={item.id}
             item={item}
             renderInline={renderInline}
+            onEndStandby={onEndStandby}
             onRegen={itemActions ? () => itemActions.onRegen(item) : undefined}
             onDelete={itemActions ? () => itemActions.onDelete(item) : undefined}
           />

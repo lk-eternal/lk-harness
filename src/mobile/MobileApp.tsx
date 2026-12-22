@@ -59,6 +59,7 @@ import {
   createMobileTempSession,
   deleteMobileSession,
   applyMobileTruncate,
+  endMobileStandby,
   editMobileQueued,
   fetchBootstrap,
   fetchHistory,
@@ -852,6 +853,12 @@ export default function MobileApp() {
     if (!r.ok) setActionError(r.error ?? "操作失败")
   }
 
+  const handleEndStandby = async () => {
+    if (!selected || !route.activeUrl || !pairCfg.token) return
+    const r = await endMobileStandby(route.activeUrl, pairCfg.token, selected)
+    if (!r.ok) setActionError(r.error ?? "结束连续对话失败")
+  }
+
   const handleSendQueuedNow = async (): Promise<SendNowOutcome> => {
     if (!selected || !route.activeUrl || !pairCfg.token) return "none"
     const r = await sendMobileQueuedNow(route.activeUrl, pairCfg.token, selected)
@@ -1393,6 +1400,7 @@ export default function MobileApp() {
           onCommand={(cmd) => void handleSend(cmd)}
           onItemDelete={(item) => void handleTruncateItem("delete", item)}
           onItemRegen={(item) => void handleTruncateItem("regen", item)}
+          onEndStandby={() => void handleEndStandby()}
         />
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">

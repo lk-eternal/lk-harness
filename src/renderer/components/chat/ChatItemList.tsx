@@ -55,7 +55,7 @@ interface ItemActions {
 function renderItem(it: AppChatItem, onCommand: Props["onCommand"], renderInline: (itemId: string) => ReactNode, reveal?: number, sessionKey?: string, itemActions?: ItemActions): ReactNode {
   switch (it.kind) {
     case "user": return <UserBubble item={it} onDelete={itemActions ? () => itemActions.onDelete(it) : undefined} />
-    case "assistant": return <AssistantTurn item={it} renderInline={renderInline} sessionKey={sessionKey} onRegen={itemActions ? () => itemActions.onRegen(it) : undefined} onDelete={itemActions ? () => itemActions.onDelete(it) : undefined} />
+    case "assistant": return <AssistantTurn item={it} renderInline={renderInline} onEndStandby={sessionKey ? () => void window.electronAPI?.endStandby(sessionKey) : undefined} onRegen={itemActions ? () => itemActions.onRegen(it) : undefined} onDelete={itemActions ? () => itemActions.onDelete(it) : undefined} />
     case "text": return <Markdown text={it.text} />
     case "question": return <QuestionRecord item={it} />
     case "image": return <LocalImage path={it.path} className="max-h-72 max-w-sm self-start" />

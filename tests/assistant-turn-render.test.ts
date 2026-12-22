@@ -213,7 +213,7 @@ describe("AssistantTurn 页脚", () => {
       item: { ...base, modelLabel: "gpt-5.5", finishedAt: DONE, standby: true },
       typing: false,
       renderInline: () => null,
-      sessionKey: "ch_footer_test|app_main::D:\\ws\\x",
+      onEndStandby: () => undefined,
     }))
     expect(text(html)).toBe(`gpt-5.5 · 连续对话中 · 耗时 2m9s · ${formatMessageTime(DONE)}`)
     expect(html).toContain('<span class="text-success">连续对话中')
