@@ -406,8 +406,8 @@ export default function ModelPicker({
         </div>
       )}
       <div style={{ width: RIGHT_WIDTH }} className="flex flex-col">
-        <div className="shrink-0 border-b border-line-subtle p-1.5">
-          <label className="flex items-center gap-2 rounded-lg bg-surface px-2.5 py-1.5">
+        <div className="flex shrink-0 items-center gap-1 border-b border-line-subtle p-1.5">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-surface px-2.5 py-1.5">
             <Search size={13} className="shrink-0 text-fg-faint" />
             <input
               autoFocus
