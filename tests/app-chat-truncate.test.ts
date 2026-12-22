@@ -57,6 +57,28 @@ describe("planTruncate 的会话级闸", () => {
 })
 
 describe("truncateFrom：按计划截断", () => {
+  it("重新回答带图的提问：要重发的原图留着，同一次截掉的别的图照常回收", () => {
+    const paste = (name: string) => {
+      const p = path.join(dir, name)
+      fs.writeFileSync(p, "png")
+      return chat.adoptImages(SESSION, [p])[0]
+    }
+    const asked = paste("asked.png")
+    const later = paste("later.png")
+    chat.addUser(SESSION, "u1", "", [asked])
+    const a1 = finishedTurn("答")
+    chat.addUser(SESSION, "u2", "再问", [later])
+    const plan = chat.planTruncate(SESSION, a1, "regen")
+    expect(plan.ok).toBe(true)
+    if (!plan.ok) return
+
+    chat.truncateFrom(SESSION, plan.plan.cutIndex, plan.plan.orphanIds, plan.plan.trigger?.images)
+
+    expect(chat.list(SESSION)).toEqual([])
+    expect(fs.existsSync(asked)).toBe(true)
+    expect(fs.existsSync(later)).toBe(false)
+  })
+
   it("删尾部含回合内联的文件记录，界面收到逐条 remove 事件，落盘后重启还在", () => {
     const { a2 } = seedTwoPairs()
     const plan = chat.planTruncate(SESSION, a2, "regen")

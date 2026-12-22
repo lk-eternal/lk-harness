@@ -7,6 +7,8 @@
  * 用 `npm run test:e2e` 运行；不在默认的 `npm test` 里。
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import * as fs from "node:fs"
+import * as path from "node:path"
 import { startIsolatedDaemon, type IsolatedDaemon } from "../helpers/isolated-daemon"
 
 let d: IsolatedDaemon
@@ -73,6 +75,25 @@ describe("截断计划与执行（daemon 接口）", () => {
     expect(got?.map((m) => m.text)).toEqual(["第二问"])
     const users = await d.users()
     expect(users.map((u) => u.text)).toEqual(["第一问", "第二问"])
+  })
+
+  it("重新回答带图的提问：原图还在，重新发出去 Agent 领到图", async () => {
+    const png = path.join(d.dataDir, "asked.png")
+    fs.writeFileSync(png, "png")
+    const sent = await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, text: "看图", images: [png] })
+    await d.poll()
+    await d.card("ensure")
+    const done = await d.card("finish", { segments: [{ type: "reply", text: "看到了" }] })
+    await d.post("/api/confirm-claimed", { session_key: d.sessionKey })
+
+    const applied = await d.post("/api/app-chat/truncate-apply", { sessionKey: d.sessionKey, anchorId: done.cardId, mode: "regen" })
+    const image = sent.adoptedImages[png]
+    expect(applied.trigger).toEqual({ text: "看图", images: [image] })
+    expect(fs.existsSync(image)).toBe(true)
+
+    expect((await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, ...applied.trigger })).ok).toBe(true)
+    expect((await d.poll()).messages?.map((m) => m.text)).toEqual([`[图片已保存: ${image}]
+看图`])
   })
 
   it("回合进行中：计划直接拒绝", async () => {

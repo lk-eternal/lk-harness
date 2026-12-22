@@ -248,13 +248,13 @@ export class AppChat {
   }
 
   /** 记录里不再引用的图片（被删的记录、被挤出上限的旧记录）一并删掉；还被别的记录引用的、不在会话图片目录里的不碰 */
-  private releaseImages(entry: SessionEntry, removed: readonly AppChatItem[]): void {
+  private releaseImages(entry: SessionEntry, removed: readonly AppChatItem[], keep: readonly string[] = []): void {
     const candidates = new Map<string, string>();
     for (const p of imagePathsOf(removed)) {
       if (isInsideDir(entry.imageDir, p)) candidates.set(pathKey(p), path.resolve(p));
     }
     if (candidates.size === 0) return;
-    for (const p of imagePathsOf(entry.items)) candidates.delete(pathKey(p));
+    for (const p of [...imagePathsOf(entry.items), ...keep]) candidates.delete(pathKey(p));
     for (const full of candidates.values()) fs.rmSync(full, { force: true });
     this.removeImageDirIfEmpty(entry);
   }
@@ -371,10 +371,10 @@ export class AppChat {
 
   /**
    * 按计划截断：删 cutIndex 起的全部记录和 orphanIds（保留区里只被删方引用过的内联记录），
-   * 图片随记录回收；截掉的部分若有任务清单，保留区最近那份清单也一并去掉，
+   * 图片随记录回收，keepImages（马上要重发的那条消息带的图）除外；截掉的部分若有任务清单，保留区最近那份清单也一并去掉，
    * 免得任务条把已被截掉的那轮工作当成当前清单重新挂上。有活卡时抛错，调用方先拦住。
    */
-  truncateFrom(sessionKey: string, cutIndex: number, orphanIds: readonly string[]): string[] {
+  truncateFrom(sessionKey: string, cutIndex: number, orphanIds: readonly string[], keepImages: readonly string[] = []): string[] {
     const entry = this.entry(sessionKey);
     if (entry.live) throw new Error("会话正在处理，等这轮结束再操作");
     const removed = entry.items.splice(cutIndex);
@@ -385,7 +385,7 @@ export class AppChat {
     const removedHadTodos = removed.some(
       (i) => i.kind === "assistant" && i.segments.some((s) => s.type === "todos"),
     );
-    this.releaseImages(entry, removed);
+    this.releaseImages(entry, removed, keepImages);
     if (removedHadTodos) {
       for (const item of [...entry.items]) {
         if (item.kind !== "assistant" || !item.segments.some((s) => s.type === "todos")) continue;

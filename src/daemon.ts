@@ -6705,7 +6705,7 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
     if (!planned.ok) { json(res, { ok: false, error: planned.error }, 409); return true; }
     let removed: string[];
     try {
-      removed = appChat.truncateFrom(sessionKey, planned.plan.cutIndex, planned.plan.orphanIds);
+      removed = appChat.truncateFrom(sessionKey, planned.plan.cutIndex, planned.plan.orphanIds, planned.plan.trigger?.images);
     } catch (e) {
       json(res, { ok: false, error: e instanceof Error ? e.message : String(e) }, 409);
       return true;
