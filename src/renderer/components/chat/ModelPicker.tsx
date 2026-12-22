@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { createPortal } from "react-dom"
-import { Check, ChevronDown, ChevronRight, Cpu, Loader2, Search, Star, Zap } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Cpu, Loader2, RefreshCw, Search, Star, Zap } from "lucide-react"
 import type { AgentResource } from "../../../shared/channel-types"
 import type { FavoriteModel } from "../../../shared/favorite-models"
 import {
@@ -41,6 +41,8 @@ type ProviderModels =
 
 /** 面板尺寸：高度固定，悬停切换供应商时布局不随右列内容变化 */
 const PANEL_HEIGHT = 320
+/** 模型列表缓存多久算过期：过期后下次打开/切到该供应商时后台重拉（先显示旧的） */
+const MODELS_CACHE_TTL_MS = 5 * 60_000
 const LEFT_WIDTH = 176
 const RIGHT_WIDTH = 288
 const THINKING_WIDTH = 176
@@ -150,6 +152,13 @@ export default function ModelPicker({
   /** 第三列正在跟随哪一行（鼠标停过的模型行）；还没停过是 undefined，列里先跟着当前模型 */
   const [hoveredRowKey, setHoveredRowKey] = useState<string | undefined>()
   const [cache, setCache] = useState<Record<string, ProviderModels>>({})
+  /** 每家供应商模型列表的拉取时刻（成功时记）；过期判定与手动刷新共用 */
+  const fetchedAtRef = useRef<Record<string, number>>({})
+  const cacheRef = useRef(cache)
+  useEffect(() => { cacheRef.current = cache }, [cache])
+  /** 正在后台重拉模型列表的供应商（已有旧列表时不整列转圈，只转刷新按钮） */
+  const [refreshingId, setRefreshingId] = useState<string | undefined>()
+  const [refreshError, setRefreshError] = useState("")
   const [pos, setPos] = useState<PanelPosition | null>(null)
   const [favError, setFavError] = useState("")
   const rootRef = useRef<HTMLDivElement>(null)
@@ -178,20 +187,44 @@ export default function ModelPicker({
     if (signatureRef.current === signature) return
     signatureRef.current = signature
     generationRef.current += 1
+    fetchedAtRef.current = {}
+    setRefreshingId(undefined)
     setCache({})
   }, [signature])
 
-  // 展示某个供应商且还没拉过时才拉取；失败的结果在下次打开面板时清掉重试
-  useEffect(() => {
-    if (!open || !listedResource || shownModels) return
-    const id = listedResource.id
+  // 拉某个供应商的模型列表：已有可用列表时只后台刷新不整列转圈，失败保留旧列表并提示
+  const refreshProvider = useCallback((resource: AgentResource) => {
+    const id = resource.id
     const generation = generationRef.current
-    setCache((c) => ({ ...c, [id]: { status: "loading" } }))
-    void fetchProviderModels(listedResource).then((result) => {
+    const hasOk = cacheRef.current[id]?.status === "ok"
+    if (hasOk) setRefreshingId(id)
+    else setCache((c) => ({ ...c, [id]: { status: "loading" } }))
+    void fetchProviderModels(resource).then((result) => {
       if (generation !== generationRef.current) return
-      setCache((c) => ({ ...c, [id]: result }))
+      setRefreshingId((cur) => (cur === id ? undefined : cur))
+      if (result.status === "ok") {
+        fetchedAtRef.current[id] = Date.now()
+        setRefreshError("")
+        setCache((c) => ({ ...c, [id]: result }))
+      } else if (result.status === "error" && hasOk) {
+        setRefreshError(`刷新失败：${result.error}`)
+      } else {
+        setCache((c) => ({ ...c, [id]: result }))
+      }
     })
-  }, [open, listedResource, shownModels])
+  }, [])
+
+  // 打开面板/切到某家供应商时：没拉过、拉失败或缓存过期才拉；失败的结果在下次打开时重试
+  useEffect(() => {
+    if (!open || !listedResource) return
+    const id = listedResource.id
+    const cached = cache[id]
+    if (cached?.status === "loading") return
+    if (cached?.status === "ok" && Date.now() - (fetchedAtRef.current[id] ?? 0) < MODELS_CACHE_TTL_MS) return
+    refreshProvider(listedResource)
+    // cache 不进依赖：拉取完成更新 cache 不该立刻再触发一次判断
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, listedResource, refreshProvider])
 
   // 点面板外面 / 按 Esc 关闭（面板可能挂在 body 上，所以按钮容器和面板都算「里面」）
   useEffect(() => {
@@ -386,6 +419,18 @@ export default function ModelPicker({
               className="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-faint"
             />
           </label>
+          {listedResource && (
+            <button
+              type="button"
+              title="刷新模型列表"
+              aria-label="刷新模型列表"
+              disabled={refreshingId === listedResource.id || shownModels?.status === "loading"}
+              onClick={() => { setRefreshError(""); refreshProvider(listedResource) }}
+              className="shrink-0 rounded-lg p-1.5 text-fg-faint transition hover:bg-surface hover:text-fg disabled:opacity-40"
+            >
+              <RefreshCw size={13} className={refreshingId === listedResource.id ? "animate-spin" : ""} />
+            </button>
+          )}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
           {rows.head.map(renderRow)}
@@ -420,7 +465,7 @@ export default function ModelPicker({
             <p className="px-2.5 py-3 text-xs text-fg-faint">该供应商没有可选的模型</p>
           )}
         </div>
-        {favError && <p className="shrink-0 border-t border-line-subtle px-2.5 py-1.5 text-xs text-danger">{favError}</p>}
+        {(favError || refreshError) && <p className="shrink-0 border-t border-line-subtle px-2.5 py-1.5 text-xs text-danger">{refreshError || favError}</p>}
       </div>
       {thinkingEnabled && thinkingRow && (
         <div style={{ width: THINKING_WIDTH }} className="flex shrink-0 flex-col border-l border-line-subtle">
