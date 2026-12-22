@@ -126,7 +126,7 @@ export function describeAgentFailure(input: DescribeFailureInput): string {
   const summary = kind === "other" && detail?.trim() ? summarizeDetail(detail) : ""
   const cause = summary ? `${copy.cause}（${summary}）` : copy.cause
   const follow = retry === "auto"
-    ? "处理好后系统会自动继续处理这条消息。"
-    : "这条消息不会自动重试，处理好后请重新发送。"
-  return `⚠️ ${cause}，这条消息没能处理。\n${copy.action}。${follow}`
+    ? "系统会自动重试，请稍候。"
+    : "请稍后重新发送。"
+  return `⚠️ ${cause}，这条消息没能处理。\n${copy.action}。\n${follow}`
 }

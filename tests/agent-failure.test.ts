@@ -104,7 +104,7 @@ describe("describeAgentFailure：给用户看的话", () => {
     const text = describeAgentFailure({ kind: "auth", audience: "main", retry: "auto" })
     expect(text).toContain("API Key 无效")
     expect(text).toContain("设置 → Agent")
-    expect(text).toContain("自动继续处理这条消息")
+    expect(text).toContain("系统会自动重试，请稍候")
   })
 
   it("地区被拒：告诉用户是出口/VPN 的问题，不再误导去换模型", () => {
@@ -114,18 +114,19 @@ describe("describeAgentFailure：给用户看的话", () => {
     expect(text).not.toContain("/model")
   })
 
-  it("需要重发的失败：明说不会自动重试", () => {
+  it("需要重发的失败：最后一句和通用版一致，请用户重新发送", () => {
     const text = describeAgentFailure({ kind: "quota", audience: "main", retry: "resend" })
     expect(text).toContain("额度")
-    expect(text).toContain("不会自动重试")
-    expect(text).toContain("重新发送")
+    expect(text).toContain("请稍后重新发送")
+    expect(text).not.toContain("系统会自动重试")
   })
 
-  it("每一类都有原因和下一步", () => {
+  it("每一类都有原因和下一步：处理办法与重试状态各占一行", () => {
     for (const kind of ["auth", "quota", "network", "region", "model", "other"] as const) {
       const lines = describeAgentFailure({ kind, audience: "main", retry: "auto" }).split("\n")
-      expect(lines).toHaveLength(2)
+      expect(lines).toHaveLength(3)
       expect(lines[0]).toMatch(/^⚠️ .+这条消息没能处理。$/)
+      expect(lines[2]).toBe("系统会自动重试，请稍候。")
     }
   })
 
@@ -153,7 +154,8 @@ describe("describeAgentFailure：给用户看的话", () => {
     expect(text).toContain("Google Cloud")
     expect(text).toContain("设置 → Agent")
     expect(text).toContain("agy login")
-    expect(text.split("\n")).toHaveLength(2)
+    expect(text.split("\n")).toHaveLength(3)
+    expect(text.split("\n")[2]).toBe("请稍后重新发送。")
   })
 
   it("别人的会话：只给通用提示，不透出原因、设置路径和原始报错", () => {

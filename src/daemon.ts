@@ -6781,9 +6781,9 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
     const ch = resolveChannel(routeTargetKey(session_key, message_id), { allowDefault: false });
     if (ch.type === "error") { log("WARN", `[send-text] 通道解析失败: ${ch.message} (session=${session_key ?? "-"})`); json(res, { ok: false, error: ch.message }, 400); return true; }
     if (ch.type === "app") {
-      appChat.addText(resolveAppSessionKey(ch, message_id, session_key), text, isInTurnSend(session_key, invoker_session_key), byReplyTool);
+      const itemId = appChat.addText(resolveAppSessionKey(ch, message_id, session_key), text, isInTurnSend(session_key, invoker_session_key), byReplyTool);
       if (session_key) touchSessionLastReply(session_key);
-      json(res, { ok: true });
+      json(res, { ok: true, message_id: itemId || undefined });
       return true;
     }
     if (ch.type === "wechat") {
@@ -7118,6 +7118,11 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
     if (!message_id) { json(res, { ok: false, error: "message_id is required" }, 400); return true; }
     const ch = resolveChannel(routeTargetKey(session_key, message_id), { allowDefault: false });
     if (ch.type === "error") { log("WARN", `[delete-message] 通道解析失败: ${ch.message} (session=${session_key ?? "-"})`); json(res, { ok: false, error: ch.message }, 400); return true; }
+    if (ch.type === "app") {
+      const appSessionKey = resolveAppSessionKey(ch, undefined, session_key);
+      json(res, { ok: appChat.removeItem(appSessionKey, message_id) });
+      return true;
+    }
     if (ch.type !== "feishu") { json(res, { ok: true, skipped: true }); return true; }
     const ok = await ch.rt.sender!.deleteMessage(message_id);
     json(res, { ok });

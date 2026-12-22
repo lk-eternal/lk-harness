@@ -162,6 +162,17 @@ describe("回合中发的文字：并进回合卡成为一段回复", () => {
     expect(chat.list(SESSION).filter((i) => i.kind === "text").map((i) => (i as { text: string }).text)).toEqual(["没人在干活", "默认独立"])
     expect(card().segments).toEqual([tools("a")])
   })
+
+  it("独立文本返回记录 id，恢复后可按 id 删除（失败提示撤回用）", () => {
+    const id = chat.addText(SESSION, "系统会自动重试，请稍候。")
+    expect(id).toBeTruthy()
+    expect(chat.list(SESSION).some((i) => i.id === id)).toBe(true)
+    events.length = 0
+    expect(chat.removeItem(SESSION, id)).toBe(true)
+    expect(chat.list(SESSION).some((i) => i.id === id)).toBe(false)
+    expect(events).toEqual([expect.objectContaining({ type: "remove", itemId: id })])
+    expect(chat.removeItem(SESSION, id)).toBe(false)
+  })
 })
 
 describe("没有回合卡、或不是回合中发的：落成独立记录，和以前一样", () => {

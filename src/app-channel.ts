@@ -414,10 +414,12 @@ export class AppChat {
    * inline=true：这段文字是 Agent 回合中发的，有回合卡就并进卡里发出时的位置（成为一段回复）；没有回合卡时落成独立记录。
    * viaTool：它是连续对话里「发回复」工具发的：回合正常收口时，卡里只留这类回复，Agent 自己流出来的正文不再留
    */
-  addText(sessionKey: string, text: string, inline = false, viaTool = false): void {
+  addText(sessionKey: string, text: string, inline = false, viaTool = false): string {
     const entry = this.entry(sessionKey);
-    if (inline && this.inlineIntoLiveCard(entry, { type: "reply", text, ...(viaTool ? { viaTool: true } : {}) })) return;
-    this.upsert(entry, { kind: "text", id: randomUUID(), ts: Date.now(), text });
+    if (inline && this.inlineIntoLiveCard(entry, { type: "reply", text, ...(viaTool ? { viaTool: true } : {}) })) return "";
+    const id = randomUUID();
+    this.upsert(entry, { kind: "text", id, ts: Date.now(), text });
+    return id;
   }
 
   /**
