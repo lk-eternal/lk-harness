@@ -135,3 +135,36 @@ describe("truncateFrom：按计划截断", () => {
     expect(chat.list(SESSION).length).toBe(before.length + 1)
   })
 })
+
+describe("点选答案引出的回复点「重新回答」", () => {
+  /** 打字提问 → 回复里出一道题 → 回合结束后点选，答案作为新消息交出 → 再回一轮 */
+  function seedAnswered() {
+    chat.addUser(SESSION, "u1", "第一问")
+    finishedTurn("先问你一下")
+    const q = chat.addQuestion(SESSION, "选哪个", ["A", "B"])
+    expect(chat.answerQuestion(SESSION, q, "A")).toMatchObject({ ok: true, deliver: expect.any(String) })
+    const record = chat.list(SESSION).find((i) => i.kind === "question")!
+    const reply = finishedTurn("按 A 做完了")
+    return { record, reply }
+  }
+
+  it("提问、上一条回复和问题记录都保留，只删这条回复并重交答案", () => {
+    const { record, reply } = seedAnswered()
+    const planned = chat.planTruncate(SESSION, reply, "regen")
+    if (!planned.ok) throw new Error(planned.error)
+
+    expect(planned.plan.removedCount).toBe(1)
+    expect(planned.plan.trigger).toEqual({ text: "问题 1：选哪个\n回答：A", answerAnchorId: record.id })
+    // 答案随重发进上下文，历史里不能再带一遍
+    expect(planned.plan.retainedTurns.map((t) => t.text)).toEqual(["第一问", "先问你一下"])
+  })
+
+  it("删除这条回复仍只删它自己，答案进历史", () => {
+    const { reply } = seedAnswered()
+    const planned = chat.planTruncate(SESSION, reply, "delete")
+    if (!planned.ok) throw new Error(planned.error)
+
+    expect(planned.plan.removedCount).toBe(1)
+    expect(planned.plan.retainedTurns.at(-1)?.text).toBe("问：选哪个\n答：A")
+  })
+})

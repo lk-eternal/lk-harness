@@ -6,8 +6,10 @@ import {
   assistantReplyText,
   pendingQuestions,
   type AppChatItem,
+  type AppChatQuestionItem,
 } from "./app-chat-types.js";
 import { takeHistoryTail } from "./history-tail.js";
+import { formatQuestionBatchSummary } from "./question-summary.js";
 
 export type ChatTruncateMode = "delete" | "regen";
 
@@ -29,8 +31,8 @@ export interface ChatTruncatePlan {
   retainedTurns: RetainedTurn[];
   /** 带进新会话的历史（retainedTurns 的最近一尾，已按搬运上限截尾） */
   primingTurns: RetainedTurn[];
-  /** regen 时要重新发出去的原用户消息 */
-  trigger?: { text: string; images?: string[] };
+  /** regen 时要重新发出去的内容；带 answerAnchorId 的是点选答案，问题记录保留、不补用户气泡 */
+  trigger?: { text: string; images?: string[]; answerAnchorId?: string };
 }
 
 export type ChatTruncatePlanResult =
@@ -45,6 +47,16 @@ function fail(error: string): ChatTruncatePlanResult {
 function userTurnText(item: Extract<AppChatItem, { kind: "user" }>): string {
   const parts = [...(item.images ?? []).map((p) => `[图片已保存: ${p}]`), item.text].filter(Boolean);
   return parts.join("\n");
+}
+
+/** 当作一条新消息交给过 Agent 的点选答案 */
+function isSentAnswer(item: AppChatItem): item is AppChatQuestionItem {
+  return item.kind === "question" && !!item.sentAsMessage;
+}
+
+/** 引出一轮回复的记录：打字发出的消息，或当作新消息交出去的点选答案 */
+function isTurnTrigger(item: AppChatItem): boolean {
+  return (item.kind === "user" && !item.queued) || isSentAnswer(item);
 }
 
 /** 保留区 → 对话轮次：用户原文、每轮回复正文、已交付的问题答案；图片/文件/提示记录不进轮次 */
@@ -113,28 +125,36 @@ export function planChatTruncate(
   if (pendingQuestions(items).length > 0) return fail("还有没回答完的问题，先答掉再操作");
 
   let cutIndex: number;
+  // 进历史的截止位置：要重交的答案记录虽然保留，但会随重发再进一次上下文
+  let historyEnd: number;
   let trigger: ChatTruncatePlan["trigger"];
   if (mode === "regen") {
     if (anchor.kind !== "assistant") return fail("只能对 AI 的回复点重新回答");
     if (!anchor.finished) return fail("这条回复还没完成，等它结束再操作");
-    let prevUserIdx = -1;
-    let prevUserItem: Extract<AppChatItem, { kind: "user" }> | undefined;
-    for (let i = idx - 1; i >= 0; i--) {
-      const cand = items[i];
-      if (cand.kind === "user" && !cand.queued) { prevUserIdx = i; prevUserItem = cand; break; }
+    let at = idx - 1;
+    while (at >= 0 && !isTurnTrigger(items[at])) at--;
+    const source = items[at];
+    if (!source) return fail("这条回复前面找不到你发的消息，无法重新回答");
+    if (source.kind === "user") {
+      cutIndex = historyEnd = at;
+      trigger = { text: source.text, ...(source.images?.length ? { images: [...source.images] } : {}) };
+    } else {
+      // 同时交出去的好几组答案紧挨着，一起重交
+      historyEnd = at;
+      while (historyEnd > 0 && isSentAnswer(items[historyEnd - 1])) historyEnd--;
+      cutIndex = at + 1;
+      const answers = items.slice(historyEnd, cutIndex).filter(isSentAnswer);
+      trigger = { text: formatQuestionBatchSummary(answers), answerAnchorId: source.id };
     }
-    if (!prevUserItem) return fail("这条回复前面找不到你发的消息，无法重新回答");
-    cutIndex = prevUserIdx;
-    trigger = { text: prevUserItem.text, ...(prevUserItem.images?.length ? { images: [...prevUserItem.images] } : {}) };
   } else {
     if (anchor.kind === "assistant" && !anchor.finished) return fail("这条回复还没完成，等它结束再操作");
     if (anchor.kind !== "user" && anchor.kind !== "assistant") return fail("这类记录不在这里删除");
-    cutIndex = idx;
+    cutIndex = historyEnd = idx;
   }
 
   const kept = items.slice(0, cutIndex);
   const orphans = orphanIdsOf(kept, items.slice(cutIndex));
-  const retainedTurns = buildRetainedTurns(kept);
+  const retainedTurns = buildRetainedTurns(items.slice(0, historyEnd));
   return {
     ok: true,
     plan: {

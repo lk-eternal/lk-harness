@@ -96,6 +96,28 @@ describe("截断计划与执行（daemon 接口）", () => {
 看图`])
   })
 
+  it("重新回答点选答案引出的回复：问题记录保留，答案由 daemon 重交，不多出用户气泡", async () => {
+    await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, text: "第一问" })
+    await d.poll()
+    await d.card("ensure")
+    const asked = await d.post("/api/send-question", { text: "用哪个库？", options: ["A", "B"], session_key: d.sessionKey })
+    await d.card("finish", { segments: [{ type: "reply", text: "先问你一下" }] })
+    await d.post("/api/confirm-claimed", { session_key: d.sessionKey })
+    await d.waitPoll()
+    await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, questionId: asked.message_id, option: "B" })
+    const answer = "问题 1：用哪个库？\n回答：B"
+    expect((await d.waitPoll()).messages?.map((m) => m.text)).toEqual([answer])
+    await d.card("ensure")
+    const done = await d.card("finish", { segments: [{ type: "reply", text: "按 B 做完了" }] })
+    await d.post("/api/confirm-claimed", { session_key: d.sessionKey })
+    const before = await d.history()
+
+    const applied = await d.post("/api/app-chat/truncate-apply", { sessionKey: d.sessionKey, anchorId: done.cardId, mode: "regen" })
+    expect(applied).toEqual({ ok: true, removedCount: 1 })
+    expect(await d.history()).toEqual(before.slice(0, -1))
+    expect((await d.poll()).messages?.map((m) => m.text)).toEqual([answer])
+  })
+
   it("回合进行中：计划直接拒绝", async () => {
     await d.post("/api/app-chat/send", { sessionKey: d.sessionKey, text: "第一问" })
     await d.poll()

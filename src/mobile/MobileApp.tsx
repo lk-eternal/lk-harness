@@ -843,7 +843,7 @@ export default function MobileApp() {
     const removed = plan.removedCount ?? 0
     const priming = plan.primingCount ?? 0
     const message = mode === "regen"
-      ? `将删掉这条回复和它前面的提问、之后共 ${removed} 条记录，重置 Agent 的上下文后把提问重新发出去。\n会带上最近 ${priming} 轮历史进新会话（只带文字，工具过程不带）。\n已经改过的文件不会回滚。`
+      ? `将删掉这条回复、引出它的消息及之后共 ${removed} 条记录，重置 Agent 的上下文后重新发出去（点选的答案保留，只重新交给 Agent）。\n会带上最近 ${priming} 轮历史进新会话（只带文字，工具过程不带）。\n已经改过的文件不会回滚。`
       : `将删除这条消息及之后共 ${removed} 条记录，并重置 Agent 的上下文（新会话会带上最近 ${priming} 轮历史）。\n已经改过的文件不会回滚。`
     const title = mode === "regen" ? "重新回答这条回复？" : "删除这条消息？"
     if (!await showConfirm(title, message, mode === "regen" ? "重新回答" : "删除")) return

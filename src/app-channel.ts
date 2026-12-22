@@ -637,7 +637,7 @@ export class AppChat {
     const ts = Date.now();
     for (const q of group) {
       const id = `app_q_${randomUUID()}`;
-      this.upsert(entry, { ...withoutHeld(q), id, messageId: id, ts });
+      this.upsert(entry, { ...withoutHeld(q), id, messageId: id, ts, sentAsMessage: true });
     }
   }
 

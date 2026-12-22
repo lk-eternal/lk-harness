@@ -6710,10 +6710,16 @@ async function handleAppChatApi(pathname: string, req: http.IncomingMessage, res
       json(res, { ok: false, error: e instanceof Error ? e.message : String(e) }, 409);
       return true;
     }
+    const trigger = mode === "regen" ? planned.plan.trigger : undefined;
+    // 点选答案的记录还在：直接重交，不走发送链（那条链会补一个用户气泡）。挪到末尾的记录是新 id，登记后才回得到原会话
+    if (trigger?.answerAnchorId) {
+      trackMessageSession(trigger.answerAnchorId, sessionKey);
+      enqueueAppAnswers(sessionKey, trigger.text, trigger.answerAnchorId);
+    }
     json(res, {
       ok: true,
       removedCount: removed.length,
-      ...(mode === "regen" && planned.plan.trigger ? { trigger: planned.plan.trigger } : {}),
+      ...(trigger && !trigger.answerAnchorId ? { trigger } : {}),
     });
     return true;
   }
