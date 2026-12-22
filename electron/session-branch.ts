@@ -9,6 +9,7 @@ import { listAllAgentSessions } from "./agent-engine/control"
 import { broadcastLog } from "./ui-logger"
 import { readBranchState, switchBranch } from "./git-branch"
 import { createSessionBranchService, dirInsideRepo, type ResolvedDir } from "./session-branch-core"
+import { isSessionInTurn } from "./session-turn"
 import { sameChatDir } from "../src/shared/app-chat-types"
 import { channelIdFromSessionKey, workspaceDirFromSessionKey } from "../src/shared/channel-types"
 import type { BranchListResult, BranchSwitchResult, BranchTarget } from "../src/shared/git-branch"
@@ -47,25 +48,6 @@ function resolveDir(sessionKey: string): ResolvedDir {
   return { ok: true, dir }
 }
 
-/**
- * 会话此刻是不是在跑回合：看 worker 的阶段。
- * 不能用「会话进程在线」——回复完 Agent 仍挂在 poll 上，在线的会话大多没在干活，那样几乎永远切不了。
- */
-async function isInTurn(sessionKey: string): Promise<boolean> {
-  try {
-    const [sdk, llm, agy] = await Promise.all([
-      import("./sdk-session-worker.js"),
-      import("./llm-session-worker.js"),
-      import("./agy-worker-registry.js"),
-    ])
-    return sdk.getSdkWorkerPhase(sessionKey) === "processing"
-      || llm.getLlmWorkerPhase(sessionKey) === "processing"
-      || agy.getAgyWorkerPhase(sessionKey) === "processing"
-  } catch {
-    return false
-  }
-}
-
 async function workingSessions(dir: string, toplevel: string): Promise<string[]> {
   const keys: string[] = []
   const boundDirOf = boundDirReader()
@@ -75,7 +57,7 @@ async function workingSessions(dir: string, toplevel: string): Promise<string[]>
     const sessionDir = boundDirOf(s.sessionKey) || workspaceDirFromSessionKey(s.sessionKey) || s.workspaceDir
     if (!sessionDir) continue
     if (!sameChatDir(sessionDir, dir) && !dirInsideRepo(sessionDir, toplevel)) continue
-    if (await isInTurn(s.sessionKey)) keys.push(s.sessionKey)
+    if (await isSessionInTurn(s.sessionKey)) keys.push(s.sessionKey)
   }
   return keys
 }

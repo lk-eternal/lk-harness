@@ -35,6 +35,7 @@ import {
 } from "./agent-engine"
 import type { InterruptTurnResult, TranscriptTurn } from "./agent-engine/types"
 import { interruptRunningEngine } from "./send-queued-now"
+import { isSessionInTurn } from "./session-turn"
 import { sessionThinkingLevelFor } from "./agent-llm"
 import { resetSessionFlow, dropSessionMessages, type ResetSessionResult } from "./reset-session"
 import { stopSessionFlow, type StopSessionResult } from "./stop-session"
@@ -549,8 +550,9 @@ async function postAppChatDaemon(action: string, body: object): Promise<Truncate
 
 /**
  * 删除 / 重新回答（真截断）：计划与界面截断在 daemon 里，中间的上下文重置在这里做。
- * 顺序：出计划 → Agent 在跑就拒绝（不动任何东西）→ 丢已投递消息 → 清上下文并种待搬运块、
- * 按保留轮次重建镜像 → daemon 截界面记录 → 重新回答把原用户消息走正常发送链发出去，
+ * 顺序：出计划 → 正在拉起或回合进行中就拒绝（不动任何东西）→ 丢已投递消息 → 停掉挂着等下一条的
+ * Agent（它手里的上下文还有要删的内容）→ 清上下文并种待搬运块、按保留轮次重建镜像 →
+ * daemon 截界面记录 → 重新回答把原用户消息走正常发送链发出去，
  * 新会话首轮自动带上搬运块里的历史。重置上下文可重复执行，中途失败直接重试即可。
  */
 export async function truncateAppChatConversation(
@@ -560,7 +562,9 @@ export async function truncateAppChatConversation(
 ): Promise<{ ok: boolean; error?: string; removedCount?: number }> {
   const plan = await postAppChatDaemon("truncate-plan", { sessionKey, anchorId, mode })
   if (!plan?.ok) return { ok: false, error: plan?.error ?? "Daemon 未运行，无法读取会话" }
-  if (isSessionAgentRunning(sessionKey)) return { ok: false, error: "会话正在处理，等这轮结束再操作" }
+  if (await isSessionInTurn(sessionKey) || launchReserved.has(sessionKey)) {
+    return { ok: false, error: "会话正在处理，等这轮结束再操作" }
+  }
 
   const dropped = await dropSessionMessages(sessionKey, {
     getQueue: getQueueMessages,
@@ -570,6 +574,7 @@ export async function truncateAppChatConversation(
   }, "delivered")
   if (dropped > 0) broadcastLog(`[Truncate] ${sessionKey} 截断前丢弃 ${dropped} 条已投递给旧 Agent 的消息`, "INFO")
 
+  if (isSessionAgentRunning(sessionKey)) await stopSessionAgent(sessionKey)
   resetTruncateSessionContext(sessionKey, plan.retainedTurns ?? [], plan.primingTurns ?? [])
 
   const applied = await postAppChatDaemon("truncate-apply", { sessionKey, anchorId, mode })
