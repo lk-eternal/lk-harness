@@ -9,6 +9,9 @@ import {
   followModelAllowed,
   isCurrentRow,
   listedResourceId,
+  supportsThinkingColumn,
+  thinkingColumnRow,
+  thinkingLevelLabel,
   triggerText,
   type PickerRow,
   type ProviderModel,
@@ -352,5 +355,62 @@ describe("triggerText", () => {
   it("当前供应商不在列表里（已删除）：不显示供应商名，模型照常显示", () => {
     expect(triggerText({ entries: buildProviderEntries(RES), current: { resourceId: "gone", model: "gpt-5" }, placeholder: "x" }))
       .toEqual({ provider: undefined, model: "gpt-5", empty: false })
+  })
+})
+
+describe("推理档第三列", () => {
+  const listedLlm: ProviderModel[] = [
+    { id: "anthropic/claude-opus-5.5", label: "Claude Opus 5.5", params: "", thinkingLevels: ["off", "low", "medium", "high", "xhigh", "max"] },
+    { id: "qwen-max", label: "Qwen Max", params: "", thinkingLevels: [] },
+  ]
+  const row = (model: string, params = ""): PickerRow => ({
+    key: `all:${model}\0${params}`, kind: "model", model, params, label: model, starrable: true, starred: false,
+  })
+
+  it("LLM 供应商的模型行带上可用推理档；无推理档是空数组（不是缺字段）", () => {
+    const rows = buildRows({ listed: listedLlm, listedResourceId: "llm_qh", quickModels: [], favorites: [], query: "" })
+    expect(rows.others.map((r) => r.thinkingLevels)).toEqual([
+      ["off", "low", "medium", "high", "xhigh", "max"],
+      [],
+    ])
+  })
+
+  it("常用行按模型 + 参数从已加载列表补推理档", () => {
+    const rows = buildRows({
+      listed: listedLlm,
+      listedResourceId: "llm_qh",
+      quickModels: [{ model: "anthropic/claude-opus-5.5", resourceId: "llm_qh" }],
+      favorites: [], query: "",
+    })
+    expect(rows.favorites[0]?.thinkingLevels).toEqual(["off", "low", "medium", "high", "xhigh", "max"])
+    expect(rows.others.map((r) => r.model)).toEqual(["qwen-max"])
+  })
+
+  it("没带推理档字段的供应商（SDK/Antigravity）模型行没有这个字段", () => {
+    const rows = buildRows({ ...base })
+    expect(rows.others.every((r) => r.thinkingLevels === undefined)).toBe(true)
+  })
+
+  it("只有 LLM 类供应商出第三列，SDK 与 Antigravity 不出", () => {
+    expect(supportsThinkingColumn("llm-builtin")).toBe(true)
+    expect(supportsThinkingColumn("llm-custom")).toBe(true)
+    expect(supportsThinkingColumn("sdk")).toBe(false)
+    expect(supportsThinkingColumn("antigravity")).toBe(false)
+    expect(supportsThinkingColumn(undefined)).toBe(false)
+  })
+
+  it("第三列跟随的行：悬停过的优先，没停过跟着当前模型，再没有跟着第一行", () => {
+    const rows = [row("a"), row("b"), row("c")]
+    const current = { model: "b", params: "" }
+    expect(thinkingColumnRow(rows, undefined, current)?.model).toBe("b")
+    expect(thinkingColumnRow(rows, rows[2].key, current)?.model).toBe("c")
+    expect(thinkingColumnRow(rows, "gone", current)?.model).toBe("b")
+    expect(thinkingColumnRow(rows, undefined, {})?.model).toBe("a")
+    expect(thinkingColumnRow([], undefined, current)).toBeUndefined()
+  })
+
+  it("档位名：off 显示「不推理」，其余原样", () => {
+    expect(thinkingLevelLabel("off")).toBe("不推理")
+    expect(thinkingLevelLabel("high")).toBe("high")
   })
 })

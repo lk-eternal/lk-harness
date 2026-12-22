@@ -35,6 +35,7 @@ import {
 } from "./agent-engine"
 import type { InterruptTurnResult, TranscriptTurn } from "./agent-engine/types"
 import { interruptRunningEngine } from "./send-queued-now"
+import { sessionThinkingLevelFor } from "./agent-llm"
 import { resetSessionFlow, dropSessionMessages, type ResetSessionResult } from "./reset-session"
 import { stopSessionFlow, type StopSessionResult } from "./stop-session"
 import { cleanupWorkspaceDir } from "./workspace-injector"
@@ -1451,6 +1452,8 @@ export type SessionTabItem = {
   model?: string
   modelParams?: string
   resourceId?: string
+  /** LLM 会话当前有效的推理档（off 不推理）；非 LLM 会话缺省 */
+  thinkingLevel?: string
   /**
    * 能不能在工作台里「激活」（把主聊天的当前会话切过去）。缺省可以；
    * false = 切不过去：项目专属群里的项目会话，它的入口是那个群，主聊天里进不去，列出来只为看状态、换模型、停止。
@@ -1502,6 +1505,13 @@ function tabModelFor(
   return fallback.model ? { model: fallback.model, modelParams: fallback.modelParams } : {}
 }
 
+/** 会话当前有效的推理档：供应商按 tabModelFor 同口径解析（通道默认模型没带供应商时补通道主供应商），档位裁决复用 LLM 引擎那一套 */
+function tabThinkingFor(sessionKey: string, modelInfo: ReturnType<typeof tabModelFor>): string | undefined {
+  if (!modelInfo.model) return undefined
+  const resId = modelInfo.resourceId ?? currentResourceIdForSession(sessionKey)
+  return sessionThinkingLevelFor(resId ? getAgentResource(resId) : undefined, modelInfo.model, sessionKey)
+}
+
 /**
  * 草稿会话还没进会话树，按会话键读它的有效模型和当前分支，口径与会话树里的 tab 一致。
  * 分支只认用户选的工作目录（boundDir）：草稿会话键里的是临时文件夹，用它读分支永远读不到，
@@ -1509,11 +1519,13 @@ function tabModelFor(
  */
 export function resolveSessionModels(
   sessionKeys: string[],
-): Record<string, ReturnType<typeof tabModelFor> & { branch?: string }> {
+): Record<string, ReturnType<typeof tabModelFor> & { branch?: string; thinkingLevel?: string }> {
   const boundDirOf = boundDirReader()
   return Object.fromEntries(sessionKeys.map((sessionKey) => {
     const branch = tabBranchFor(sessionKey, undefined, boundDirOf(sessionKey))
-    return [sessionKey, { ...tabModelFor(sessionKey), ...(branch ? { branch } : {}) }]
+    const info = tabModelFor(sessionKey)
+    const thinkingLevel = tabThinkingFor(sessionKey, info)
+    return [sessionKey, { ...info, ...(branch ? { branch } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) }]
   }))
 }
 
@@ -1533,6 +1545,8 @@ function buildTabsSync(chatId: string | undefined, activeKey: string | undefined
       const boundDir = boundDirOf(entry.sessionKey)
       const projectId = projectIdFromSessionKey(entry.sessionKey)
       const extra = extraByKey.get(entry.sessionKey)
+      const modelInfo = tabModelFor(entry.sessionKey, entry.running)
+      const thinkingLevel = tabThinkingFor(entry.sessionKey, modelInfo)
       return {
         sessionKey: entry.sessionKey,
         label: tabLabelForSession(entry.sessionKey, entry.running, boundDir) + (extra?.labelSuffix ?? ""),
@@ -1543,7 +1557,8 @@ function buildTabsSync(chatId: string | undefined, activeKey: string | undefined
         ...(projectId && archivedIds.has(projectId) ? { archived: true } : {}),
         branch: tabBranchFor(entry.sessionKey, entry.running, boundDir),
         ...(boundDir ? { boundDir } : {}),
-        ...tabModelFor(entry.sessionKey, entry.running),
+        ...modelInfo,
+        ...(thinkingLevel ? { thinkingLevel } : {}),
         ...(extra?.kind === "group" ? { activatable: false } : {}),
       }
     })

@@ -2,11 +2,10 @@ import { useState } from "react"
 import { Music } from "lucide-react"
 import type { PreviewFileInfo } from "../../../shared/preview-types"
 import { formatBytes } from "../../../shared/preview-text"
-import { ImageLightbox } from "../chat/ImageLightbox"
+import { openLightbox } from "../chat/lightbox-store"
 import { CenterMessage, ViewerBar } from "./preview-ui"
 
 export function ImageView({ info }: { info: PreviewFileInfo }) {
-  const [zoom, setZoom] = useState(false)
   const [failed, setFailed] = useState(false)
   if (failed) return <CenterMessage>这张图片无法显示（格式不支持或文件已损坏）</CenterMessage>
   return (
@@ -19,12 +18,11 @@ export function ImageView({ info }: { info: PreviewFileInfo }) {
         <img
           src={info.url}
           alt={info.name}
-          onClick={() => setZoom(true)}
+          onClick={() => openLightbox({ src: info.url })}
           onError={() => setFailed(true)}
           className="max-h-full max-w-full cursor-zoom-in rounded object-contain shadow-lg"
         />
       </div>
-      {zoom && <ImageLightbox src={info.url} onClose={() => setZoom(false)} />}
     </div>
   )
 }

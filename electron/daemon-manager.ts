@@ -39,6 +39,7 @@ import {
   handleAgentPollPhase,
   clearAgentFailStreaks,
   switchAgentSessionModel,
+  switchAgentSessionReasoning,
   switchAgentSessionProvider,
   getAgentSessionDiagnostics,
   getAgentResumableSummary,
@@ -49,6 +50,7 @@ import { noteGlobalSdkError, clearSdkFailStreak, checkSdkApiKey, listSdkModels }
 import { initSessionModelStore, listQuickModels, getSessionOverride, removeRecentModel } from "../src/shared/session-model-store.js"
 import { getSessionUsages } from "./session-usage-view"
 import { initHarnessMcpStore } from "../src/shared/harness-mcp-store.js"
+import { isThinkingLevel } from "../src/shared/session-thinking-store.js"
 import { initHarnessRuleStore } from "../src/shared/harness-rule-store.js"
 import { registerFeishuApp } from "./feishu-register"
 import {
@@ -1256,6 +1258,20 @@ export async function applySessionModelChange(
   return switchAgentSessionModel(current, sessionKey, model, modelParams)
 }
 
+/** 会话级切推理档：供应商按会话当前生效的那家取（切完模型后档位归属新供应商），写覆盖 + 停进程、下条懒拉起 */
+export async function applySessionThinkingChange(
+  sessionKey: string,
+  level: string,
+): Promise<{ ok: boolean; deferred?: boolean; error?: string }> {
+  if (!isThinkingLevel(level)) return { ok: false, error: "推理档不合法" }
+  if (!resolveChannelForSession(sessionKey)) return { ok: false, error: "未配置通道" }
+  const { initSessionResourceStore } = await import("../src/shared/session-resource-store.js")
+  initSessionResourceStore(app.getPath("userData"))
+  const resource = getAgentResource(currentResourceIdForSession(sessionKey))
+  if (!resource.id?.trim()) return { ok: false, error: "未配置 Agent 资源" }
+  return switchAgentSessionReasoning(resource, sessionKey, level)
+}
+
 async function checkAndExecutePendingCommands(): Promise<void> {
   const lock = readLockFile()
   if (!lock?.port) return
@@ -2034,6 +2050,8 @@ export function initDaemonManager(): void {
   ipcMain.handle("agent:end-standby", async (_e, sessionKey: string) => ({ ok: await endSessionStandby(sessionKey) }))
   ipcMain.handle("session:set-model", (_e, sessionKey: string, model: string, modelParams?: string, resourceId?: string) =>
     applySessionModelChange(sessionKey, model, modelParams, resourceId))
+  ipcMain.handle("session:set-thinking", (_e, sessionKey: string, level: string) =>
+    applySessionThinkingChange(sessionKey, level))
   ipcMain.handle("session:list-tabs", () => listMainSessionTabs())
   ipcMain.handle("session:dashboard-tree", () => listDashboardTree())
   ipcMain.handle("session:models", (_e, sessionKeys: string[]) => resolveSessionModels(sessionKeys))

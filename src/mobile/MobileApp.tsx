@@ -79,6 +79,7 @@ import {
   setMobileSessionGroup,
   setMobileSessionModel,
   setMobileSessionPinned,
+  setMobileSessionThinking,
   stopMobileSession,
   uploadMobileImage,
   type MobileChannelView,
@@ -739,10 +740,10 @@ export default function MobileApp() {
   const canPickBranch = !!branchLabel && !!workspaceDir && !!currentTab && canSwitchBranch(currentTab.kind)
 
   // 同模型有好几档推理参数：名字要按模型 + 参数找，否则几档都显示成同一个名字
-  const modelLabel = useMemo(
-    () => currentModelLabel(currentTab?.model, currentTab?.modelParams, quickModels),
-    [currentTab?.model, currentTab?.modelParams, quickModels],
-  )
+  const modelLabel = useMemo(() => {
+    const base = currentModelLabel(currentTab?.model, currentTab?.modelParams, quickModels)
+    return currentTab?.thinkingLevel && currentTab.thinkingLevel !== "off" ? `${base} · ${currentTab.thinkingLevel}` : base
+  }, [currentTab?.model, currentTab?.modelParams, quickModels, currentTab?.thinkingLevel])
 
   // 发送消息
   const handleSend = async (overrideText?: string) => {
@@ -1061,6 +1062,42 @@ export default function MobileApp() {
     setUsageEpoch((e) => e + 1)
     await refreshBootstrap(route.activeUrl, pairCfg.token)
     // 当前若是草稿会话，它不在上面刷新的会话树里，要单独重读才能看到新模型
+    await refreshDraftInfos()
+  }
+
+  // 切换模型并设置推理档（模型页钻进去选档位时走这里；模型没变只写档位）
+  const handleSelectModelThinking = async (
+    choice: { model: string; modelParams?: string; resourceId?: string },
+    level: string,
+  ) => {
+    if (!selected || !route.activeUrl || !pairCfg.token) return
+    const sameModel = choice.model === currentTab?.model
+      && (choice.modelParams ?? "") === (currentTab?.modelParams ?? "")
+      && (!currentTab?.resourceId || choice.resourceId === currentTab.resourceId)
+    if (sameModel && level === currentTab?.thinkingLevel) return
+    setModelBusy(true)
+    setActionError("")
+    if (!sameModel) {
+      const r = await setMobileSessionModel(route.activeUrl, pairCfg.token, {
+        sessionKey: selected,
+        model: choice.model,
+        modelParams: choice.modelParams,
+        resourceId: choice.resourceId,
+      })
+      if (!r.ok) {
+        setModelBusy(false)
+        setActionError(r.error ?? "切换模型失败")
+        return
+      }
+    }
+    const r = await setMobileSessionThinking(route.activeUrl, pairCfg.token, { sessionKey: selected, level })
+    setModelBusy(false)
+    if (!r.ok) {
+      setActionError(r.error ?? "切换推理档失败")
+      return
+    }
+    setUsageEpoch((e) => e + 1)
+    await refreshBootstrap(route.activeUrl, pairCfg.token)
     await refreshDraftInfos()
   }
 
@@ -1635,6 +1672,8 @@ export default function MobileApp() {
         currentParams={currentTab?.modelParams}
         switching={modelBusy}
         onSelect={(choice) => void handleSelectModel(choice)}
+        currentThinking={currentTab?.thinkingLevel}
+        onSelectThinking={(choice, level) => void handleSelectModelThinking(choice, level)}
       />
 
       <DirSheet

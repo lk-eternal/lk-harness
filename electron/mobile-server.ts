@@ -11,7 +11,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto"
 import QRCode from "qrcode"
 import { getAgentResource, getConfig, saveConfig } from "./config-store"
 import { getAgentEngine } from "./agent-engine/factory"
-import { applySessionModelChange, clearSessionQueue, sendQueuedNow } from "./daemon-manager"
+import { applySessionModelChange, applySessionThinkingChange, clearSessionQueue, sendQueuedNow } from "./daemon-manager"
 import { listDashboardTree, listTasksBoundToDelete, resolveSessionModels, stopSessionAgent } from "./session-dispatcher"
 import {
   createProjectFromApp,
@@ -552,6 +552,12 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
       const modelParams = typeof body.modelParams === "string" ? body.modelParams : undefined
       const resourceId = typeof body.resourceId === "string" ? body.resourceId : undefined
       sendJson(res, 200, await applySessionModelChange(sessionKey, model, modelParams, resourceId))
+      return
+    }
+    case "/api/mobile/set-thinking": {
+      const sessionKey = String(body.sessionKey ?? "")
+      const level = String(body.level ?? "")
+      sendJson(res, 200, await applySessionThinkingChange(sessionKey, level))
       return
     }
     case "/api/mobile/session-models": {

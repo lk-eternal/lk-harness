@@ -12,6 +12,9 @@ import {
   followModelAllowed,
   isCurrentRow,
   listedResourceId,
+  supportsThinkingColumn,
+  thinkingColumnRow,
+  thinkingLevelLabel,
   triggerText,
   type ModelChoice,
   type PanelPosition,
@@ -40,6 +43,7 @@ type ProviderModels =
 const PANEL_HEIGHT = 320
 const LEFT_WIDTH = 176
 const RIGHT_WIDTH = 288
+const THINKING_WIDTH = 176
 
 interface Props {
   resources: AgentResource[]
@@ -55,6 +59,10 @@ interface Props {
   favorites?: FavoriteModel[]
   /** 点到模型才触发；和当前值一样时不触发 */
   onSelect: (choice: ModelChoice) => void
+  /** 会话当前有效的推理档；和 onPickThinking 一起给时，LLM 供应商才有第三列（推理档），没有会话上下文的场景（设置页）不传、一行第三列都不出 */
+  currentThinking?: string
+  /** 点第三列的某一档：模型 + 档位一起生效 */
+  onPickThinking?: (choice: ModelChoice, level: string) => void
   /** 点 ★。starred = 点之前是不是已收藏；返回字符串表示失败原因，会显示在面板底部 */
   onToggleFavorite?: (choice: ModelChoice & { label: string }, starred: boolean) => Promise<string | void> | void
   /** 面板打开时调用，用来刷新常用 / 最近 */
@@ -97,7 +105,7 @@ async function fetchProviderModels(resource: AgentResource): Promise<ProviderMod
     }
     const r = await window.electronAPI.listLlmModels(resource)
     if (!r.ok) return { status: "error", error: r.error || "获取模型列表失败" }
-    return { status: "ok", models: r.models.map((m) => ({ id: m.id, label: m.label, params: "" })) }
+    return { status: "ok", models: r.models.map((m) => ({ id: m.id, label: m.label, params: "", thinkingLevels: m.thinkingLevels })) }
   } catch (e: unknown) {
     return { status: "error", error: e instanceof Error ? e.message : String(e) }
   }
@@ -117,6 +125,8 @@ export default function ModelPicker({
   quickModels = [],
   favorites = [],
   onSelect,
+  currentThinking,
+  onPickThinking,
   onToggleFavorite,
   onOpen,
   switching = false,
@@ -137,6 +147,8 @@ export default function ModelPicker({
   const [query, setQuery] = useState("")
   /** 右列正在展示的供应商项；打开时默认当前的 */
   const [shownId, setShownId] = useState<string | undefined>()
+  /** 第三列正在跟随哪一行（鼠标停过的模型行）；还没停过是 undefined，列里先跟着当前模型 */
+  const [hoveredRowKey, setHoveredRowKey] = useState<string | undefined>()
   const [cache, setCache] = useState<Record<string, ProviderModels>>({})
   const [pos, setPos] = useState<PanelPosition | null>(null)
   const [favError, setFavError] = useState("")
@@ -154,7 +166,8 @@ export default function ModelPicker({
   const shownModels = listedId ? cache[listedId] : undefined
   const shownIsCurrent = !!shownEntry && shownEntry.id === currentEntry?.id
   const current = { resourceId: currentResourceId, model: currentModel, params: currentParams }
-  const panelWidth = lockProvider ? RIGHT_WIDTH : LEFT_WIDTH + RIGHT_WIDTH
+  const thinkingEnabled = !!onPickThinking && supportsThinkingColumn(listedResource?.type)
+  const panelWidth = (lockProvider ? RIGHT_WIDTH : LEFT_WIDTH + RIGHT_WIDTH) + (thinkingEnabled ? THINKING_WIDTH : 0)
 
   const close = useCallback(() => setOpen(false), [])
 
@@ -227,6 +240,7 @@ export default function ModelPicker({
   const toggle = () => {
     if (open) { close(); return }
     setShownId(undefined)
+    setHoveredRowKey(undefined)
     setQuery("")
     setFavError("")
     setCache((c) => Object.fromEntries(Object.entries(c).filter(([, v]) => v.status !== "error")))
@@ -246,6 +260,16 @@ export default function ModelPicker({
     allowManual,
   })
   const hasRows = rows.head.length + rows.favorites.length + rows.others.length > 0 || !!rows.manual
+
+  // 第三列跟随的行：鼠标停过哪一行就跟哪一行，没停过先跟着当前模型
+  const thinkingRow = thinkingEnabled
+    ? thinkingColumnRow([...rows.head, ...rows.favorites, ...rows.others, ...(rows.manual ? [rows.manual] : [])], hoveredRowKey, current)
+    : undefined
+  const chooseThinking = (level: string) => {
+    if (!thinkingRow || !shownEntry || !onPickThinking) return
+    close()
+    onPickThinking(choiceForRow(thinkingRow, shownEntry), level)
+  }
 
   const choose = (row: PickerRow) => {
     if (!shownEntry) return
@@ -296,7 +320,8 @@ export default function ModelPicker({
     return (
       <div
         key={row.key}
-        className={`group flex items-center rounded-lg transition hover:bg-strong/40 ${cur ? "font-medium text-accent" : "text-fg-2"}`}
+        onMouseEnter={() => setHoveredRowKey(row.key)}
+        className={`group flex items-center rounded-lg transition hover:bg-strong/40 ${cur ? "font-medium text-accent" : "text-fg-2"} ${thinkingEnabled && thinkingRow?.key === row.key ? "bg-strong/30" : ""}`}
       >
         <button
           type="button"
@@ -397,6 +422,34 @@ export default function ModelPicker({
         </div>
         {favError && <p className="shrink-0 border-t border-line-subtle px-2.5 py-1.5 text-xs text-danger">{favError}</p>}
       </div>
+      {thinkingEnabled && thinkingRow && (
+        <div style={{ width: THINKING_WIDTH }} className="flex shrink-0 flex-col border-l border-line-subtle">
+          <p className="shrink-0 border-b border-line-subtle px-3 py-2 text-[11px] text-fg-faint">推理强度</p>
+          <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            {thinkingRow.thinkingLevels === undefined && (
+              <p className="px-2.5 py-3 text-xs text-fg-faint">停在模型上查看它的推理档</p>
+            )}
+            {thinkingRow.thinkingLevels?.length === 0 && (
+              <p className="px-2.5 py-3 text-xs text-fg-faint">无推理档</p>
+            )}
+            {thinkingRow.thinkingLevels?.map((level) => {
+              const cur = shownIsCurrent && isCurrentRow(thinkingRow, current) && level === currentThinking
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => chooseThinking(level)}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition hover:bg-strong/40 ${cur ? "font-medium text-accent" : "text-fg-2"}`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{thinkingLevelLabel(level)}</span>
+                  {cur && <Check size={14} className="shrink-0" />}
+                </button>
+              )
+            })}
+          </div>
+          <p className="shrink-0 border-t border-line-subtle px-3 py-1.5 text-[11px] leading-snug text-fg-faint">切换会停下当前回复，下一条消息生效</p>
+        </div>
+      )}
     </div>
   )
 

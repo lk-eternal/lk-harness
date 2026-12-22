@@ -49,6 +49,7 @@ export interface MobileChatTab {
   model?: string
   modelParams?: string
   resourceId?: string
+  thinkingLevel?: string
   branch?: string
   /** 用户给这个会话选的工作目录（应用内临时会话）；没选过缺省，此时目录要看会话键 */
   boundDir?: string
@@ -528,12 +529,20 @@ export async function setMobileSessionModel(
   return await callApi(baseUrl, token, "/api/mobile/set-model", payload)
 }
 
+export async function setMobileSessionThinking(
+  baseUrl: string,
+  token: string,
+  payload: { sessionKey: string; level: string },
+): Promise<{ ok: boolean; error?: string }> {
+  return await callApi(baseUrl, token, "/api/mobile/set-thinking", payload)
+}
+
 /** 草稿会话（还没发过消息）不在会话树里，按会话键单独读它的有效模型与当前分支 */
 export async function fetchSessionModels(
   baseUrl: string,
   token: string,
   sessionKeys: string[],
-): Promise<{ ok: boolean; models?: Record<string, { model?: string; modelParams?: string; resourceId?: string; branch?: string }>; error?: string }> {
+): Promise<{ ok: boolean; models?: Record<string, { model?: string; modelParams?: string; resourceId?: string; branch?: string; thinkingLevel?: string }>; error?: string }> {
   return await callApi(baseUrl, token, "/api/mobile/session-models", { sessionKeys })
 }
 
@@ -555,6 +564,8 @@ export interface MobileProviderModel {
   label?: string
   params?: string
   current?: boolean
+  /** LLM 供应商的模型可用推理档（按目录裁决）；空数组 = 该模型无推理档；非 LLM 供应商没有这个字段 */
+  thinkingLevels?: string[]
 }
 
 export async function listMobileProviderModels(

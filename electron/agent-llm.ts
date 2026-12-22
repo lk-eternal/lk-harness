@@ -10,7 +10,7 @@ import type { ChatType, LaunchMeta } from "./agent-session-types"
 import type { AgentResource } from "../src/shared/channel-types"
 import type { VisitorLimits } from "../src/shared/visitor-limits"
 import { workspaceDirFromSessionKey } from "../src/shared/channel-types"
-import { resolveLlmModel, llmApiKey, llmProviderId } from "./llm-config"
+import { resolveLlmModel, llmApiKey, llmProviderId, isLlmResource } from "./llm-config"
 import { getChannel, resolveChannelModel, getConfig } from "./config-store"
 import {
   resolveModelForSession,
@@ -25,11 +25,12 @@ import {
   resolveThinkingLevel,
   defaultThinkingLevel,
   setSessionThinking,
+  mapEffortLevels,
   THINKING_LEVELS,
   type ThinkingLevel,
 } from "../src/shared/session-thinking-store.js"
 import { recordLlmSessionUsage } from "./session-usage-view"
-import { lookupModelThinkingLevels } from "./llm-model-catalog"
+import { lookupCatalogModel, lookupPiModel } from "./llm-model-catalog"
 import { takeLastTurns, turnsFromPiMessages, readMirrorTurns, mergeLegacyTurns } from "./carryover"
 import type { TranscriptTurn } from "./agent-engine/types"
 import { hashSystemPrompt } from "./prompt-assembler"
@@ -745,6 +746,30 @@ export function thinkingLevelFor(sessionKey: string, modelReasoning?: boolean): 
   }
 }
 
+/**
+ * 某模型在某供应商下可用的推理档：目录有 effort 信息按其裁决（baseUrl 定 provider）；
+ * 目录明确说不支持推理（reasoning=false）返回空数组；完全未知回退全量档
+ *（自定义网关的生面孔模型本地无目录信息，不能凭空判定它不会推理）。
+ */
+export function llmThinkingLevelsFor(resource: AgentResource, modelId: string): ThinkingLevel[] {
+  const meta = lookupCatalogModel(modelId, resource.baseUrl) ?? lookupCatalogModel(modelId)
+  const known = mapEffortLevels(meta?.reasoningLevels)
+  if (known) return known
+  if (meta?.reasoning === false) return []
+  if (!meta && lookupPiModel(modelId)?.reasoning === false) return []
+  return [...THINKING_LEVELS]
+}
+
+/** 会话在某供应商某模型下的有效推理档（会话覆盖优先，其次模型默认）；非 LLM 供应商没有会话级推理档，返回 undefined */
+export function sessionThinkingLevelFor(
+  resource: AgentResource | undefined,
+  modelId: string | undefined,
+  sessionKey: string,
+): ThinkingLevel | undefined {
+  if (!resource || !modelId?.trim() || !isLlmResource(resource)) return undefined
+  return thinkingLevelFor(sessionKey, resolveLlmModel(resource, modelId)?.reasoning)
+}
+
 /** /m effort 列表项：目录有 effort 信息按其裁决（baseUrl 定 provider），未知回退全量档 */
 export function llmEffortOptions(resource: AgentResource, modelId: string, sessionKey: string): {
   options: { id: string; label: string; params: string; current: boolean }[]
@@ -753,8 +778,7 @@ export function llmEffortOptions(resource: AgentResource, modelId: string, sessi
 } {
   const model = resolveLlmModel(resource, modelId)
   const current = thinkingLevelFor(sessionKey, model?.reasoning)
-  const known = lookupModelThinkingLevels(modelId, resource.baseUrl)
-  const levels = known ?? [...THINKING_LEVELS]
+  const levels = llmThinkingLevelsFor(resource, modelId)
   // 历史覆盖的档位若不在本轮列表里，补上以免 current 无处可标
   const full = levels.includes(current) ? levels : [current, ...levels]
   const options = full.map((level) => ({
@@ -1019,14 +1043,14 @@ export async function listLlmModels(
   resource: AgentResource,
   currentModel?: string,
   _currentParams?: string,
-): Promise<{ ok: boolean; models: { id: string; label: string; current?: boolean }[]; error?: string }> {
+): Promise<{ ok: boolean; models: { id: string; label: string; current?: boolean; thinkingLevels: ThinkingLevel[] }[]; error?: string }> {
   try {
     const { listLlmModelsForResource, listCustomGatewayModels, isLlmResource } = await import("./llm-config.js")
     if (!isLlmResource(resource)) return { ok: false, models: [], error: "非大模型资源" }
     const models = resource.type === "llm-custom"
       ? await listCustomGatewayModels(resource)
       : listLlmModelsForResource(resource)
-    const out = models.map((m) => ({ ...m, current: m.id === currentModel }))
+    const out = models.map((m) => ({ ...m, current: m.id === currentModel, thinkingLevels: llmThinkingLevelsFor(resource, m.id) }))
     if (out.length === 0) return { ok: false, models: [], error: "暂无可用模型（请检查 Base URL 与 API Key）" }
     return { ok: true, models: out }
   } catch (e: unknown) {

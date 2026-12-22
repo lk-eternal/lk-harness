@@ -336,21 +336,22 @@ declare global {
     /** 点「结束保活」：让这个会话的连续对话等待以 end 收尾（worker 不停）；没有在保活就 ok=false */
     endStandby(sessionKey: string): Promise<{ ok: boolean }>
     setSessionModel(sessionKey: string, model: string, modelParams?: string, resourceId?: string): Promise<{ ok: boolean; deferred?: boolean; error?: string }>
-    listSessionTabs(): Promise<{ ok: boolean; chatId?: string; activeKey?: string; tabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; model?: string; modelParams?: string; resourceId?: string }[]; error?: string }>
+    setSessionThinking(sessionKey: string, level: string): Promise<{ ok: boolean; deferred?: boolean; error?: string }>
+    listSessionTabs(): Promise<{ ok: boolean; chatId?: string; activeKey?: string; tabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; model?: string; modelParams?: string; resourceId?: string; thinkingLevel?: string }[]; error?: string }>
     listDashboardTree(): Promise<{
       ok: boolean
       channels: {
         channelId: string
         name: string
         mainUserChatId?: string
-        mainTabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; archived?: boolean; branch?: string; boundDir?: string; model?: string; modelParams?: string; resourceId?: string; activatable?: boolean }[]
+        mainTabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; archived?: boolean; branch?: string; boundDir?: string; model?: string; modelParams?: string; resourceId?: string; thinkingLevel?: string; activatable?: boolean }[]
         activeKey?: string
       }[]
       running: { sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm" | "agy"; model?: string; modelParams?: string; resourceId?: string }[]
       error?: string
     }>
     /** 草稿会话不在会话树里：按会话键单独读它的有效模型与当前分支（选了 git 目录后才有分支） */
-    getSessionModels(sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string; branch?: string }>>
+    getSessionModels(sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string; branch?: string; thinkingLevel?: string }>>
     getSessionUsage(sessionKeys: string[]): Promise<Record<string, import("../shared/session-usage").SessionUsageInfo>>
     addChannelFavoriteWorkspace(channelId: string, dir: string): Promise<{ ok: boolean; favoriteWorkspaces?: string[]; error?: string }>
     switchSession(sessionKey: string): Promise<{ ok: boolean; error?: string }>
@@ -400,7 +401,7 @@ declare global {
     cancelAgentLogin(resource: AgentResource): Promise<void>
     /** 登录等待期间拿到登录网址（浏览器没自动弹出时给用户手动打开） */
     onAgentLoginUrl(cb: (url: string) => void): () => void
-    listLlmModels(resource: AgentResource, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; current?: boolean }[]; error?: string }>
+    listLlmModels(resource: AgentResource, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; current?: boolean; thinkingLevels?: string[] }[]; error?: string }>
     listSdkModels(apiKey: string, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; params: string; current: boolean }[]; error?: string }>
     getScheduledTasks(): Promise<ScheduledTask[]>
     saveScheduledTasks(tasks: ScheduledTask[]): Promise<{ ok: boolean }>

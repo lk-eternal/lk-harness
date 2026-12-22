@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from "react"
+import { useEffect, useState, useSyncExternalStore, type MouseEvent } from "react"
 import { Check, Copy, Download, FileText, FolderOpen, FolderSearch, ImageOff, Loader2, MessageCircleQuestion, MessageCircleReply, SendHorizontal, Trash2 } from "lucide-react"
 import type { AppChatFileItem, AppChatNoticeItem, AppChatQuestionItem, AppChatUserItem } from "../../../shared/app-chat-types"
 import { QUESTION_MANUAL_LABEL, QUESTION_SKIP_LABEL } from "../../../shared/question-answer"
@@ -11,6 +11,7 @@ import { imageFailureView } from "../../../shared/app-chat-image"
 import { popupMenu } from "../../popup-menu"
 import { usePreview } from "../preview/PreviewContext"
 import { ImageLightbox, LIGHTBOX_ICON_SIZE, LIGHTBOX_TOOL_BUTTON } from "./ImageLightbox"
+import { closeLightbox, lightboxStore, openLightbox } from "./lightbox-store"
 import Markdown, { CopyButton } from "./Markdown"
 
 // ── 本地图片：经主进程读成 data URL（渲染层不直接访问文件系统），带小缓存 ──
@@ -77,7 +78,6 @@ export function ImageActions({ path, large }: { path: string; large?: boolean })
  */
 export function LocalImage({ path, className, compact = false }: { path: string; className: string; compact?: boolean }) {
   const { url, failed, error } = useLocalImage(path)
-  const [zoom, setZoom] = useState(false)
   // 右键菜单里复制 / 另存为失败的原因：盖在图片下沿显示几秒（悬浮按钮那套的错误提示在 ImageActions 里，右键走的是另一条路）
   const [menuError, setMenuError] = useState("")
   useEffect(() => {
@@ -105,13 +105,30 @@ export function LocalImage({ path, className, compact = false }: { path: string;
   return (
     <>
       <div className="group/img relative self-start">
-        <img src={url} alt="" onClick={() => setZoom(true)} onContextMenu={showMenu} className={`cursor-zoom-in rounded object-cover ${className}`} />
+        <img src={url} alt="" onClick={() => openLightbox({ path })} onContextMenu={showMenu} className={`cursor-zoom-in rounded object-cover ${className}`} />
         {!compact && <div className="absolute inset-x-1.5 top-1.5 hidden justify-end group-hover/img:flex"><ImageActions path={path} /></div>}
         {menuError && <span className="absolute inset-x-1.5 bottom-1.5 break-all rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-white">{menuError}</span>}
       </div>
-      {zoom && <ImageLightbox src={url} onClose={() => setZoom(false)} actions={<ImageActions path={path} large />} />}
     </>
   )
+}
+
+/** 按本地路径打开的查看器：路径解成 data URL 后再交给浮层；加载失败就不开 */
+function PathLightbox({ path }: { path: string }) {
+  const { url, failed } = useLocalImage(path)
+  if (!url || failed) return null
+  return <ImageLightbox src={url} onClose={closeLightbox} actions={<ImageActions path={path} large />} />
+}
+
+/**
+ * 全局唯一的图片查看器，挂在聊天页顶层：打开状态在 lightboxStore 里，
+ * 消息组件在回合收口时被卸载重挂也关不掉它（见 lightbox-store 的说明）。
+ */
+export function GlobalImageLightbox() {
+  const req = useSyncExternalStore(lightboxStore.subscribe, lightboxStore.get, lightboxStore.get)
+  if (!req) return null
+  if (req.path) return <PathLightbox path={req.path} />
+  return req.src ? <ImageLightbox src={req.src} onClose={closeLightbox} /> : null
 }
 
 // ── 各类条目 ──

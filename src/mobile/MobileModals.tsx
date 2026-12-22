@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Check,
+  ChevronLeft,
   ClipboardPaste,
   Cloud,
   Cpu,
@@ -479,6 +480,9 @@ interface ModelSheetProps {
   currentParams?: string
   switching: boolean
   onSelect: (choice: { model: string; modelParams?: string; resourceId?: string }) => void
+  /** 会话当前有效的推理档；和 onSelectThinking 一起给时，LLM 供应商的模型点进去还有一页选档位 */
+  currentThinking?: string
+  onSelectThinking?: (choice: { model: string; modelParams?: string; resourceId?: string }, level: string) => void
 }
 
 /**
@@ -503,6 +507,8 @@ function ModelSheetBody({
   currentParams,
   switching,
   onSelect,
+  currentThinking,
+  onSelectThinking,
 }: ModelSheetProps) {
   // 用户在这次打开里点过的供应商（没点过是空串）；真正生效的那家由 resolveProviderId 决定
   const [pickedResId, setPickedResId] = useState("")
@@ -511,6 +517,8 @@ function ModelSheetBody({
   const [models, setModels] = useState<MobileProviderModel[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  /** 钻进去选推理档的那个模型；null = 还在模型列表页 */
+  const [thinkingFor, setThinkingFor] = useState<MobileProviderModel | null>(null)
 
   useEffect(() => {
     if (!selectedResId || !baseUrl || !token) return
@@ -548,6 +556,57 @@ function ModelSheetBody({
 
   useBackToClose(true, onClose)
   const { panelRef, grip } = useSheetDrag(onClose)
+
+  // 钻进去的推理档页：列出这个模型在当前供应商下可用的档位，点一档 = 选模型 + 设档
+  if (thinkingFor) {
+    const thinkingIsCurrent = selectedResId === (currentResourceId || selectedResId)
+      && isCurrentListed(thinkingFor, { model: currentModel, params: currentParams })
+    return (
+      <div className="fixed inset-0 z-40 flex flex-col justify-end">
+        <div onClick={onClose} className="fixed inset-0 bg-black/60 backdrop-blur-[2px]" />
+        <div ref={panelRef} className="relative z-10 flex max-h-[82vh] flex-col rounded-t-3xl border-t border-line bg-surface pb-safe shadow-2xl">
+          {grip}
+          <div className="flex items-center gap-2 px-4 pb-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setThinkingFor(null)}
+              className="rounded-lg p-1 text-fg-muted active:bg-raised"
+              aria-label="返回模型列表"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-fg">推理强度</p>
+              <p className="truncate text-[11px] text-fg-muted">{thinkingFor.label || thinkingFor.id}</p>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-4 pb-4">
+            {(thinkingFor.thinkingLevels ?? []).map((level) => {
+              const cur = thinkingIsCurrent && level === currentThinking
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => {
+                    onSelectThinking?.(
+                      { model: thinkingFor.id, modelParams: thinkingFor.params, resourceId: selectedResId },
+                      level,
+                    )
+                    onClose()
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl border border-line bg-page px-3 py-2.5 text-left active:bg-raised"
+                >
+                  <span className="min-w-0 flex-1 text-xs font-medium text-fg">{level === "off" ? "不推理" : level}</span>
+                  {cur && <Check size={14} className="shrink-0 text-accent" />}
+                </button>
+              )
+            })}
+            <p className="px-1 pt-1 text-[11px] leading-relaxed text-fg-faint">切换会停下当前回复，下一条消息生效</p>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col justify-end">
@@ -678,6 +737,11 @@ function ModelSheetBody({
                       isCurrentListed(m, { model: currentModel, params: currentParams })
                     }
                     onPick={(choice) => {
+                      // LLM 供应商的模型带推理档时先钻进去选一档；没有档位信息的（SDK 变体行、Antigravity 每行一档等）直接选
+                      if (onSelectThinking && (m.thinkingLevels?.length ?? 0) > 0) {
+                        setThinkingFor(m)
+                        return
+                      }
                       onSelect(choice)
                       onClose()
                     }}

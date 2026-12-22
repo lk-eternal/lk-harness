@@ -289,7 +289,9 @@ const api = {
   endStandby: (sessionKey: string): Promise<{ ok: boolean }> => ipcRenderer.invoke("agent:end-standby", sessionKey),
   setSessionModel: (sessionKey: string, model: string, modelParams?: string, resourceId?: string): Promise<{ ok: boolean; deferred?: boolean; error?: string }> =>
     ipcRenderer.invoke("session:set-model", sessionKey, model, modelParams, resourceId),
-  listSessionTabs: (): Promise<{ ok: boolean; chatId?: string; activeKey?: string; tabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; model?: string; modelParams?: string; resourceId?: string }[]; error?: string }> =>
+  setSessionThinking: (sessionKey: string, level: string): Promise<{ ok: boolean; deferred?: boolean; error?: string }> =>
+    ipcRenderer.invoke("session:set-thinking", sessionKey, level),
+  listSessionTabs: (): Promise<{ ok: boolean; chatId?: string; activeKey?: string; tabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; model?: string; modelParams?: string; resourceId?: string; thinkingLevel?: string }[]; error?: string }> =>
     ipcRenderer.invoke("session:list-tabs"),
   listDashboardTree: (): Promise<{
     ok: boolean
@@ -297,13 +299,13 @@ const api = {
       channelId: string
       name: string
       mainUserChatId?: string
-      mainTabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; archived?: boolean; boundDir?: string; model?: string; modelParams?: string; resourceId?: string; activatable?: boolean }[]
+      mainTabs: { sessionKey: string; label: string; kind: "main" | "project" | "dir" | "temp" | "other"; running: boolean; current: boolean; removable?: boolean; archived?: boolean; boundDir?: string; model?: string; modelParams?: string; resourceId?: string; thinkingLevel?: string; activatable?: boolean }[]
       activeKey?: string
     }[]
     running: { sessionKey: string; pid: number; startedAt: number; chatType: string; lastActivityAt: number; chatName?: string; workspaceDir?: string; source?: "sdk" | "llm" | "agy"; model?: string; modelParams?: string; resourceId?: string }[]
     error?: string
   }> => ipcRenderer.invoke("session:dashboard-tree"),
-  getSessionModels: (sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string; branch?: string }>> =>
+  getSessionModels: (sessionKeys: string[]): Promise<Record<string, { model?: string; modelParams?: string; resourceId?: string; branch?: string; thinkingLevel?: string }>> =>
     ipcRenderer.invoke("session:models", sessionKeys),
   getSessionUsage: (sessionKeys: string[]): Promise<Record<string, import("../src/shared/session-usage").SessionUsageInfo>> =>
     ipcRenderer.invoke("session:usage", sessionKeys),
@@ -383,7 +385,7 @@ const api = {
     ipcRenderer.on("agent:login-url", handler)
     return () => { ipcRenderer.removeListener("agent:login-url", handler) }
   },
-  listLlmModels: (resource: AgentResource, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; current?: boolean }[]; error?: string }> => ipcRenderer.invoke("llm:list-models", resource, currentModel, currentParams),
+  listLlmModels: (resource: AgentResource, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; current?: boolean; thinkingLevels?: string[] }[]; error?: string }> => ipcRenderer.invoke("llm:list-models", resource, currentModel, currentParams),
   listSdkModels: (apiKey: string, currentModel?: string, currentParams?: string): Promise<{ ok: boolean; models: { id: string; label: string; params: string; current: boolean }[]; error?: string }> => ipcRenderer.invoke("sdk:list-models", apiKey, currentModel, currentParams),
   getScheduledTasks: (): Promise<ScheduledTask[]> => ipcRenderer.invoke("scheduled-tasks:get"),
   saveScheduledTasks: (tasks: ScheduledTask[]): Promise<{ ok: boolean }> => ipcRenderer.invoke("scheduled-tasks:save", tasks),

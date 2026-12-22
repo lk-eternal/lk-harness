@@ -10,7 +10,7 @@ import ChatItemList from "../components/chat/ChatItemList"
 import Composer from "../components/chat/Composer"
 import { composerDraftKey, discardComposerDraft } from "../components/chat/composer-drafts"
 import QueuedStrip from "../components/chat/QueuedStrip"
-import { LocalImage } from "../components/chat/ItemViews"
+import { GlobalImageLightbox, LocalImage } from "../components/chat/ItemViews"
 import TodoStrip from "../components/chat/TodoStrip"
 import QuestionStrip from "../components/chat/QuestionStrip"
 import PreviewPanel from "../components/preview/PreviewPanel"
@@ -102,7 +102,7 @@ function isTempTab(t: ChatTab): boolean {
 }
 
 /** 草稿会话不在服务端会话树里、服务端按会话键单独提供的信息：有效模型和当前分支（选了 git 目录后才有） */
-type DraftTabInfo = Pick<ChatTab, "model" | "modelParams" | "resourceId" | "branch">
+type DraftTabInfo = Pick<ChatTab, "model" | "modelParams" | "resourceId" | "branch" | "thinkingLevel">
 
 /** 把草稿会话补进对应通道的会话列表（服务端已经有同一会话时不重复）；草稿的模型和分支由服务端提供 */
 function withDrafts(views: AppChannelView[], drafts: DraftSession[], draftInfos: Record<string, DraftTabInfo>): AppChannelView[] {
@@ -353,7 +353,8 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
   const branchShared = sharedSessionCount(branchTabs, dirOf, workspaceDir)
   const branchWorking = branchTabs.some((t) => sameChatDir(dirOf(t), workspaceDir) && sessionStatus(t.sessionKey, t.running) === "working")
   const modelLabel = tab?.model
-    ? (quickModels.find((m) => m.model === tab.model && (m.modelParams ?? "") === (tab.modelParams ?? ""))?.label || modelSlug(tab.model, tab.modelParams))
+    ? ((quickModels.find((m) => m.model === tab.model && (m.modelParams ?? "") === (tab.modelParams ?? ""))?.label || modelSlug(tab.model, tab.modelParams))
+      + (tab.thinkingLevel && tab.thinkingLevel !== "off" ? ` · ${tab.thinkingLevel}` : ""))
     : "默认模型"
 
   // 用量只在进入页面/切会话/成员变化时重算，不进 8s 轮询
@@ -508,6 +509,30 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
     try {
       const r = await window.electronAPI.setSessionModel(selected, m.model, m.modelParams, m.resourceId)
       if (!r.ok) setActionError(r.error ?? "切换模型失败")
+      else setUsageEpoch((e) => e + 1)
+      await refresh()
+      await refreshDraftInfos()
+    } finally {
+      setModelBusy(false)
+    }
+  }
+
+  /** 第三列点档位：模型没变只写档位；模型变了先换模型（供应商可能也跟着变）再写档位，档位归新模型 */
+  const switchModelWithThinking = async (m: ModelChoice, level: string) => {
+    if (!selected || modelBusy) return
+    const curTab = views.flatMap((v) => v.tabs).find((t) => sameChatSession(t.sessionKey, selected))
+    const sameModel = !!curTab && m.model === curTab.model
+      && (m.modelParams ?? "") === (curTab.modelParams ?? "")
+      && (!curTab.resourceId || m.resourceId === curTab.resourceId)
+    if (sameModel && level === curTab?.thinkingLevel) return
+    setModelBusy(true)
+    try {
+      if (!sameModel) {
+        const r = await window.electronAPI.setSessionModel(selected, m.model, m.modelParams, m.resourceId)
+        if (!r.ok) { setActionError(r.error ?? "切换模型失败"); return }
+      }
+      const r = await window.electronAPI.setSessionThinking(selected, level)
+      if (!r.ok) setActionError(r.error ?? "切换推理档失败")
       else setUsageEpoch((e) => e + 1)
       await refresh()
       await refreshDraftInfos()
@@ -1017,6 +1042,8 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
                         placeholder="默认模型"
                         switching={modelBusy}
                         onSelect={(m) => void switchModel(m)}
+                        currentThinking={tab.thinkingLevel}
+                        onPickThinking={(m, level) => void switchModelWithThinking(m, level)}
                       />
                     </>
                   }
@@ -1047,6 +1074,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
           onOpenTemplateSettings={() => { setNewProjectFor(null); onSettings(PROJECT_TEMPLATES_TARGET) }}
         />
       )}
+      <GlobalImageLightbox />
       {ModalPortal}
     </div>
     </PreviewContext.Provider>

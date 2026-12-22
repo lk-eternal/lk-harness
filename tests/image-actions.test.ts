@@ -2,6 +2,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { ImageActions } from "../src/renderer/components/chat/ItemViews"
+import { closeLightbox, lightboxStore, openLightbox } from "../src/renderer/components/chat/lightbox-store"
 import { LIGHTBOX_ICON_SIZE, LIGHTBOX_TOOL_BUTTON } from "../src/renderer/components/chat/ImageLightbox"
 
 /** 图片的「复制 / 另存为」：缩略图上悬浮的是小按钮；放进放大查看器时要和查看器自己的缩放、关闭按钮一样大 */
@@ -48,5 +49,41 @@ describe("ImageActions", () => {
     expect(LIGHTBOX_TOOL_BUTTON).toContain("rounded-full")
     expect(LIGHTBOX_TOOL_BUTTON).toContain("p-2.5")
     expect(LIGHTBOX_ICON_SIZE).toBe(18)
+  })
+})
+
+describe("lightbox-store（全局图片查看器的打开状态）", () => {
+  it("打开后能读到请求，订阅者被通知；关闭后清空", () => {
+    closeLightbox()
+    const seen: string[] = []
+    const unsub = lightboxStore.subscribe(() => seen.push(lightboxStore.get()?.path ?? lightboxStore.get()?.src ?? "none"))
+    openLightbox({ path: "C:/x/a.png" })
+    expect(lightboxStore.get()).toEqual({ path: "C:/x/a.png" })
+    closeLightbox()
+    expect(lightboxStore.get()).toBeNull()
+    expect(seen).toEqual(["C:/x/a.png", "none"])
+    unsub()
+    openLightbox({ src: "blob:x" })
+    expect(seen).toEqual(["C:/x/a.png", "none"])
+    closeLightbox()
+  })
+
+  it("关闭时触发打开者留下的 onClose，且只触发一次；没打开时关闭不触发", () => {
+    let calls = 0
+    closeLightbox()
+    openLightbox({ src: "blob:y", onClose: () => { calls++ } })
+    closeLightbox()
+    closeLightbox()
+    expect(calls).toBe(1)
+  })
+
+  it("还没关又打开另一张：替换为新请求，旧请求的 onClose 不触发", () => {
+    let calls = 0
+    openLightbox({ src: "blob:1", onClose: () => { calls++ } })
+    openLightbox({ src: "blob:2" })
+    expect(lightboxStore.get()?.src).toBe("blob:2")
+    closeLightbox()
+    expect(calls).toBe(0)
+    expect(lightboxStore.get()).toBeNull()
   })
 })

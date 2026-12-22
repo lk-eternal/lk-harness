@@ -9,7 +9,13 @@ export interface QuickModel { model: string; modelParams?: string; label?: strin
 /** 选中的结果。resourceId 为空串 = 「跟随」（设置页的其他人跟随主用户的供应商） */
 export interface ModelChoice { model: string; modelParams?: string; resourceId: string }
 
-export interface ProviderModel { id: string; label: string; params: string }
+export interface ProviderModel {
+  id: string
+  label: string
+  params: string
+  /** LLM 供应商的模型可用推理档（主进程按目录裁决）；非 LLM 供应商没有这个字段 */
+  thinkingLevels?: string[]
+}
 
 /** 左列的一项：真实供应商，或顶部的「跟随」占位项（id 为空串） */
 export interface ProviderEntry { id: string; name: string; follow: boolean }
@@ -41,6 +47,8 @@ export interface PickerRow {
   /** 能不能收藏（跟随 / 自动 / 手输的不能） */
   starrable: boolean
   starred: boolean
+  /** LLM 供应商的模型可用推理档；空数组 = 无推理档；其它供应商的模型行没有这个字段 */
+  thinkingLevels?: string[]
 }
 
 export interface BuiltRows {
@@ -86,6 +94,8 @@ export function buildRows(input: BuildRowsInput): BuiltRows {
     if (autoLabel) head.push({ key: "head:auto", kind: "auto", model: AUTO_MODEL, params: "", label: autoLabel, starrable: false, starred: false })
   }
 
+  const listedLevelsByKey = new Map((listed ?? []).map((m) => [modelKey(m.id, m.params), m.thinkingLevels] as const))
+
   const favRows: PickerRow[] = quickModels
     .filter((m) => listedId !== undefined && (m.resourceId ?? fallbackResourceId) === listedId)
     .filter((m) => matches(m.model, m.label || modelSlug(m.model, m.modelParams)))
@@ -97,6 +107,7 @@ export function buildRows(input: BuildRowsInput): BuiltRows {
       label: m.label || modelSlug(m.model, m.modelParams),
       starrable: !!listedId,
       starred: starred(m.model, m.modelParams ?? ""),
+      thinkingLevels: listedLevelsByKey.get(modelKey(m.model, m.modelParams ?? "")),
     }))
   const favKeys = new Set(favRows.map((r) => modelKey(r.model, r.params)))
 
@@ -110,6 +121,7 @@ export function buildRows(input: BuildRowsInput): BuiltRows {
       label: m.label,
       starrable: !!listedId,
       starred: starred(m.id, m.params),
+      ...(m.thinkingLevels ? { thinkingLevels: m.thinkingLevels } : {}),
     }))
 
   const typed = input.query.trim()
@@ -222,4 +234,26 @@ export function computePanelPosition(input: {
   return down
     ? { left, top: trigger.bottom + gap, height }
     : { left, bottom: viewport.height - trigger.top + gap, height }
+}
+
+/** 推理档在界面上的名字：off 不叫档位名，叫「不推理」 */
+export function thinkingLevelLabel(level: string): string {
+  return level === "off" ? "不推理" : level
+}
+
+/**
+ * 第三列（推理档）只对 LLM 类供应商出现：SDK 的每行本身就是变体、Antigravity 的每行本身就是一档，
+ * 它们没有「会话级推理档」这个概念。调用方还要自己判断有没有会话档位上下文（提供了回调才算）。
+ */
+export function supportsThinkingColumn(resourceType: string | undefined): boolean {
+  return resourceType === "llm-builtin" || resourceType === "llm-custom"
+}
+
+/** 第三列当前跟随的那一行：悬停过的行优先；还没悬停过就用当前选中行；都没有时用第一行 */
+export function thinkingColumnRow(rows: PickerRow[], hoveredKey: string | undefined, current: CurrentValue): PickerRow | undefined {
+  if (hoveredKey) {
+    const hit = rows.find((r) => r.key === hoveredKey)
+    if (hit) return hit
+  }
+  return rows.find((r) => isCurrentRow(r, current)) ?? rows[0]
 }

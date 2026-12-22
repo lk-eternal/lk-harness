@@ -3,7 +3,7 @@ import { ArrowUp, ImagePlus, Square, X } from "lucide-react"
 import { slashMenuItems, slashQueryOf } from "../../../shared/command-catalog"
 import { composerDrafts } from "./composer-drafts"
 import { formatDroppedPaths, insertAtSelection, partitionDroppedFiles } from "./composer-drop"
-import { ImageLightbox } from "./ImageLightbox"
+import { openLightbox } from "./lightbox-store"
 
 interface Props {
   /** 当前会话的草稿键（composerDraftKey）；没选中会话时为 null。没发送的文字和图片按它分会话存放，切会话不会带过去 */
@@ -37,8 +37,6 @@ export default function Composer({ draftKey, disabled, busy, top, footer, below,
   const getDraft = () => composerDrafts.get(draftKey)
   const { text, images } = useSyncExternalStore(composerDrafts.subscribe, getDraft, getDraft)
   const setText = (value: string) => composerDrafts.update(draftKey, (d) => ({ ...d, text: value }))
-  /** 正在放大查看的待发送图片（blob URL） */
-  const [previewSrc, setPreviewSrc] = useState<string | null>(null)
   const [dragging, setDragging] = useState(false)
   const [menuIndex, setMenuIndex] = useState(0)
   const [menuClosed, setMenuClosed] = useState(false)
@@ -176,7 +174,7 @@ export default function Composer({ draftKey, disabled, busy, top, footer, below,
             <div className="flex flex-wrap gap-2 px-3 pt-3">
               {images.map((i) => (
                 <div key={i.path} className="group relative">
-                  <img src={i.preview} alt="" title="点击预览" onClick={() => setPreviewSrc(i.preview)} className="h-16 w-16 cursor-zoom-in rounded object-cover" />
+                  <img src={i.preview} alt="" title="点击预览" onClick={() => openLightbox({ src: i.preview, onClose: () => textareaRef.current?.focus() })} className="h-16 w-16 cursor-zoom-in rounded object-cover" />
                   <button
                     type="button"
                     onClick={() => removeImage(i.path)}
@@ -237,12 +235,6 @@ export default function Composer({ draftKey, disabled, busy, top, footer, below,
         </div>
         {below && <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 px-1">{below}</div>}
       </div>
-      {previewSrc && (
-        <ImageLightbox
-          src={previewSrc}
-          onClose={() => { setPreviewSrc(null); textareaRef.current?.focus() }}
-        />
-      )}
     </div>
   )
 }

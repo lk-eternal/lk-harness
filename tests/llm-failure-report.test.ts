@@ -36,8 +36,13 @@ vi.mock("../electron/llm-config", () => ({
   llmApiKey: () => "sk-test",
   llmProviderId: () => "fake",
   resolveLlmModel: () => undefined,
+  isLlmResource: () => true,
 }))
-vi.mock("../electron/llm-model-catalog", () => ({ lookupModelThinkingLevels: () => undefined }))
+vi.mock("../electron/llm-model-catalog", () => ({
+  lookupModelThinkingLevels: () => undefined,
+  lookupCatalogModel: () => undefined,
+  lookupPiModel: () => null,
+}))
 vi.mock("../electron/pi-resume-store", () => ({
   forgetPiResumable: () => {},
   getPiStreamCardId: () => undefined,
