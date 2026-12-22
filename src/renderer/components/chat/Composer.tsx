@@ -174,7 +174,7 @@ export default function Composer({ draftKey, disabled, busy, top, footer, below,
             <div className="flex flex-wrap gap-2 px-3 pt-3">
               {images.map((i) => (
                 <div key={i.path} className="group relative">
-                  <img src={i.preview} alt="" title="点击预览" onClick={() => openLightbox({ src: i.preview, onClose: () => textareaRef.current?.focus() })} className="h-16 w-16 cursor-zoom-in rounded object-cover" />
+                  <img src={i.preview} alt="" title="点击预览" onClick={() => openLightbox({ src: i.preview, onClose: () => textareaRef.current?.focus() })} className="h-16 w-16 cursor-zoom-in rounded border border-line-strong object-cover" />
                   <button
                     type="button"
                     onClick={() => removeImage(i.path)}
