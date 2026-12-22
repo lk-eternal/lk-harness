@@ -217,8 +217,8 @@ describe("AssistantTurn 页脚", () => {
     }))
     expect(text(html)).toBe(`gpt-5.5 · 连续对话中 · 耗时 2m9s · ${formatMessageTime(DONE)}`)
     expect(html).toContain('<span class="text-success">连续对话中')
-    expect(html).toContain('aria-label="结束保活"')
-    expect(html).toContain('title="结束保活（点后这轮连续对话结束，下一条消息另开请求继续）"')
+    expect(html).toContain('aria-label="结束连续对话"')
+    expect(html).toContain('title="结束连续对话（下一条消息另开请求）"')
   })
 
   it("又被中断了：只显示已中断，不再写连续对话中", () => {

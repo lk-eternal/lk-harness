@@ -157,11 +157,11 @@ function FooterPart({ part, sessionKey }: { part: TurnFooterPart; sessionKey?: s
           {part.status === "standby" && sessionKey && (
             <button
               type="button"
-              title="结束保活（点后这轮连续对话结束，下一条消息另开请求继续）"
-              aria-label="结束保活"
+              title="结束连续对话（下一条消息另开请求）"
+              aria-label="结束连续对话"
               onClick={() => void window.electronAPI?.endStandby(sessionKey)}
-              className="mb-px ml-1 inline-flex h-[18px] w-[18px] items-center justify-center rounded-full border border-line text-fg-muted transition hover:bg-raised hover:text-fg-2"
-            ><Square size={8} fill="currentColor" /></button>
+              className="ml-1.5 inline-flex align-[-1px] text-fg-faint transition hover:text-fg-2"
+            ><Square size={10} fill="currentColor" /></button>
           )}
         </span>
       )

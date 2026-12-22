@@ -56,7 +56,7 @@ vi.mock("../electron/session-retention", () => ({
   rolloverSessionLedgerIfNeeded: mocks.rollover,
 }))
 
-import { interruptSdkWorkerTurn, isSdkWorkerActive, startSdkWorkerLoop, stopSdkWorker, updateSdkWorkerSingleRun } from "../electron/sdk-session-worker"
+import { endSdkStandby, interruptSdkWorkerTurn, isSdkWorkerActive, startSdkWorkerLoop, stopSdkWorker, updateSdkWorkerSingleRun } from "../electron/sdk-session-worker"
 
 afterAll(async () => { await stopLoopWaitServer() })
 
@@ -564,6 +564,41 @@ describe("回复页脚的「保活中」", () => {
     // 第二轮：先撤上一张卡的「保活中」，再给新一轮开卡
     expect(mocks.standbyOff.mock.invocationCallOrder[0]).toBeLessThan(mocks.openStream.mock.invocationCallOrder[0])
     await stopSdkWorker("s-loop-standby")
+  })
+
+  it("用户点结束：等待中当场撤标记，不等模型收尾；这一轮还开着时不生效也不撤", async () => {
+    firstMessage()
+    blockingPollScript([]) // 没消息就一直挂着
+    let goWait!: () => void
+    const waitGate = new Promise<void>((r) => { goWait = r })
+    let finishRun!: () => void
+    const runGate = new Promise<void>((r) => { finishRun = r })
+    mocks.executeSdkTurn.mockImplementationOnce(async (session: FakeSession, prompt: string) => {
+      await waitGate
+      session.loop!.hideCall("c1")
+      await curl(waitUrlOf(prompt))
+      await runGate // 模型收尾迟迟不结束
+      return { ok: true }
+    })
+    const session = fakeSession("s-user-end")
+
+    start(session)
+    await vi.waitFor(() => expect(mocks.executeSdkTurn).toHaveBeenCalledTimes(1))
+    expect(endSdkStandby("s-user-end")).toBe(false)
+    expect(mocks.standbyOff).not.toHaveBeenCalled()
+
+    goWait()
+    await vi.waitFor(() => expect(mocks.hostBlockingPoll).toHaveBeenCalledTimes(1))
+    expect(endSdkStandby("s-user-end")).toBe(true)
+    expect(mocks.standbyOff.mock.calls).toEqual([["s-user-end"]])
+
+    finishRun()
+    await stopSdkWorker("s-user-end")
+  })
+
+  it("用户点结束时会话已经不在等：返回 false，残留的标记也撤掉", () => {
+    expect(endSdkStandby("s-gone")).toBe(false)
+    expect(mocks.standbyOff.mock.calls).toEqual([["s-gone"]])
   })
 
   it("不是连续模式的 run：回合本来就是一轮一个 run，没有「保活中」，不通知", async () => {

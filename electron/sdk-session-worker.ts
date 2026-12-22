@@ -180,11 +180,14 @@ export async function interruptSdkWorkerTurn(
 }
 
 /** 用户点「结束保活」（应用内页脚钮、飞书卡钮）：让这个会话正在等的 loop run 以 end 收尾。
- *  没有 loop run（非连续模式、或已结束）返回 false；worker 不退出，下一条消息另开 run。 */
+ *  没有 loop run（非连续模式、或已结束）返回 false；worker 不退出，下一条消息另开 run。
+ *  结束生效就当场撤掉页脚标记，不等模型收尾；没有 loop run 时标记是残留的，也撤掉。
+ *  正有一轮开着时没生效，标记保留。 */
 export function endSdkStandby(sessionKey: string): boolean {
-  const w = findWorkerState(sessionKey)
-  if (!w?.loop) return false
-  return w.loop.endByUser()
+  const loop = findWorkerState(sessionKey)?.loop
+  const ended = loop?.endByUser() ?? false
+  if (ended || !loop) void postStandbyOff(sessionKey)
+  return ended
 }
 
 /** 当前全部 SDK worker 的会话键（设置变更时枚举在跑会话用） */
