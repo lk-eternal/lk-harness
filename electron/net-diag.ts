@@ -142,9 +142,10 @@ function watch(session: http2.ClientHttp2Session, host: string, ctx: Ctx): void 
         active--
         const dur = ctx.now() - t0
         const rst = stream.rstCode
-        const abnormal = (rst !== undefined && rst !== 0) || streamError !== undefined || stream.aborted
+        // aborted 单独出现不算异常：服务端正常结束时本端发送侧还开着就会带上它
+        const abnormal = (rst !== undefined && rst !== 0) || streamError !== undefined
         if (abnormal) abnormalStreams++
-        if (!abnormal && dur < ctx.minStreamLogMs) return
+        if (!abnormal && !stream.aborted && dur < ctx.minStreamLogMs) return
         ctx.log(
           abnormal ? "WARN" : "INFO",
           `[net] h2 #${id} 流 #${n} 关闭 ${path} 时长 ${secs(dur)}s rst=${codeName(rst)}${stream.aborted ? " aborted" : ""}`

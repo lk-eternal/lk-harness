@@ -104,6 +104,29 @@ describe("HTTP/2 连接诊断", () => {
     expect(lines.find((l) => l.message.includes("连接关闭"))?.message).toContain("GOAWAY")
   })
 
+  it("双向流由服务端正常结束（NO_ERROR + aborted）：只记 INFO，连接关闭也不算异常", async () => {
+    const { url } = await startServer((s) => s.on("stream", (stream) => {
+      stream.respond({ ":status": 200 })
+      stream.close(http2.constants.NGHTTP2_NO_ERROR)
+    }))
+    const lines: Line[] = []
+    install(lines)
+
+    const client = http2.connect(url)
+    const req = client.request({ ":path": "/run", ":method": "POST" }, { endStream: false })
+    req.on("error", () => undefined)
+    req.resume()
+    await new Promise<void>((r) => req.once("close", () => r()))
+    expect(req.aborted).toBe(true)
+    const gone = closed(client)
+    client.close()
+    await gone
+
+    expect(lines.find((l) => l.message.includes("/run"))?.message).toContain("rst=NO_ERROR(0) aborted")
+    expect(lines.find((l) => l.message.includes("连接关闭"))?.message).toContain("异常关闭 0 个")
+    expect(lines.some((l) => l.level === "WARN")).toBe(false)
+  })
+
   it("长流正常结束也记一行（超过阈值）；取消的流记 WARN", async () => {
     const { url } = await startServer((s) => s.on("stream", (stream, headers) => {
       stream.respond({ ":status": 200 })
