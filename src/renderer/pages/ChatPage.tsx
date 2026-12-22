@@ -736,7 +736,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
         }),
         remove: () => void (t.kind === "project" ? deleteProjectRow(t) : deleteSession(t)),
       },
-    ))
+    ), [e.currentTarget])
   }
 
   /** handle：置顶的行才有（SortableList 给的拖动手柄）；鼠标移到这一行上，手柄顶替行首的图标 */
@@ -755,7 +755,7 @@ export default function ChatPage({ active, onSwitchPage, onSettings }: Props) {
       <div
         key={t.sessionKey}
         onContextMenu={(e) => openRowMenu(e, t)}
-        className={`group/row relative ${t.archived ? "opacity-70 transition hover:opacity-100" : ""}`}
+        className={`group/row relative data-menu-target:-outline-offset-2 ${t.archived ? "opacity-70 transition hover:opacity-100" : ""}`}
       >
         <button
           type="button"

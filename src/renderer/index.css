@@ -124,6 +124,15 @@
   }
 }
 
+/* 右键菜单开着时标出它作用在哪一块。放在 base 层：元素自己的圆角、描边偏移类优先 */
+@layer base {
+  [data-menu-target] {
+    border-radius: 0.5rem;
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",

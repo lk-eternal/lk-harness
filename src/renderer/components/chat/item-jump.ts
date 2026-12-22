@@ -15,10 +15,15 @@ const FLASH_FRAMES: Keyframe[] = [
 export const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
 /**
- * 把记录滚到浮条下面并闪一下。
- * 闪的是带 data-user-flash 的块（用户消息的图片组和文字气泡：外层还包着下面的时间行，光圈不能把时间框进去）；
- * 没有这样的块就闪记录自己的第一个元素。
+ * 一条记录要在画面上标出来的那几块（定位闪烁、右键描边共用）：带 data-user-flash 的块
+ *（用户消息的图片组和文字气泡：外层还包着下面的时间行，不能把时间框进去）；没有这样的块就是记录自己的第一个元素。
  */
+export function itemBlocks(el: Element): Element[] {
+  const blocks = Array.from(el.querySelectorAll("[data-user-flash]"))
+  return blocks.length > 0 ? blocks : [el.firstElementChild ?? el]
+}
+
+/** 把记录滚到浮条下面并闪一下 */
 export function scrollToItem(scroll: HTMLElement, el: HTMLElement): void {
   const reduced = prefersReducedMotion()
   scroll.scrollTo({
@@ -26,7 +31,5 @@ export function scrollToItem(scroll: HTMLElement, el: HTMLElement): void {
     behavior: reduced ? "auto" : "smooth",
   })
   if (reduced) return
-  const blocks = Array.from(el.querySelectorAll("[data-user-flash]"))
-  const targets = blocks.length > 0 ? blocks : [el.firstElementChild ?? el]
-  targets.forEach((block) => block.animate(FLASH_FRAMES, { duration: FLASH_MS, easing: "ease-out" }))
+  itemBlocks(el).forEach((block) => block.animate(FLASH_FRAMES, { duration: FLASH_MS, easing: "ease-out" }))
 }

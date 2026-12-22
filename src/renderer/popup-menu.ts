@@ -30,9 +30,18 @@ export function pickedItem(items: ContextMenuItem[], id: string | null): Exclude
   return it && it !== "separator" && !it.disabled ? it : undefined
 }
 
-/** 在鼠标位置弹一个原生右键菜单（深浅色跟随应用主题）；点中哪项就执行哪项，点外面 / Esc 什么都不做 */
-export async function popupMenu(items: ContextMenuItem[]): Promise<void> {
+/**
+ * 在鼠标位置弹一个原生右键菜单（深浅色跟随应用主题）；点中哪项就执行哪项，点外面 / Esc 什么都不做。
+ * targets 是菜单作用的那几块：菜单开着时描边（样式见 index.css 的 data-menu-target），关掉就撤
+ */
+export async function popupMenu(items: ContextMenuItem[], targets: Element[]): Promise<void> {
   if (items.length === 0) return
-  const id = await window.electronAPI.popupMenu(toPopupEntries(items))
+  for (const el of targets) el.setAttribute("data-menu-target", "")
+  let id: string | null
+  try {
+    id = await window.electronAPI.popupMenu(toPopupEntries(items))
+  } finally {
+    for (const el of targets) el.removeAttribute("data-menu-target")
+  }
   pickedItem(items, id)?.onSelect?.()
 }

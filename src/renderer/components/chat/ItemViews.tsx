@@ -93,7 +93,7 @@ export function LocalImage({ path, className, compact = false }: { path: string;
     void popupMenu([
       { label: "复制图片", onSelect: () => run(window.electronAPI.appChatCopyImage(path), "复制失败") },
       { label: "另存为…", onSelect: () => run(window.electronAPI.appChatSaveImageAs(path), "保存失败") },
-    ])
+    ], [e.currentTarget])
   }
   if (failed) {
     const view = imageFailureView(error, path)

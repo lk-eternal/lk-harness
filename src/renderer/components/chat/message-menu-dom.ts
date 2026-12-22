@@ -20,13 +20,13 @@ export function httpLinkAt(el: Element): string | undefined {
   return /^https?:\/\//i.test(href) ? href : undefined
 }
 
-/** 右键点的位置属于哪条记录：最外层的 data-item-id（回合卡里引用的图片、文件也有，但它们属于外面那个回合） */
-export function entryItemId(el: Element): string | undefined {
+/** 右键点的位置属于哪条记录：最外层带 data-item-id 的元素（回合卡里引用的图片、文件也有，但它们属于外面那个回合） */
+export function entryElement(el: Element): Element | undefined {
   let found = el.closest("[data-item-id]")
   while (found?.parentElement) {
     const outer = found.parentElement.closest("[data-item-id]")
     if (!outer) break
     found = outer
   }
-  return found?.getAttribute("data-item-id") ?? undefined
+  return found ?? undefined
 }

@@ -7,10 +7,10 @@ import AssistantTurn from "./AssistantTurn"
 import { popupMenu } from "../../popup-menu"
 import ChatSearch from "./ChatSearch"
 import { FileCard, LocalImage, NoticePill, QuestionRecord, QuestionRecordBubble, UserBubble } from "./ItemViews"
-import { scrollToItem } from "./item-jump"
+import { itemBlocks, scrollToItem } from "./item-jump"
 import Markdown from "./Markdown"
 import { buildMessageMenu, itemCopyText } from "./message-menu"
-import { entryItemId, httpLinkAt, isEditableTarget, selectionAt } from "./message-menu-dom"
+import { entryElement, httpLinkAt, isEditableTarget, selectionAt } from "./message-menu-dom"
 import StickyUserMessage from "./StickyUserMessage"
 
 interface Props {
@@ -184,8 +184,8 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
   const openContextMenu = (e: MouseEvent<HTMLElement>) => {
     const target = e.target
     if (e.defaultPrevented || !(target instanceof Element) || isEditableTarget(target)) return
-    const id = entryItemId(target)
-    const item = id ? itemById.get(id) : undefined
+    const entry = entryElement(target)
+    const item = itemById.get(entry?.getAttribute("data-item-id") ?? "")
     const itemAction = item && itemActions ? itemActionOf(item) : undefined
     const menuItems = buildMessageMenu(
       { selection: selectionAt(target), linkUrl: httpLinkAt(target), messageText: item ? itemCopyText(item) : "", ...(itemAction ? { itemAction } : {}) },
@@ -199,7 +199,7 @@ export default function ChatItemList({ items, loading, hasMore, loadingEarlier, 
     )
     if (menuItems.length === 0) return
     e.preventDefault()
-    void popupMenu(menuItems)
+    void popupMenu(menuItems, entry ? itemBlocks(entry) : [])
   }
 
   return (
