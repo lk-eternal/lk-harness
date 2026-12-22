@@ -119,14 +119,14 @@ export function describeAgentFailure(input: DescribeFailureInput): string {
   const { kind, audience, retry, detail } = input
   if (audience !== "main") {
     return retry === "auto"
-      ? "⚠️ 这条消息暂时没能处理，系统会自动重试，请稍候。"
+      ? "⚠️ 这条消息暂时没能处理，系统会自动重试，请稍候..."
       : "⚠️ 这条消息暂时没能处理，请稍后重新发送。"
   }
   const copy = (input.engine === "antigravity" ? AGY_FAILURE_COPY[kind] : undefined) ?? FAILURE_COPY[kind]
   const summary = kind === "other" && detail?.trim() ? summarizeDetail(detail) : ""
   const cause = summary ? `${copy.cause}（${summary}）` : copy.cause
   const follow = retry === "auto"
-    ? "系统会自动重试，请稍候。"
+    ? "系统会自动重试，请稍候..."
     : "请稍后重新发送。"
   return `⚠️ ${cause}，这条消息没能处理。\n${copy.action}。\n${follow}`
 }

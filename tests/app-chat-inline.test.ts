@@ -164,7 +164,7 @@ describe("回合中发的文字：并进回合卡成为一段回复", () => {
   })
 
   it("独立文本返回记录 id，恢复后可按 id 删除（失败提示撤回用）", () => {
-    const id = chat.addText(SESSION, "系统会自动重试，请稍候。")
+    const id = chat.addText(SESSION, "系统会自动重试，请稍候...")
     expect(id).toBeTruthy()
     expect(chat.list(SESSION).some((i) => i.id === id)).toBe(true)
     events.length = 0

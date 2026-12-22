@@ -77,7 +77,7 @@ describe("reportAgentFailure：把失败告诉用户", () => {
     await reportAgentFailure(VISITOR_CHAT, { kind: "other", retry: "auto", detail: "internal detail", replyToMessageId: "om_9" })
 
     const { text } = sentBodies()[0]
-    expect(text).toBe("⚠️ 这条消息暂时没能处理，系统会自动重试，请稍候。")
+    expect(text).toBe("⚠️ 这条消息暂时没能处理，系统会自动重试，请稍候...")
   })
 
   it("应用内通道没有「别人」：按主用户处理", async () => {

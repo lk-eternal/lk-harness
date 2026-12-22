@@ -126,7 +126,7 @@ describe("describeAgentFailure：给用户看的话", () => {
       const lines = describeAgentFailure({ kind, audience: "main", retry: "auto" }).split("\n")
       expect(lines).toHaveLength(3)
       expect(lines[0]).toMatch(/^⚠️ .+这条消息没能处理。$/)
-      expect(lines[2]).toBe("系统会自动重试，请稍候。")
+      expect(lines[2]).toBe("系统会自动重试，请稍候...")
     }
   })
 
@@ -161,7 +161,7 @@ describe("describeAgentFailure：给用户看的话", () => {
   it("别人的会话：只给通用提示，不透出原因、设置路径和原始报错", () => {
     for (const kind of ["auth", "quota", "network", "region", "model", "other"] as const) {
       const auto = describeAgentFailure({ kind, audience: "others", retry: "auto", detail: "internal secret detail" })
-      expect(auto).toBe("⚠️ 这条消息暂时没能处理，系统会自动重试，请稍候。")
+      expect(auto).toBe("⚠️ 这条消息暂时没能处理，系统会自动重试，请稍候...")
       const resend = describeAgentFailure({ kind, audience: "others", retry: "resend", detail: "internal secret detail" })
       expect(resend).toBe("⚠️ 这条消息暂时没能处理，请稍后重新发送。")
     }
