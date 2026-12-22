@@ -77,7 +77,7 @@ describe("重置入口", () => {
   })
 
   it("daemon 的 session-closeout：关题只做记录收口不入队、强关飞书卡上开着的题、收尾轮次、撤保活标", () => {
-    const body = sliceFrom(daemonSrc, 'if (pathname === "/api/app-chat/session-closeout") {', 'if (pathname !== "/api/app-chat/send")')
+    const body = sliceFrom(daemonSrc, 'if (pathname === "/api/app-chat/session-closeout") {', "const rt = appChannelOfSession(sessionKey)")
     expect(body).toContain("appChat.closeUndeliveredQuestions(sessionKey")
     expect(body).toContain("appChat.clearLatestTodosOnReset(sessionKey)")
     expect(body).toContain("questionWaits.cancel(sessionKey)")
