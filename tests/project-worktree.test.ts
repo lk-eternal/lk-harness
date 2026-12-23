@@ -86,6 +86,46 @@ describe("project-worktree (independent checkout)", () => {
     expect(git(repo, ["branch", "--format=%(refname:short)"])).toBe("main")
   })
 
+  it.skipIf(process.platform !== "win32")("全局没开 core.longpaths 时，长路径文件也能克隆检出，且副本本地配置带上该项", async () => {
+    // 源仓库用 plumbing 造深层长路径文件：在源目录里直接写这个文件会先撞上限，克隆检出才是要验的那一步
+    const gitInput = (cwd: string, args: string[], input: string) => {
+      const r = spawnSync("git", args, { cwd, input, encoding: "utf-8", windowsHide: true })
+      if (r.status !== 0) throw new Error(r.stderr || r.stdout || "git failed")
+      return (r.stdout || "").trim()
+    }
+    const blob = gitInput(repo, ["hash-object", "-w", "--stdin"], "long\n")
+    const longRel = [...Array.from({ length: 9 }, () => "a".repeat(28)), "long-file-name.json"].join("/")
+    git(repo, ["update-index", "--add", "--cacheinfo", "100644", blob, longRel])
+    const tree = git(repo, ["write-tree"])
+    const commit = git(repo, ["commit-tree", tree, "-p", "HEAD", "-m", "long path"])
+    git(repo, ["update-ref", "refs/heads/main", commit])
+
+    // 模拟用户全局没开长路径：空的全局配置 + 无系统配置（写法同下面凭据那条用例）
+    const keys = ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"] as const
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]))
+    const emptyConfig = path.join(root, "empty-gitconfig")
+    fs.writeFileSync(emptyConfig, "")
+    process.env.GIT_CONFIG_NOSYSTEM = "1"
+    process.env.GIT_CONFIG_GLOBAL = emptyConfig
+    try {
+      const wt = path.join(wtRoot, "longpaths")
+      const r = await addProjectClone({
+        repoPath: repo,
+        worktreePath: wt,
+        baseBranch: "main",
+        checkout: { create: "feature/long" },
+      })
+      expect(r.ok, r.error).toBe(true)
+      expect(fs.existsSync(path.join(wt, ...longRel.split("/")))).toBe(true)
+      expect(git(wt, ["config", "--get", "core.longpaths"])).toBe("true")
+    } finally {
+      for (const k of keys) {
+        if (saved[k] === undefined) delete process.env[k]
+        else process.env[k] = saved[k]
+      }
+    }
+  }, 30_000)
+
   it("远程要登录凭据：直接失败说明原因，不会卡着等输入，也不留半成品目录", async () => {
     const server = http.createServer((_req, res) => {
       res.writeHead(401, { "WWW-Authenticate": 'Basic realm="x"' })

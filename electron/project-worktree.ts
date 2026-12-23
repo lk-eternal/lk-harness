@@ -52,7 +52,8 @@ function killTree(child: ReturnType<typeof spawn>): void {
  * 图形的凭据管理器（Windows 的 GCM 弹窗）不受这个影响，用户还能在弹窗里登录，超时兜底。
  */
 function runGit(cwd: string, args: string[], timeoutMs?: number, extraEnv?: Record<string, string>): Promise<GitResult> {
-  const withSafe = ["-c", "safe.directory=*", ...args]
+  // core.longpaths 临时带上：副本路径长度由应用定（项目名叠加仓库深层文件常超 Windows 的 260 字符），不能指望用户全局配置开了这项
+  const withSafe = ["-c", "safe.directory=*", "-c", "core.longpaths=true", ...args]
   return new Promise((resolve) => {
     const child = spawn("git", withSafe, { cwd, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...extraEnv } })
     let stdout = ""
@@ -215,10 +216,11 @@ export async function addProjectClone(input: CloneAddInput): Promise<WorktreeRes
 
   // 本地 clone 加速（硬链接）；源有 dubious ownership 时本地 clone 会失败，回退到 origin 远程
   const netEnv = remote || originUrl ? await sshBatchEnv(parent) : undefined
-  let clone = await runGit(parent, ["clone", repoPath, worktreePath], CLONE_TIMEOUT_MS, netEnv)
+  // clone 的 -c 会写进新仓库的本地配置（区别于 runGit 前缀那种只对本次命令生效的临时配置）：副本自带长路径开关，之后在副本里手动或被 AI 跑 git 也不再撞上限
+  let clone = await runGit(parent, ["clone", "-c", "core.longpaths=true", repoPath, worktreePath], CLONE_TIMEOUT_MS, netEnv)
   if (!clone.ok && !clone.timedOut && !remote && originUrl) {
     await removeDirRobust(worktreePath)
-    clone = await runGit(parent, ["clone", originUrl, worktreePath], CLONE_TIMEOUT_MS, netEnv)
+    clone = await runGit(parent, ["clone", "-c", "core.longpaths=true", originUrl, worktreePath], CLONE_TIMEOUT_MS, netEnv)
   }
   if (!clone.ok) {
     if (clone.timedOut) {
