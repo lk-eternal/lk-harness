@@ -11,6 +11,7 @@ import { createReplyNotifier, isViewingSession, type ReplyNotice } from "../src/
 import { getSessionRecord, initSessionOverridesStore } from "../src/shared/session-overrides-store"
 import { getProject, initProjectStore } from "../src/shared/project-store"
 import { projectIdFromSessionKey } from "../src/shared/project-types"
+import { revealMainWindow } from "./close-window"
 
 /** Windows 通知归属：要和安装包快捷方式的 AppUserModelID 一致（electron-builder.yml 的 appId），通知才算这个应用发的 */
 const APP_USER_MODEL_ID = "com.lk-harness.desktop"
@@ -50,9 +51,7 @@ function sessionName(sessionKey: string): string {
 function openSession(sessionKey: string): void {
   const win = mainWindow()
   if (!win) return
-  if (win.isMinimized()) win.restore()
-  win.show()
-  win.focus()
+  revealMainWindow(win, process.platform, app.dock)
   win.webContents.send("app-chat:open-session", sessionKey)
 }
 

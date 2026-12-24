@@ -82,7 +82,7 @@ declare global {
     httpProxy: string
     httpsProxy: string
     noProxy: string
-    closeWindowAction: "ask" | "minimize" | "quit"
+    closeWindowAction: "ask" | "minimize" | "trayOnly" | "quit"
     theme: "system" | "light" | "dark"
     autoUpgradePrompt?: boolean
     silentUpdate?: boolean

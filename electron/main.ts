@@ -73,6 +73,8 @@ import { consumeStayHiddenMarker } from "./update-restart-marker"
 import { devTaskbarDetails } from "./dev-taskbar"
 import { buildSavedBounds, resolveWindowPlacement } from "./window-bounds"
 import type { SavedDisplay, SavedWindowBounds, WindowPlacement } from "./window-bounds"
+import { hideMainWindowToTray, revealMainWindow } from "./close-window"
+import { closeHidesToTray } from "../src/shared/close-window"
 
 const profileArg = process.argv.find((a) => a.startsWith("--profile="))
 const profileName = profileArg?.split("=")[1] || ""
@@ -98,9 +100,9 @@ function installWindowCloseHandler(win: BrowserWindow): void {
 
     const pref = getConfig().closeWindowAction
 
-    if (pref === "minimize") {
+    if (closeHidesToTray(pref)) {
       e.preventDefault()
-      win.hide()
+      hideMainWindowToTray(win, pref, process.platform, app.dock)
       return
     }
 
@@ -241,7 +243,7 @@ function createWindow(): void {
   mainWindow.on("ready-to-show", () => {
     // 空闲自动重启安装之前窗口就收在托盘里：装完仍留在托盘，别在人不在电脑前时弹到最前面（记号读完即删，过期作废）
     if (consumeStayHiddenMarker(app.getPath("userData"))) return
-    mainWindow?.show()
+    revealMainWindow(mainWindow, process.platform, app.dock)
   })
 
   installWindowCloseHandler(mainWindow)
@@ -316,7 +318,7 @@ function registerIpcHandlers(): void {
         })
       }
       if (payload.action === "minimize") {
-        win.hide()
+        hideMainWindowToTray(win, "minimize", process.platform, app.dock)
         return
       }
       isQuitting = true
@@ -511,12 +513,7 @@ if (!gotSingleInstanceLock) {
       requestGracefulQuit()
       return
     }
-    const win = mainWindow
-    if (win) {
-      if (win.isMinimized()) win.restore()
-      win.show()
-      win.focus()
-    }
+    revealMainWindow(mainWindow, process.platform, app.dock)
   })
 }
 
@@ -591,7 +588,7 @@ app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     createWindow()
   } else {
-    mainWindow?.show()
+    revealMainWindow(mainWindow, process.platform, app.dock)
   }
 })
 

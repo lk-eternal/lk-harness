@@ -12,6 +12,7 @@ import { DEFAULT_GIT_PRINCIPLES, GIT_PRINCIPLES_MAX } from "../src/shared/projec
 import { resolveChannelDefaultModel, type ModelScenario } from "../src/shared/launch-model.js"
 import type { ScheduledTask } from "../src/shared/scheduled-task"
 import type { SavedWindowBounds } from "./window-bounds"
+import type { CloseWindowAction } from "../src/shared/close-window"
 
 export type { AgentResource, MessageChannel, ScheduledTask }
 
@@ -35,8 +36,8 @@ export interface AppConfig {
   httpProxy: string
   httpsProxy: string
   noProxy: string
-  /** 点关闭主窗口时：ask=弹窗选择；minimize=隐藏到托盘；quit=直接退出应用 */
-  closeWindowAction: "ask" | "minimize" | "quit"
+  /** 点关闭主窗口时：ask=弹窗选择；minimize=隐藏到托盘；trayOnly=隐藏到托盘并藏程序坞/任务栏；quit=直接退出应用 */
+  closeWindowAction: CloseWindowAction
   /** 启动时自动弹出升级提示；false=静默，用户仍可在「关于」手动检查更新 */
   autoUpgradePrompt: boolean
   /**
