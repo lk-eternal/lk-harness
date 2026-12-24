@@ -6,6 +6,7 @@ import {
   closeHidesToTray,
   isCloseWindowAction,
   trayOnlyCloseOption,
+  trayOnlyCloseSupported,
 } from "../src/shared/close-window"
 import {
   hideDockAndTaskbar,
@@ -64,7 +65,13 @@ describe("关闭主窗口选项", () => {
   it("设置文案按系统区分程序坞和任务栏", () => {
     expect(trayOnlyCloseOption("darwin").title).toBe("总是缩到托盘，并隐藏程序坞")
     expect(trayOnlyCloseOption("win32").title).toBe("总是缩到托盘，并隐藏任务栏")
-    expect(trayOnlyCloseOption("linux").title).toBe("总是缩到托盘，并隐藏任务栏")
+  })
+
+  it("只有 macOS / Windows 支持 trayOnly，其他平台不给出这个选项", () => {
+    expect(trayOnlyCloseSupported("darwin")).toBe(true)
+    expect(trayOnlyCloseSupported("win32")).toBe(true)
+    expect(trayOnlyCloseSupported("linux")).toBe(false)
+    expect(trayOnlyCloseSupported("")).toBe(false)
   })
 })
 
@@ -89,6 +96,16 @@ describe("程序坞 / 任务栏显隐", () => {
     showDockAndTaskbar("win32", dock, win)
     expect(win.setSkipTaskbar).toHaveBeenCalledWith(false)
     expect(dock.show).not.toHaveBeenCalled()
+  })
+
+  it("Linux：Electron 无藏图标能力，藏、露都不做事", () => {
+    const dock = fakeDock()
+    const win = fakeWindow()
+    hideDockAndTaskbar("linux", dock, win)
+    showDockAndTaskbar("linux", dock, win)
+    expect(dock.hide).not.toHaveBeenCalled()
+    expect(dock.show).not.toHaveBeenCalled()
+    expect(win.setSkipTaskbar).not.toHaveBeenCalled()
   })
 })
 
@@ -148,10 +165,45 @@ describe("关窗与重新打开", () => {
     expect(win.setSkipTaskbar).not.toHaveBeenCalled()
   })
 
+  it("Linux 上 trayOnly 只藏窗口，不藏图标、也不记标记", () => {
+    const dock = fakeDock()
+    const win = fakeWindow()
+    hideMainWindowToTray(win, "trayOnly", "linux", dock)
+    expect(win.hide).toHaveBeenCalledTimes(1)
+    expect(dock.hide).not.toHaveBeenCalled()
+    expect(win.setSkipTaskbar).not.toHaveBeenCalled()
+    expect(isDockOrTaskbarHidden()).toBe(false)
+  })
+
   it("窗口已销毁时不做事", () => {
     const win = fakeWindow({ isDestroyed: () => true })
     revealMainWindow(win, "darwin", fakeDock())
     expect(win.show).not.toHaveBeenCalled()
+  })
+
+  it("trayOnly 藏起后窗口被销毁：macOS 程序坞立即恢复、标记清掉", () => {
+    const dock = fakeDock()
+    const win = fakeWindow()
+    hideMainWindowToTray(win, "trayOnly", "darwin", dock)
+    expect(isDockOrTaskbarHidden()).toBe(true)
+    const destroyed = fakeWindow({ isDestroyed: () => true })
+    revealMainWindow(destroyed, "darwin", dock)
+    expect(dock.show).toHaveBeenCalledTimes(1)
+    expect(isDockOrTaskbarHidden()).toBe(false)
+    expect(destroyed.show).not.toHaveBeenCalled()
+  })
+
+  it("trayOnly 藏起后窗口被销毁（Windows）：标记清掉，新窗口不再被误切任务栏", () => {
+    const win = fakeWindow()
+    hideMainWindowToTray(win, "trayOnly", "win32", fakeDock())
+    expect(isDockOrTaskbarHidden()).toBe(true)
+    const destroyed = fakeWindow({ isDestroyed: () => true })
+    revealMainWindow(destroyed, "win32", fakeDock())
+    expect(isDockOrTaskbarHidden()).toBe(false)
+    const fresh = fakeWindow()
+    revealMainWindow(fresh, "win32", fakeDock())
+    expect(fresh.setSkipTaskbar).not.toHaveBeenCalled()
+    expect(fresh.show).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -174,5 +226,6 @@ describe("接线：设置项顺序和重新打开入口", () => {
     expect(main).toMatch(/revealMainWindow/)
     expect(tray).toMatch(/revealMainWindow/)
     expect(notify).toMatch(/revealMainWindow/)
+    expect(read("src/renderer/pages/Settings.tsx")).toMatch(/trayOnlyCloseSupported/)
   })
 })

@@ -12,7 +12,7 @@ import { DEFAULT_GIT_PRINCIPLES, GIT_PRINCIPLES_MAX } from "../src/shared/projec
 import { resolveChannelDefaultModel, type ModelScenario } from "../src/shared/launch-model.js"
 import type { ScheduledTask } from "../src/shared/scheduled-task"
 import type { SavedWindowBounds } from "./window-bounds"
-import type { CloseWindowAction } from "../src/shared/close-window"
+import { isCloseWindowAction, type CloseWindowAction } from "../src/shared/close-window"
 
 export type { AgentResource, MessageChannel, ScheduledTask }
 
@@ -397,6 +397,8 @@ export function getConfig(): AppConfig {
   if (configCache) return structuredClone(configCache)
   const failuresBefore = secretDecryptFailureCount
   const cfg = openConfigSecrets({ ...defaults, ...getStore().store })
+  // 关窗行为存了坏值（手改配置、旧备份导入）就兜底回每次询问，别落到没有定义的分支
+  if (!isCloseWindowAction(cfg.closeWindowAction)) cfg.closeWindowAction = "ask"
   const fav = dedupeFavoriteWorkspaces(cfg.favoriteWorkspaces)
   if (fav.length !== (cfg.favoriteWorkspaces?.length ?? 0)) {
     writeStore({ favoriteWorkspaces: fav })

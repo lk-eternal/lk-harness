@@ -10,9 +10,14 @@ export function closeHidesToTray(action: CloseWindowAction | string | undefined)
   return action === "minimize" || action === "trayOnly"
 }
 
-/** 关窗后除了藏窗口，还要藏程序坞（macOS）或任务栏（Windows / Linux） */
+/** 关窗后除了藏窗口，还要藏程序坞（macOS）或任务栏（Windows） */
 export function closeHidesDockOrTaskbar(action: CloseWindowAction | string | undefined): boolean {
   return action === "trayOnly"
+}
+
+/** 只有 macOS（app.dock）和 Windows（setSkipTaskbar）能藏图标；其他平台不给出这个选项，存量配置按普通 minimize 兜底 */
+export function trayOnlyCloseSupported(platform: string): boolean {
+  return platform === "darwin" || platform === "win32"
 }
 
 export function trayOnlyCloseOption(platform: string): { title: string; description: string } {

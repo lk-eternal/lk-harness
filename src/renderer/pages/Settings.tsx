@@ -37,7 +37,7 @@ import useInlineModal from "../components/useInlineModal"
 import ConfigMigratePanel from "../components/ConfigMigratePanel"
 import { REQUIRED_FEISHU_SCOPES, FEISHU_SCOPES_JSON, FEISHU_EVENT_SUBSCRIPTIONS } from "../constants"
 import { THEME_OPTIONS, type Theme } from "../theme-options"
-import { trayOnlyCloseOption, type CloseWindowAction } from "../../shared/close-window"
+import { trayOnlyCloseOption, trayOnlyCloseSupported, type CloseWindowAction } from "../../shared/close-window"
 import logoUrl from "../assets/logo.png"
 import { IDLE_RESTART_USER_IDLE_SEC, silentReadyMessage } from "../../shared/silent-update"
 
@@ -397,11 +397,14 @@ export default function Settings({ onBack, initialTab, onTabConsumed, onReenterW
                   {([
                     { v: "ask" as const, t: "每次询问", d: "弹窗选择最小化到托盘或退出应用" },
                     { v: "minimize" as const, t: "总是最小化到托盘", d: "直接隐藏窗口，不弹窗" },
-                    {
-                      v: "trayOnly" as const,
-                      t: trayOnlyCloseOption(window.electronAPI?.platform ?? "").title,
-                      d: trayOnlyCloseOption(window.electronAPI?.platform ?? "").description,
-                    },
+                    // 只有 macOS / Windows 能藏图标，其他平台不给出这个选项
+                    ...(trayOnlyCloseSupported(window.electronAPI?.platform ?? "")
+                      ? [{
+                          v: "trayOnly" as const,
+                          t: trayOnlyCloseOption(window.electronAPI?.platform ?? "").title,
+                          d: trayOnlyCloseOption(window.electronAPI?.platform ?? "").description,
+                        }]
+                      : []),
                     { v: "quit" as const, t: "总是退出应用", d: "关闭窗口并退出（含 Daemon、托盘）" },
                   ]).map((opt) => (
                     <label
