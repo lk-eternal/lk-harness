@@ -577,15 +577,15 @@ export class LarkSender {
       config: { update_multi: true, width_mode: "fill" },
       body: { horizontal_align: "left", elements },
     };
-    if (title && LarkSender.normalizeCardTitle(title).title) {
-      const banner = LarkSender.buildSessionBannerElements(title);
+    // 有小叉必有标题：无真实标题时左侧补固定横幅「会话」占位（与主私聊现有兜底同词，不泄露会话信息），小叉不再独占首行
+    const effectiveTitle = LarkSender.normalizeCardTitle(title).title ? title : showDismiss ? { title: "会话" } : undefined;
+    if (effectiveTitle) {
+      const banner = LarkSender.buildSessionBannerElements(effectiveTitle);
       if (showDismiss) {
         elements.unshift(LarkSender.dismissTopRowElement([banner[0]!]), { tag: "hr" });
       } else {
         elements.unshift(...banner);
       }
-    } else if (showDismiss) {
-      elements.unshift(LarkSender.dismissTopRowElement());
     }
     return card;
   }

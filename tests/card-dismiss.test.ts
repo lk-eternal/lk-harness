@@ -47,12 +47,17 @@ describe("卡片关闭", () => {
     expect(JSON.stringify(card)).not.toContain("✕ 关闭")
   })
 
-  it("没有标题时首行整行右对齐放小叉", () => {
+  it("没有标题但有小叉时左侧补「会话」横幅，小叉在同一行右边", () => {
     const card = LarkSender.buildCard("正文", undefined, [
       { label: "操作", value: { kind: "cmd", cmd: "/p" } },
     ], undefined, undefined, undefined, true)
-    expect(card.body.elements[0]).toMatchObject({ tag: "column_set", horizontal_align: "right" })
-    expect(dismissButtons(card)).toHaveLength(1)
+    const dismiss = dismissButtons(card)
+    expect(dismiss).toHaveLength(1)
+    const first = card.body.elements[0]
+    expect(first.tag).toBe("column_set")
+    expect(first.columns[0].elements[0].content).toContain("会话")
+    expect(first.columns[1].elements[0]).toBe(dismiss[0])
+    expect(card.body.elements[1]).toEqual({ tag: "hr" })
   })
 
   it("无 Agent 菜单的普通卡片不含关闭按钮", () => {
