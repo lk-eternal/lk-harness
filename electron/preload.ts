@@ -15,6 +15,7 @@ import type { TaskRunLog } from "../src/shared/task-run-log-rules"
 import type { CleanupPreviewResult, CleanupRunResult, ManagerListResult, ManagerOpResult } from "../src/shared/managed-sessions"
 import type { ChannelImpactClearResult, ChannelImpactPreviewResult, ChannelImpactStopResult } from "../src/shared/channel-model-impact"
 import type { MobileServerStatus } from "./mobile-server"
+import type { CloseWindowAction } from "../src/shared/close-window"
 
 export type { AgentResource, MessageChannel, ChannelStatusInfo, ScheduledTask, MobileServerStatus }
 
@@ -29,7 +30,7 @@ export interface AppConfig {
   httpProxy: string
   httpsProxy: string
   noProxy: string
-  closeWindowAction: "ask" | "minimize" | "quit"
+  closeWindowAction: CloseWindowAction
   theme: "system" | "light" | "dark"
   digitalIdentity: string
   // 旧字段（Setup 向导兼容）

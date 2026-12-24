@@ -63,6 +63,7 @@ import type {
   PreviewWebState as PreviewWebStateType,
   PreviewZipResult as PreviewZipResultType,
 } from "../shared/preview-types"
+import type { CloseWindowAction as CloseWindowActionType } from "../shared/close-window"
 
 declare global {
   type AgentResource = AgentResourceType
@@ -70,6 +71,7 @@ declare global {
   type ScheduledTask = ScheduledTaskType
   /** 注意：避免与 DOM 内置 MessageChannel 类型冲突，这里别名为 ChannelConfig */
   type ChannelConfig = MessageChannel
+  type CloseWindowAction = CloseWindowActionType
 
   interface AppConfig {
     agentResources: AgentResource[]
@@ -82,7 +84,7 @@ declare global {
     httpProxy: string
     httpsProxy: string
     noProxy: string
-    closeWindowAction: "ask" | "minimize" | "quit"
+    closeWindowAction: CloseWindowAction
     theme: "system" | "light" | "dark"
     autoUpgradePrompt?: boolean
     silentUpdate?: boolean
