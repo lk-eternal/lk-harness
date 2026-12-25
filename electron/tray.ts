@@ -1,6 +1,7 @@
 import { Tray, Menu, nativeImage, app, BrowserWindow } from "electron"
 import * as fs from "node:fs"
 import * as path from "node:path"
+import { revealMainWindow } from "./close-window"
 
 let tray: Tray | null = null
 
@@ -52,10 +53,7 @@ function getIcon(): Electron.NativeImage {
 function showMainWindow(): void {
   const windows = BrowserWindow.getAllWindows()
   if (windows.length > 0) {
-    const win = windows[0]
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
+    revealMainWindow(windows[0], process.platform, app.dock)
   }
 }
 
