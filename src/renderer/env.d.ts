@@ -249,7 +249,7 @@ declare global {
     setAutoStart(enabled: boolean): Promise<{ ok: boolean }>
     setTheme(theme: AppConfig["theme"]): Promise<{ ok: boolean }>
     applyWorkspaceSwitch(workspaceDir: string, stopOldSessions: boolean, notifyMain?: boolean): Promise<{ ok: boolean; error?: string }>
-    respondWindowClose(payload: { action: "minimize" | "quit" | "cancel"; remember: boolean }): Promise<void>
+    respondWindowClose(payload: { action: "minimize" | "trayOnly" | "quit" | "cancel"; remember: boolean }): Promise<void>
     selectDirectory(): Promise<string | null>
     getToolboxStatus(): Promise<{ larkCli: { installed: boolean; version?: string; loggedIn?: boolean; userName?: string }; meegle: { installed: boolean; version?: string }; nodeOk?: boolean; nodeVersion?: string }>
     installToolboxTool(key: "larkCli" | "meegle"): Promise<{ ok: boolean; error?: string }>
@@ -456,6 +456,7 @@ declare global {
     onWechatQrCode(cb: (dataUrl: string, channelId?: string) => void): () => void
     onBindResult(cb: (data: { ok: boolean; value: string; channelId?: string }) => void): () => void
     onWindowCloseConfirm(cb: () => void): () => void
+    onCloseWindowActionChange(cb: (action: CloseWindowAction) => void): () => void
     onAppModalRequest(cb: (payload: AppModalRequestPayload) => void): () => void
     respondAppModal(requestId: string, response: number): Promise<void>
     startTempConnection(appId: string, appSecret: string): Promise<{ ok: boolean; chatId?: string; error?: string }>

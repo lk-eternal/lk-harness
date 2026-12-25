@@ -243,7 +243,7 @@ function createWindow(): void {
   mainWindow.on("ready-to-show", () => {
     // 空闲自动重启安装之前窗口就收在托盘里：装完仍留在托盘，别在人不在电脑前时弹到最前面（记号读完即删，过期作废）
     if (consumeStayHiddenMarker(app.getPath("userData"))) return
-    revealMainWindow(mainWindow, process.platform, app.dock)
+    revealMainWindow(mainWindow, app.dock)
   })
 
   installWindowCloseHandler(mainWindow)
@@ -303,7 +303,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     "window:close-confirm-result",
-    (_, payload: { action: "minimize" | "quit" | "cancel"; remember: boolean }) => {
+    (_, payload: { action: "minimize" | "trayOnly" | "quit" | "cancel"; remember: boolean }) => {
       const win = mainWindow
       closeConfirmDialogOpen = false
       if (!win || win.isDestroyed()) {
@@ -314,11 +314,11 @@ function registerIpcHandlers(): void {
       }
       if (payload.remember) {
         saveConfig({
-          closeWindowAction: payload.action === "minimize" ? "minimize" : "quit",
+          closeWindowAction: payload.action,
         })
       }
-      if (payload.action === "minimize") {
-        hideMainWindowToTray(win, "minimize", process.platform, app.dock)
+      if (payload.action === "minimize" || payload.action === "trayOnly") {
+        hideMainWindowToTray(win, payload.action, process.platform, app.dock)
         return
       }
       isQuitting = true
@@ -513,7 +513,7 @@ if (!gotSingleInstanceLock) {
       requestGracefulQuit()
       return
     }
-    revealMainWindow(mainWindow, process.platform, app.dock)
+    revealMainWindow(mainWindow, app.dock)
   })
 }
 
@@ -588,7 +588,7 @@ app.on("activate", () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     createWindow()
   } else {
-    revealMainWindow(mainWindow, process.platform, app.dock)
+    revealMainWindow(mainWindow, app.dock)
   }
 })
 

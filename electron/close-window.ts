@@ -1,4 +1,4 @@
-import { closeHidesDockOrTaskbar, trayOnlyCloseSupported, type CloseWindowAction } from "../src/shared/close-window"
+import { closeHidesDock, trayOnlyCloseSupported, type CloseWindowAction } from "../src/shared/close-window"
 
 export type { CloseWindowAction }
 
@@ -7,15 +7,11 @@ export interface DockController {
   show(): unknown
 }
 
-export interface SkipTaskbarWindow {
-  setSkipTaskbar(skip: boolean): void
-}
-
-export interface HideableWindow extends SkipTaskbarWindow {
+export interface HideableWindow {
   hide(): void
 }
 
-export interface RevealableWindow extends SkipTaskbarWindow {
+export interface RevealableWindow {
   isDestroyed(): boolean
   isMinimized(): boolean
   restore(): void
@@ -23,41 +19,21 @@ export interface RevealableWindow extends SkipTaskbarWindow {
   focus(): void
 }
 
-/** 上次 trayOnly 关窗后，程序坞 / 任务栏是否还藏着。重新打开窗口时才恢复。 */
-let dockOrTaskbarHidden = false
+/** 上次 trayOnly 关窗后程序坞是否还藏着（仅 macOS 会置位）。重新打开窗口时恢复。 */
+let dockHidden = false
 
-export function isDockOrTaskbarHidden(): boolean {
-  return dockOrTaskbarHidden
+export function isDockHidden(): boolean {
+  return dockHidden
 }
 
-/** macOS 藏程序坞；Windows 让窗口不出现在任务栏；其他平台 Electron 无此能力，不做事 */
-export function hideDockAndTaskbar(
-  platform: NodeJS.Platform,
-  dock: DockController | undefined,
-  win: SkipTaskbarWindow,
-): void {
-  if (platform === "darwin") {
-    dock?.hide()
-    return
-  }
-  if (platform === "win32") {
-    win.setSkipTaskbar(true)
-  }
+/** macOS 藏程序坞图标；其他平台 trayOnly 不藏任何图标，调用方按普通最小化处理 */
+export function hideDock(dock: DockController | undefined): void {
+  dock?.hide()
 }
 
-/** 窗口重新出现时，程序坞 / 任务栏图标一起回来 */
-export function showDockAndTaskbar(
-  platform: NodeJS.Platform,
-  dock: DockController | undefined,
-  win: SkipTaskbarWindow,
-): void {
-  if (platform === "darwin") {
-    dock?.show()
-    return
-  }
-  if (platform === "win32") {
-    win.setSkipTaskbar(false)
-  }
+/** 窗口重新出现时，程序坞图标一起回来 */
+export function showDock(dock: DockController | undefined): void {
+  dock?.show()
 }
 
 export function hideMainWindowToTray(
@@ -67,30 +43,27 @@ export function hideMainWindowToTray(
   dock: DockController | undefined,
 ): void {
   win.hide()
-  if (closeHidesDockOrTaskbar(action) && trayOnlyCloseSupported(platform)) {
-    hideDockAndTaskbar(platform, dock, win)
-    dockOrTaskbarHidden = true
+  if (closeHidesDock(action) && trayOnlyCloseSupported(platform)) {
+    hideDock(dock)
+    dockHidden = true
   }
 }
 
 export function revealMainWindow(
   win: RevealableWindow | null | undefined,
-  platform: NodeJS.Platform,
   dock: DockController | undefined,
 ): void {
   if (!win || win.isDestroyed()) {
-    // 窗口没了也要恢复程序坞并清标记，别把图标永远藏着；Windows 已销毁窗口没有任务栏按钮可恢复，清标记即可
-    if (dockOrTaskbarHidden) {
-      if (platform === "darwin") {
-        dock?.show()
-      }
-      dockOrTaskbarHidden = false
+    // 窗口没了也要恢复程序坞并清标记，别把图标永远藏着
+    if (dockHidden) {
+      showDock(dock)
+      dockHidden = false
     }
     return
   }
-  if (dockOrTaskbarHidden) {
-    showDockAndTaskbar(platform, dock, win)
-    dockOrTaskbarHidden = false
+  if (dockHidden) {
+    showDock(dock)
+    dockHidden = false
   }
   if (win.isMinimized()) {
     win.restore()
