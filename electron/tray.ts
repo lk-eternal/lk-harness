@@ -53,7 +53,7 @@ function getIcon(): Electron.NativeImage {
 function showMainWindow(): void {
   const windows = BrowserWindow.getAllWindows()
   if (windows.length > 0) {
-    revealMainWindow(windows[0], process.platform, app.dock)
+    revealMainWindow(windows[0], app.dock)
   }
 }
 

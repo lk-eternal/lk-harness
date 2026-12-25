@@ -1,5 +1,5 @@
 import Store from "electron-store"
-import { safeStorage } from "electron"
+import { BrowserWindow, safeStorage } from "electron"
 import { randomBytes } from "node:crypto"
 import * as path from "node:path"
 import * as os from "node:os"
@@ -12,7 +12,7 @@ import { DEFAULT_GIT_PRINCIPLES, GIT_PRINCIPLES_MAX } from "../src/shared/projec
 import { resolveChannelDefaultModel, type ModelScenario } from "../src/shared/launch-model.js"
 import type { ScheduledTask } from "../src/shared/scheduled-task"
 import type { SavedWindowBounds } from "./window-bounds"
-import { isCloseWindowAction, type CloseWindowAction } from "../src/shared/close-window"
+import { isCloseWindowAction, trayOnlyCloseSupported, type CloseWindowAction } from "../src/shared/close-window"
 
 export type { AgentResource, MessageChannel, ScheduledTask }
 
@@ -36,7 +36,7 @@ export interface AppConfig {
   httpProxy: string
   httpsProxy: string
   noProxy: string
-  /** 点关闭主窗口时：ask=弹窗选择；minimize=隐藏到托盘；trayOnly=隐藏到托盘并藏程序坞/任务栏；quit=直接退出应用 */
+  /** 点关闭主窗口时：ask=弹窗选择；minimize=隐藏到托盘；trayOnly=隐藏到托盘并藏程序坞（仅 macOS 选项，其他平台读取时迁成 minimize）；quit=直接退出应用 */
   closeWindowAction: CloseWindowAction
   /** 启动时自动弹出升级提示；false=静默，用户仍可在「关于」手动检查更新 */
   autoUpgradePrompt: boolean
@@ -393,12 +393,18 @@ export function migrateSecretsToSafeStorage(): void {
   }))
 }
 
+/** 关窗行为归一化：存了坏值（手改配置、旧备份导入）兜底回每次询问；trayOnly 只在 macOS 给出选项，其他平台的存量值（含曾在 Windows 上选过的短暂版本）迁成普通最小化，行为本就一致 */
+function normalizeCloseWindowAction(value: unknown): CloseWindowAction {
+  if (!isCloseWindowAction(value)) return "ask"
+  if (value === "trayOnly" && !trayOnlyCloseSupported(process.platform)) return "minimize"
+  return value
+}
+
 export function getConfig(): AppConfig {
   if (configCache) return structuredClone(configCache)
   const failuresBefore = secretDecryptFailureCount
   const cfg = openConfigSecrets({ ...defaults, ...getStore().store })
-  // 关窗行为存了坏值（手改配置、旧备份导入）就兜底回每次询问，别落到没有定义的分支
-  if (!isCloseWindowAction(cfg.closeWindowAction)) cfg.closeWindowAction = "ask"
+  cfg.closeWindowAction = normalizeCloseWindowAction(cfg.closeWindowAction)
   const fav = dedupeFavoriteWorkspaces(cfg.favoriteWorkspaces)
   if (fav.length !== (cfg.favoriteWorkspaces?.length ?? 0)) {
     writeStore({ favoriteWorkspaces: fav })
@@ -451,6 +457,15 @@ export function saveConfig(partial: Partial<AppConfig>): void {
   }
   if (Object.keys(cleaned).length > 0) {
     writeStore(sealPartialSecrets(cleaned))
+  }
+  if (cleaned.closeWindowAction !== undefined) {
+    // 关窗行为可能从关窗弹窗、配置导入等设置页之外的地方写入，广播给渲染层让设置页实时同步，不必等页签切换重新读配置
+    const effective = normalizeCloseWindowAction(cleaned.closeWindowAction)
+    for (const win of BrowserWindow?.getAllWindows?.() ?? []) {
+      if (typeof win.isDestroyed !== "function" || !win.isDestroyed()) {
+        win.webContents.send("config:close-window-action", effective)
+      }
+    }
   }
 }
 

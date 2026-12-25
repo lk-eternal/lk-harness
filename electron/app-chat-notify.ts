@@ -51,7 +51,7 @@ function sessionName(sessionKey: string): string {
 function openSession(sessionKey: string): void {
   const win = mainWindow()
   if (!win) return
-  revealMainWindow(win, process.platform, app.dock)
+  revealMainWindow(win, app.dock)
   win.webContents.send("app-chat:open-session", sessionKey)
 }
 
