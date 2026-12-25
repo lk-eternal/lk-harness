@@ -36,7 +36,6 @@ class FakeWindow {
   restore() { this.calls.push("restore"); this.minimized = false }
   show() { this.calls.push("show"); this.visible = true }
   focus() { this.calls.push("focus"); this.focused = true }
-  setSkipTaskbar(skip: boolean) { this.calls.push(skip ? "skip-taskbar" : "show-taskbar") }
 }
 
 class FakeNotification {

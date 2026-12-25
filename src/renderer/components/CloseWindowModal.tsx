@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { ModalShell, modalBtnGhost, modalBtnPrimary, modalBtnDanger } from "./ModalShell"
+import { trayOnlyCloseSupported } from "../../shared/close-window"
 
 interface Props {
   open: boolean
@@ -11,7 +12,7 @@ export default function CloseWindowModal({ open, onClose }: Props) {
 
   if (!open) return null
 
-  const send = (action: "minimize" | "quit" | "cancel") => {
+  const send = (action: "minimize" | "trayOnly" | "quit" | "cancel") => {
     void window.electronAPI.respondWindowClose({ action, remember })
     setRemember(false)
     onClose()
@@ -38,6 +39,11 @@ export default function CloseWindowModal({ open, onClose }: Props) {
             <button type="button" className={`${modalBtnPrimary} whitespace-nowrap`} onClick={() => send("minimize")}>
               最小化到托盘
             </button>
+            {trayOnlyCloseSupported(window.electronAPI?.platform ?? "") && (
+              <button type="button" className={`${modalBtnGhost} whitespace-nowrap`} onClick={() => send("trayOnly")}>
+                缩到托盘并隐藏程序坞
+              </button>
+            )}
             <button type="button" className={`${modalBtnDanger} whitespace-nowrap`} onClick={() => send("quit")}>
               退出应用
             </button>

@@ -37,7 +37,7 @@ import useInlineModal from "../components/useInlineModal"
 import ConfigMigratePanel from "../components/ConfigMigratePanel"
 import { REQUIRED_FEISHU_SCOPES, FEISHU_SCOPES_JSON, FEISHU_EVENT_SUBSCRIPTIONS } from "../constants"
 import { THEME_OPTIONS, type Theme } from "../theme-options"
-import { trayOnlyCloseOption, trayOnlyCloseSupported, type CloseWindowAction } from "../../shared/close-window"
+import { trayOnlyCloseSupported, type CloseWindowAction } from "../../shared/close-window"
 import logoUrl from "../assets/logo.png"
 import { IDLE_RESTART_USER_IDLE_SEC, silentReadyMessage } from "../../shared/silent-update"
 
@@ -217,6 +217,9 @@ export default function Settings({ onBack, initialTab, onTabConsumed, onReenterW
     }
   }, [tab])
 
+  // 关窗弹窗选「不再提醒」或配置导入在设置页之外改了关窗行为时，主进程会广播过来同步单选状态
+  useEffect(() => window.electronAPI.onCloseWindowActionChange((action) => setCloseWindowAction(action)), [])
+
   const flashSaved = () => {
     setSaved(true)
     setTimeout(() => setSaved(false), 1500)
@@ -395,14 +398,14 @@ export default function Settings({ onBack, initialTab, onTabConsumed, onReenterW
                 <p className="text-xs text-fg-faint">点击窗口右上角关闭时的行为（可从系统托盘再次打开窗口）。</p>
                 <div className="space-y-2">
                   {([
-                    { v: "ask" as const, t: "每次询问", d: "弹窗选择最小化到托盘或退出应用" },
+                    { v: "ask" as const, t: "每次询问", d: trayOnlyCloseSupported(window.electronAPI?.platform ?? "") ? "弹窗选择最小化到托盘、隐藏程序坞或退出应用" : "弹窗选择最小化到托盘或退出应用" },
                     { v: "minimize" as const, t: "总是最小化到托盘", d: "直接隐藏窗口，不弹窗" },
-                    // 只有 macOS / Windows 能藏图标，其他平台不给出这个选项
+                    // 只有 macOS 藏程序坞有实际差别，其他平台不给出这个选项（Windows 隐藏窗口后任务栏按钮本来就没有）
                     ...(trayOnlyCloseSupported(window.electronAPI?.platform ?? "")
                       ? [{
                           v: "trayOnly" as const,
-                          t: trayOnlyCloseOption(window.electronAPI?.platform ?? "").title,
-                          d: trayOnlyCloseOption(window.electronAPI?.platform ?? "").description,
+                          t: "总是缩到托盘，并隐藏程序坞",
+                          d: "隐藏窗口和程序坞图标，只留菜单栏。从菜单栏打开后，程序坞图标会一起回来",
                         }]
                       : []),
                     { v: "quit" as const, t: "总是退出应用", d: "关闭窗口并退出（含 Daemon、托盘）" },

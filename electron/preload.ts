@@ -176,7 +176,7 @@ const api = {
   setTheme: (theme: AppConfig["theme"]): Promise<{ ok: boolean }> => ipcRenderer.invoke("app:set-theme", theme),
   applyWorkspaceSwitch: (workspaceDir: string, stopOldSessions: boolean, notifyMain?: boolean): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke("config:apply-workspace-switch", workspaceDir, stopOldSessions, notifyMain),
-  respondWindowClose: (payload: { action: "minimize" | "quit" | "cancel"; remember: boolean }): Promise<void> =>
+  respondWindowClose: (payload: { action: "minimize" | "trayOnly" | "quit" | "cancel"; remember: boolean }): Promise<void> =>
     ipcRenderer.invoke("window:close-confirm-result", payload),
   selectDirectory: (): Promise<string | null> => ipcRenderer.invoke("dialog:selectDirectory"),
   getToolboxStatus: (): Promise<{ larkCli: { installed: boolean; version?: string; loggedIn?: boolean; userName?: string }; meegle: { installed: boolean; version?: string } }> => ipcRenderer.invoke("toolbox:status"),
@@ -555,6 +555,12 @@ const api = {
     const handler = () => cb()
     ipcRenderer.on("window:close-confirm", handler)
     return () => ipcRenderer.removeListener("window:close-confirm", handler)
+  },
+  /** 关窗行为在设置页之外被改（关窗弹窗选不再提醒、配置导入）时通知设置页同步单选状态 */
+  onCloseWindowActionChange: (cb: (action: CloseWindowAction) => void) => {
+    const handler = (_: unknown, action: CloseWindowAction) => cb(action)
+    ipcRenderer.on("config:close-window-action", handler)
+    return () => ipcRenderer.removeListener("config:close-window-action", handler)
   },
   onAppModalRequest: (cb: (payload: AppModalRequestPayload) => void) => {
     const handler = (_: unknown, payload: AppModalRequestPayload) => cb(payload)
