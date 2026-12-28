@@ -180,7 +180,11 @@ async function createProjectCore(
     return { ok: false, error: `无法保存项目：${e instanceof Error ? e.message : String(e)}` }
   }
   // 这次用到的、还没记过的仓库记进常用仓库，下次建项直接勾选
-  addRepoProfilesIfMissing(plan.repos.map((r) => ({ path: r.repoPath, baseBranch: r.baseBranch })))
+  addRepoProfilesIfMissing(plan.repos.map((r) => ({
+    path: r.repoPath, baseBranch: r.baseBranch,
+    ...(r.testBranch ? { testBranch: r.testBranch } : {}),
+    ...(r.developBranch ? { developBranch: r.developBranch } : {}),
+  })))
   return { ok: true, project }
 }
 

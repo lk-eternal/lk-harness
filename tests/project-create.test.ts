@@ -549,6 +549,23 @@ describe("应用内建开发项目（接代码仓库）", () => {
     expect(create.listProjectRepoOptions().map((o) => o.name).sort()).toEqual(["fresh", "known"])
   })
 
+  it("建项直接带上测试 / 开发分支：没登记过的仓库也记进项目信息和常用仓库", async () => {
+    const { store, create } = await boot()
+    const config = await import("../electron/config-store")
+    const repo = makeRepo(repoParent, "br")
+    git(repo, ["branch", "test"])
+    git(repo, ["branch", "dev"])
+    const r = await create.createProjectFromApp(APP, {
+      name: "带分支", templateId: "develop",
+      repos: [{ repoPath: repo, baseBranch: "main", testBranch: "test", developBranch: "dev" }],
+      featureBranch: "feature/br",
+    })
+    expect(r.ok).toBe(true)
+    const p = store.getProject(r.projectId!)!
+    expect(repoRows(p).代码仓库).toBe(`${p.worktreePath}（工作分支 feature/br；基线分支 main；测试分支 test；开发分支 dev）`)
+    expect(config.getRepoProfiles().find((x) => x.path === repo)).toMatchObject({ baseBranch: "main", testBranch: "test", developBranch: "dev" })
+  })
+
   it("两个同名仓库（不同位置）：副本目录名自动加序号，互不覆盖，项目信息里也是同样的名字", async () => {
     const { store, create } = await boot()
     const a = makeRepo(path.join(repoParent, "a"), "foo")

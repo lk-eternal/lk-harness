@@ -58,7 +58,10 @@ export function parseGatewayCreateInput(raw: unknown): ProjectCreateInput {
   const repos = Array.isArray(o.repos)
     ? (o.repos as unknown[]).map((r) => {
         const x = (r && typeof r === "object" ? r : {}) as Record<string, unknown>
-        return { repoPath: str(x.repoPath) ?? "", baseBranch: str(x.baseBranch) ?? "" }
+        return {
+        repoPath: str(x.repoPath) ?? "", baseBranch: str(x.baseBranch) ?? "",
+        testBranch: str(x.testBranch), developBranch: str(x.developBranch),
+      }
       })
     : undefined
   return {
@@ -139,9 +142,13 @@ export function planProjectCreate(input: ProjectCreateInput, groups: ProjectNode
     if (!isRemoteRepoUrl(raw) && !path.isAbsolute(raw)) {
       return { ok: false, error: `本地仓库要写完整路径，或者填远程地址：${raw}` }
     }
+    const testBranch = String(r?.testBranch ?? "").trim()
+    const developBranch = String(r?.developBranch ?? "").trim()
     repos.push({
       repoPath: isRemoteRepoUrl(raw) ? raw : path.resolve(raw),
       baseBranch: String(r?.baseBranch ?? "").trim(),
+      ...(testBranch ? { testBranch } : {}),
+      ...(developBranch ? { developBranch } : {}),
     })
   }
   const problem = repoPicksProblem(repos)

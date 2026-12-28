@@ -312,7 +312,7 @@ describe("manage_project 的 templates / repos / create", () => {
     const { call, calls } = setup(() => ({ ok: true, result: CREATED }))
     const text = await call({
       action: "create", name: "Q4 调研", goal: "看清竞品", template_id: "research", fields: { 交付形式: "PPT" },
-      repos: [{ repo_path: "/r/shop", base_branch: "main" }], work_branch: "test", feature_branch: "feature/x",
+      repos: [{ repo_path: "/r/shop", base_branch: "main", test_branch: " test ", develop_branch: "dev" }], work_branch: "test", feature_branch: "feature/x",
       story_url: "https://t.example.com/1", related_docs: "见 wiki", folder: "/f",
       bindings: [{ channel_id: "ch_fs", mode: "inline" }, { channel_id: "ch_fs", mode: "bind", group_chat_id: " oc_aa2192cfececee92d57dccd0b59980fd " }],
     }, FEISHU_SK)
@@ -328,7 +328,8 @@ describe("manage_project 的 templates / repos / create", () => {
       ],
       input: {
         name: "Q4 调研", goal: "看清竞品", templateId: "research", fields: { 交付形式: "PPT" },
-        repos: [{ repoPath: "/r/shop", baseBranch: "main" }], workBranch: "test", featureBranch: "feature/x",
+        // 测试 / 开发分支顺带传上（去掉两端空白）；不给时为 undefined，不进项目
+        repos: [{ repoPath: "/r/shop", baseBranch: "main", testBranch: "test", developBranch: "dev" }], workBranch: "test", featureBranch: "feature/x",
         storyUrl: "https://t.example.com/1", relatedDocs: "见 wiki", folder: "/f",
       },
     })

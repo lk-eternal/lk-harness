@@ -126,6 +126,7 @@ describe("手册和真实代码对得上", () => {
   it("子参数真的存在：repo / template / settings 里手册点到的键", () => {
     const { shape } = manageProjectSchema()
     expect(keysOf(shape.repo)).toEqual(expect.arrayContaining(["repo_path", "base_branch", "test_branch", "develop_branch", "clone"]))
+    expect(keysOf(shape.repos)).toEqual(["repo_path", "base_branch", "test_branch", "develop_branch"])
     expect(keysOf(shape.template)).toEqual(expect.arrayContaining(["name", "description", "needs_repo", "work_branch", "fields", "actions"]))
     expect(keysOf(shape.settings)).toEqual(expect.arrayContaining([
       "worktree_root", "git_principles", "reset_git_principles", "gitlab_host", "gitlab_token", "flow_hub_url", "flow_hub_token", "flow_hub_author",

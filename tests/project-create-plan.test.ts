@@ -122,6 +122,23 @@ describe("planProjectCreate", () => {
       expect(r.group.id).toBe("develop")
     })
 
+    it("测试 / 开发分支：给了就去空白后带出，没给（或纯空白）就不带字段", () => {
+      const withBranches = planProjectCreate({
+        name: "改版", templateId: "develop",
+        repos: [{ repoPath: abs, baseBranch: "main", testBranch: " test ", developBranch: " dev " }],
+      }, groups())
+      expect(withBranches.ok).toBe(true)
+      if (!withBranches.ok) return
+      expect(withBranches.repos).toEqual([{ repoPath: abs, baseBranch: "main", testBranch: "test", developBranch: "dev" }])
+      const bare = planProjectCreate({
+        name: "改版", templateId: "develop",
+        repos: [{ repoPath: abs, baseBranch: "main", testBranch: "  ", developBranch: "" }],
+      }, groups())
+      expect(bare.ok).toBe(true)
+      if (!bare.ok) return
+      expect(bare.repos).toEqual([{ repoPath: abs, baseBranch: "main" }])
+    })
+
     it("工作分支：建项时的选择优先，其次模板默认，再其次新建分支；只有新建分支才收分支名", () => {
       const g = groups()
       const test = g.find((x) => x.id === "test")!

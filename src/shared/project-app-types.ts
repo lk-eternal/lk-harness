@@ -44,10 +44,12 @@ export function sortTemplatesForPicker<T extends Pick<ProjectTemplateInfo, "id">
 /** 一次最多接几个仓库 */
 export const PROJECT_REPOS_MAX = 6
 
-/** 建项时选的一个代码仓库：本地 git 根目录或远程地址，加上它的基线分支（新建分支从它切出；没配专门分支时的兜底） */
+/** 建项时选的一个代码仓库：本地 git 根目录或远程地址，加上它的基线分支（新建分支从它切出；没配专门分支时的兜底）。测试 / 开发分支可选：这次没给就用常用仓库登记里的（`prepareProjectWorkspace` 合并），都没有就没有 */
 export interface ProjectRepoInput {
   repoPath: string
   baseBranch: string
+  testBranch?: string
+  developBranch?: string
 }
 
 /** 记住的常用仓库（建过项目的仓库会自动记下），建项时直接勾选 */

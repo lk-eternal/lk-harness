@@ -252,7 +252,7 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
         { name: "repo", type: "object", description: "repo_save / repo_remove：{ repo_path, base_branch?, test_branch?, develop_branch?, clone? }。基线分支本地仓库不给会自动识别，远程必须给；clone 默认 true" },
         { name: "template", type: "object", description: "template_save：{ name, description?, needs_repo?, work_branch?, fields?[{label, placeholder?, required?, multiline?}], actions?[{id?, label, prompt?}] }。新建 name 必填；修改只给要改的项，fields / actions 给了就是完整新列表" },
         { name: "settings", type: "object", description: "settings_set：{ worktree_root?, git_principles?, reset_git_principles?, gitlab_host?, gitlab_token?, flow_hub_url?, flow_hub_token?, flow_hub_author? }，只给要改的项，空字符串表示清空 / 关闭 / 恢复默认" },
-        { name: "repos", type: "object[]", description: "create 可选：要接入的代码仓库，每项 { repo_path, base_branch }；只有接代码仓库的模板才有效" },
+        { name: "repos", type: "object[]", description: "create 可选：要接入的代码仓库，每项 { repo_path, base_branch, test_branch?, develop_branch? }（后两个可选，不给用常用仓库登记里的；只有接代码仓库的模板才有效）" },
         { name: "work_branch", type: "enum", enumValues: ["new", "base", "test", "develop"], description: "create 可选：克隆副本停在哪个分支；不给用模板默认" },
         { name: "feature_branch", type: "string", description: "create 可选：work_branch 为 new 时的分支名，不填自动生成" },
         { name: "story_url", type: "string", description: "create 可选：项目链接" },

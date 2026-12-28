@@ -241,6 +241,8 @@ export function registerAdminTools(mcpServer: McpServer, deps: AdminToolDeps = {
       repos: z.array(z.object({
         repo_path: z.string().describe("本地 git 仓库的根目录（绝对路径）或远程仓库地址"),
         base_branch: z.string().describe("基线分支，必填（常用仓库用 repos 里列出的那个）"),
+        test_branch: z.string().optional().describe("测试分支，可选（create 时顺带记进项目；不给就用常用仓库登记里的，用户没给就别猜、留空）"),
+        develop_branch: z.string().optional().describe("开发分支，可选（create 时顺带记进项目；不给就用常用仓库登记里的，用户没给就别猜、留空）"),
       })).optional().describe("要接入的代码仓库（create；只有接代码仓库的模板才有效，可以一个都不选）"),
       work_branch: z.enum(["new", "base", "test", "develop"]).optional().describe("克隆副本停在哪个分支（create；不给就用模板默认）：new=新建分支, base=基线分支, test=测试分支, develop=开发分支"),
       feature_branch: z.string().optional().describe("work_branch 是 new 时的分支名；不填自动生成"),
@@ -395,7 +397,10 @@ export function registerAdminTools(mcpServer: McpServer, deps: AdminToolDeps = {
           bindings: choices,
           input: {
             name, goal, templateId: template_id, fields,
-            repos: repos?.map((r) => ({ repoPath: r.repo_path, baseBranch: r.base_branch })),
+            repos: repos?.map((r) => ({
+              repoPath: r.repo_path, baseBranch: r.base_branch,
+              testBranch: r.test_branch?.trim() || undefined, developBranch: r.develop_branch?.trim() || undefined,
+            })),
             workBranch: work_branch, featureBranch: feature_branch,
             storyUrl: story_url, relatedDocs: related_docs, folder,
           },
