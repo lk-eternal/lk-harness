@@ -1,6 +1,7 @@
 import { ChevronLeft, FilePlus, FolderOpen, FolderPlus, FileText, Plus } from "lucide-react"
 import SkillTreeList from "../SkillTreeList"
 import ScrollActiveList from "../ScrollActiveList"
+import PanelNewRow from "../PanelNewRow"
 import type { SkillEntryKind } from "../skill-entry"
 import { rootDisplayName, skillSummary, withoutSkillMd, type SkillRootLike } from "./skills-nav"
 
@@ -116,9 +117,7 @@ export function SkillListColumn({ root, skills, activeSkill, creating, onSelect,
             </button>
           )
         })}
-        {creating && (
-          <div className={itemCls(true)} aria-current="true"><span className="text-xs font-medium">新 Skill</span><span className="text-[10px] text-fg-faint">正在创建…</span></div>
-        )}
+        {creating && (<PanelNewRow title="新 Skill" />)}
         {skills !== null && skills.length === 0 && !creating && (
           <p className="px-2.5 py-1.5 text-[11px] leading-snug text-fg-faint">这个目录里还没有 Skill。</p>
         )}

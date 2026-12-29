@@ -5,6 +5,7 @@ import { usePanelSave } from "./usePanelSave"
 import { useAutoSave } from "./useAutoSave"
 import { SaveStatus } from "./project/project-ui"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
+import PanelNewRow from "./PanelNewRow"
 import { useScrollActiveIntoView } from "./panel-scroll"
 
 const inputCls = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none transition focus:border-focus"
@@ -236,7 +237,7 @@ export default function McpPanel() {
     : undefined
 
   const listRef = useRef<HTMLDivElement>(null)
-  useScrollActiveIntoView(listRef, selectedKey, servers.length)
+  useScrollActiveIntoView(listRef, selectedKey, servers.length + (draft && isNew ? 1 : 0))
 
   return (
     <>
@@ -268,6 +269,7 @@ export default function McpPanel() {
                 </button>
               )
             })}
+            {isNew && draft && (<PanelNewRow title="新 MCP" />)}
           </div>
         </aside>
 

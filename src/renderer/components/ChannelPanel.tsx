@@ -14,6 +14,7 @@ import ChannelModelImpactDialog from "./ChannelModelImpactDialog"
 import ModelPicker from "./chat/ModelPicker"
 import { useModelFavorites } from "../hooks/useModelFavorites"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL_FLAT, PANEL_FOOTER } from "./panel-layout"
+import PanelNewRow from "./PanelNewRow"
 import { useScrollActiveIntoView } from "./panel-scroll"
 import { useOpenFirstOnce } from "./panel-default"
 import PanelAddMenu from "./PanelAddMenu"
@@ -193,7 +194,7 @@ export default function ChannelPanel() {
   }
 
   const listRef = useRef<HTMLDivElement>(null)
-  useScrollActiveIntoView(listRef, selectedId, channels.length)
+  useScrollActiveIntoView(listRef, selectedId, channels.length + (draft && isNewChannel ? 1 : 0))
   useOpenFirstOnce(channelsReady, channels, selectedId !== null || draft !== null, (c) => openDraft(c, false))
 
   return (
@@ -239,6 +240,16 @@ export default function ChannelPanel() {
                 </button>
               )
             })}
+            {isNewChannel && draft && (
+              <PanelNewRow
+                icon={draft.type === "feishu"
+                  ? <Bird size={14} className="shrink-0 text-accent" />
+                  : draft.type === "wechat"
+                    ? <MessageSquare size={14} className="shrink-0 text-success" />
+                    : <MonitorSmartphone size={14} className="shrink-0 text-fg-3" />}
+                title={draft.name.trim() || "新通道"}
+              />
+            )}
           </div>
         </aside>
 

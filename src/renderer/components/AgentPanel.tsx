@@ -4,6 +4,7 @@ import {
   KeyRound, Cloud, Globe, Sparkles,
 } from "lucide-react"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
+import PanelNewRow from "./PanelNewRow"
 import { useScrollActiveIntoView } from "./panel-scroll"
 import { useOpenFirstOnce } from "./panel-default"
 import PanelAddMenu from "./PanelAddMenu"
@@ -398,7 +399,7 @@ export default function AgentPanel() {
 
   const listActiveId = draft ? draft.id : selectedId
   const listRef = useRef<HTMLDivElement>(null)
-  useScrollActiveIntoView(listRef, listActiveId, resources.length)
+  useScrollActiveIntoView(listRef, listActiveId, resources.length + (draft && isNew ? 1 : 0))
   useOpenFirstOnce(resourcesReady, resources, selectedId !== null || draft !== null, (r) => openDraft(r, false))
 
   return (
@@ -452,6 +453,9 @@ export default function AgentPanel() {
                 </button>
               )
             })}
+            {isNew && draft && (
+              <PanelNewRow icon={resourceIcon(draft)} title={draft.name.trim() || "新 Agent"} />
+            )}
           </div>
         </aside>
 

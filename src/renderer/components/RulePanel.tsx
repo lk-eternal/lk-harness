@@ -6,6 +6,7 @@ import { usePanelSave } from "./usePanelSave"
 import { useAutoSave } from "./useAutoSave"
 import { SaveStatus } from "./project/project-ui"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
+import PanelNewRow from "./PanelNewRow"
 import { useScrollActiveIntoView } from "./panel-scroll"
 import { useOpenFirstOnce } from "./panel-default"
 import { channelScenes } from "../../shared/channel-access"
@@ -110,7 +111,7 @@ export default function RulePanel() {
   const scopeHint = (r: HarnessRule) => (channels.length ? describeRuleScope(r.scope, channels) : "")
 
   const listRef = useRef<HTMLDivElement>(null)
-  useScrollActiveIntoView(listRef, selectedId, rules.length)
+  useScrollActiveIntoView(listRef, selectedId, rules.length + (draft && isNew ? 1 : 0))
   useOpenFirstOnce(rulesReady, rules, selectedId !== null || draft !== null, (r) => openDraft({ id: r.id, name: r.id, content: r.content, enabled: r.enabled, scope: normalizeScope(r.scope) }, false))
 
   return (
@@ -133,6 +134,9 @@ export default function RulePanel() {
                 </div>
               </button>
             ))}
+            {isNew && draft && (
+              <PanelNewRow title={draft.name.trim() || "新规则"} />
+            )}
           </div>
         </aside>
         <div className={PANEL_MAIN} onBlur={autoSave.onBlur}>

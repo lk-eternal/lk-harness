@@ -6,6 +6,7 @@ import { usePanelSave } from "./usePanelSave"
 import { useAutoSave } from "./useAutoSave"
 import { SaveStatus } from "./project/project-ui"
 import { PANEL_ROOT, PANEL_ASIDE, PANEL_LIST, PANEL_ADD_BAR, PANEL_ADD_BTN, PANEL_MAIN, PANEL_SCROLL, PANEL_FOOTER } from "./panel-layout"
+import PanelNewRow from "./PanelNewRow"
 import { useScrollActiveIntoView } from "./panel-scroll"
 import { useOpenFirstOnce } from "./panel-default"
 import { applyTaskModel, prefillTaskModel, taskModelProblem, taskResourceMissing } from "./task-model"
@@ -260,7 +261,7 @@ export default function TaskPanel() {
   const orderedTasks = useMemo(() => sortTasksForList(tasks, taskRuns), [tasks, taskRuns])
 
   const listRef = useRef<HTMLDivElement>(null)
-  useScrollActiveIntoView(listRef, selectedId, tasks.length)
+  useScrollActiveIntoView(listRef, selectedId, tasks.length + (draft && isNew ? 1 : 0))
   useOpenFirstOnce(tasksReady, orderedTasks, selectedId !== null || draft !== null, (t) => openDraft(t, false))
 
   return (
@@ -292,6 +293,9 @@ export default function TaskPanel() {
                 </button>
               )
             })}
+            {isNew && draft && (
+              <PanelNewRow title={draft.name.trim() || "新任务"} subtitle={draft.cron.trim() ? `正在创建… · ${draft.cron.trim()}` : undefined} />
+            )}
           </div>
         </aside>
 
