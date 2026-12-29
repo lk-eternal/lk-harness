@@ -902,7 +902,8 @@ export class LarkSender {
         if (field.default) el.default_value = field.default
         formElements.push(el)
       } else {
-        formElements.push({ tag: "markdown", content: field.label })
+        // 下拉组件没有自带 label、飞书不会给它挂必填星号，标签行手拼红星；文本框带 label 由飞书原生挂星，不走这里
+        formElements.push({ tag: "markdown", content: field.required ? `${field.label}<font color='red'>*</font>` : field.label })
         formElements.push({
           tag: field.type === "select" ? "select_static" : "multi_select_static",
           name: field.key,

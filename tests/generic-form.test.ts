@@ -177,6 +177,10 @@ describe("建卡结构", () => {
     expect(findElements(card, "form")).toHaveLength(1)
     const names = [...findElements(card, "input"), ...findElements(card, "select_static"), ...findElements(card, "multi_select_static")].map((e) => e.name)
     expect(names).toEqual(["student_id", "order_no", "query_type", "tags"])
+    // 下拉标签行：必填的拼红星（飞书不给没自带 label 的下拉挂星），选填的不拼
+    const md = findElements(card, "markdown").map((e) => e.content)
+    expect(md).toContain("查询类型<font color='red'>*</font>")
+    expect(md).toContain("标签")
     const submitBtn = findElements(card, "button").find((b) => b.name === "submit")!
     expect(submitBtn.form_action_type).toBe("submit")
     expect(submitBtn.behaviors[0].value).toMatchObject({ kind: "generic_form", formId: "form_x", sk: SESSION })
