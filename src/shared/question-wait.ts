@@ -4,7 +4,7 @@
 //   · 超时：什么都不消费，题仍然有效，答案仍按原来的规矩（暂存、这一轮结束、题都选完）作为下一条消息交给 Agent
 //   · 用户打字：已选的答案连同被关掉的题汇总回给 Agent，新消息排在后面交给它
 //   · 叫停 / 结束：直接放弃等待
-//
+//   · 用户关卡：点掉卡片小叉就立即结算，只告知已关闭，不带别的指令
 // 本文件只管「等」：计时、恰好一次地结算、按会话找到等待的人。题存在哪（应用内记录 / 飞书卡片）、
 // 怎么判定答完了、怎么标记已交付，由各通道通过 WaitTarget 告诉它。
 
@@ -98,6 +98,8 @@ export type WaitOutcome =
   | { kind: "timeout" }
   /** 用户没点选、直接打字发了新消息：text 是已选的答案和被关掉的题（没有就不带） */
   | { kind: "typed"; text?: string }
+  /** 用户把卡关掉了：没有作答，text 是要转达的一句关闭说明（没有就用缺省句） */
+  | { kind: "dismissed"; text?: string }
   /** 这一轮结束 / 被叫停 / 调用方断开：等待作废 */
   | { kind: "cancelled" };
 
@@ -109,6 +111,8 @@ export type OwnerFilter = (owner: string | undefined) => boolean;
  * 才能保证答案恰好交付一次（要么走工具结果，要么走原来的消息，不会两边都送）。
  */
 export interface WaitTarget {
+  /** 可选标识：notifyDismissed 按它只结算对应那一批（同一会话同时等两张表时不误关另一张） */
+  tag?: string;
   /** 都答完了：把这批题标记为已交付并返回汇总文本；没答完什么都不动、返回 undefined */
   takeIfComplete(): string | undefined;
   /**
@@ -116,6 +120,11 @@ export interface WaitTarget {
    * 这个人管不了这批题（群里别人的题）、或这批题已经没有待处理的，返回 undefined，等待继续。
    */
   closeOnTyped(mayClose: OwnerFilter): { text?: string } | undefined;
+  /**
+   * 用户关卡：标记关掉并返回一句关闭说明。不支持这一路的目标不实现，等待继续。
+   * 这个人管不了这批题、或这批题已经没有待处理的，返回 undefined，等待继续。
+   */
+  closeOnDismiss?(mayClose: OwnerFilter): { text?: string } | undefined;
 }
 
 interface Waiter {
@@ -197,6 +206,15 @@ export class QuestionWaits {
     }
   }
 
+  /** 用户关掉卡片上的叉：等着的那一批（给了 tag 只结算 tag 对上的那批）按关闭结算 */
+  notifyDismissed(sessionKey: string, mayClose: OwnerFilter, tag?: string): void {
+    for (const waiter of [...(this.bySession.get(this.key(sessionKey)) ?? [])]) {
+      if (tag !== undefined && waiter.target.tag !== tag) continue;
+      const closed = waiter.target.closeOnDismiss?.(mayClose);
+      if (closed) waiter.settle({ kind: "dismissed", ...(closed.text ? { text: closed.text } : {}) });
+    }
+  }
+
   /** 这一轮结束了（正常收口、被叫停）：这个会话里所有等待作废 */
   cancel(sessionKey: string): void {
     for (const waiter of [...(this.bySession.get(this.key(sessionKey)) ?? [])]) waiter.settle({ kind: "cancelled" });
@@ -222,6 +240,8 @@ export function formatWaitOutcome(outcome: WaitOutcome, waitSeconds: number): st
         outcome.text ? `题目的情况：\n\n${outcome.text}\n\n没答的题已经关闭。` : "",
         "请根据现有信息尽快收尾、结束本轮，不要再追问这些题。",
       ].filter(Boolean).join("\n\n");
+    case "dismissed":
+      return outcome.text ?? "用户关闭了表单。";
     case "cancelled":
       return "等待已取消（本轮已经结束，或被用户叫停）。";
   }

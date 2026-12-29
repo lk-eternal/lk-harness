@@ -424,19 +424,19 @@ export class LarkSender {
     return text.includes("菜单已关闭");
   }
 
-  /** 关闭小叉：与页脚停止按钮同款（tiny 纯图标按钮），只放在卡片首行右侧，不进操作按钮行 */
-  static dismissButtonElement(): Record<string, unknown> {
+  /** 关闭小叉：与页脚停止按钮同款（tiny 纯图标按钮），只放在卡片首行右侧，不进操作按钮行。value 缺省只有 kind；有登记要认领的卡（如表单）带上自己的 id，回调才找得到登记 */
+  static dismissButtonElement(value?: Record<string, unknown>): Record<string, unknown> {
     return {
       tag: "button", type: "text", size: "tiny",
       icon: { tag: "standard_icon", token: "close_outlined", color: "grey" },
       hover_tips: { tag: "plain_text", content: "关闭" },
-      behaviors: [{ type: "callback", value: { kind: "dismiss" } }],
+      behaviors: [{ type: "callback", value: value ?? { kind: "dismiss" } }],
     };
   }
 
   /** 卡片首行：左列放原有内容（如会话横幅），右上角放关闭小叉；没有左列内容时整行右对齐 */
-  static dismissTopRowElement(leftElements?: Record<string, unknown>[]): Record<string, unknown> {
-    const buttonColumn = { tag: "column", width: "auto", vertical_align: "center", elements: [LarkSender.dismissButtonElement()] };
+  static dismissTopRowElement(leftElements?: Record<string, unknown>[], dismissValue?: Record<string, unknown>): Record<string, unknown> {
+    const buttonColumn = { tag: "column", width: "auto", vertical_align: "center", elements: [LarkSender.dismissButtonElement(dismissValue)] };
     if (!leftElements?.length) {
       return { tag: "column_set", horizontal_align: "right", flex_mode: "none", horizontal_spacing: "8px", columns: [buttonColumn] };
     }
@@ -928,10 +928,10 @@ export class LarkSender {
         value: { kind: "generic_form", formId, ...(sessionKey ? { sk: sessionKey } : {}) },
       }],
     })
-    // 标题用我们自己的会话横幅样式（灰字一行 + 细线），不用飞书的彩色 header；小叉与横幅同一行
+    // 标题用我们自己的会话横幅样式（灰字一行 + 细线），不用飞书的彩色 header；小叉与横幅同一行，回调带 formId 让点叉能认领登记
     const banner = LarkSender.buildSessionBannerElements(spec.title);
     const elements: any[] = [
-      LarkSender.dismissTopRowElement([banner[0]!]),
+      LarkSender.dismissTopRowElement([banner[0]!], { kind: "dismiss", formId }),
       { tag: "hr" },
       { tag: "form", name: "generic_form", elements: formElements },
     ];

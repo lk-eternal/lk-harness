@@ -172,6 +172,8 @@ describe("建卡结构", () => {
     expect(card.header).toBeUndefined()
     expect(JSON.stringify(card.body.elements[0])).toContain("表单查询")
     expect(JSON.stringify(card.body.elements[0])).toContain('"kind":"dismiss"')
+    // 小叉带 formId：点叉时靠它认领登记，不依赖发送回填的消息 ID
+    expect(JSON.stringify(card.body.elements[0])).toContain('"formId":"form_x"')
     expect(findElements(card, "form")).toHaveLength(1)
     const names = [...findElements(card, "input"), ...findElements(card, "select_static"), ...findElements(card, "multi_select_static")].map((e) => e.name)
     expect(names).toEqual(["student_id", "order_no", "query_type", "tags"])
@@ -260,5 +262,55 @@ describe("提交回调", () => {
     expect(again.toast).toMatchObject({ type: "info", content: "已提交，请稍候" })
     expect(entry.submittedText).toBe(GOOD_ANSWER)
     expect(queued()).toHaveLength(1)
+  })
+})
+
+describe("点小叉关闭", () => {
+  const dismiss = (entry: El, operatorOpenId: string = OWNER) =>
+    handleCardAction(rt, {
+      messageId: entry.messageId, chatId: "oc_gform_test", operatorOpenId,
+      value: { kind: "dismiss", formId: entry.formId },
+    } as any) as Promise<El>
+
+  it("Agent 正原地等：点叉立即按关闭结算等待，登记关掉，不入队", async () => {
+    const entry = seedForm()
+    const waiting = questionWaits.wait(SESSION, genericFormWaitTarget(entry), 60_000)
+    const r = await dismiss(entry)
+    expect(JSON.stringify(r.card)).toContain("菜单已关闭")
+    expect(await waiting).toEqual({ kind: "dismissed", text: "用户关闭了表单。" })
+    expect(entry.closed).toBe(true)
+    expect(queued()).toEqual([])
+  })
+
+  it("不是有权的人点叉：只提示，登记还开着、等待继续；改对人再关能结算", async () => {
+    const entry = seedForm()
+    const waiting = questionWaits.wait(SESSION, genericFormWaitTarget(entry), 60_000)
+    const r = await dismiss(entry, "ou_someone_else")
+    expect(r.toast).toMatchObject({ type: "warning", content: expect.stringContaining("请让他本人填写") })
+    expect(r.card).toBeUndefined()
+    expect(entry.closed).toBeUndefined()
+    expect(questionWaits.has(SESSION)).toBe(true)
+
+    const ok = await dismiss(entry)
+    expect(JSON.stringify(ok.card)).toContain("菜单已关闭")
+    expect(await waiting).toEqual({ kind: "dismissed", text: "用户关闭了表单。" })
+    expect(entry.closed).toBe(true)
+  })
+
+  it("没有人在等（wait_seconds=0）：点叉只关登记，后续提交按已过期处理", async () => {
+    const entry = seedForm({ round: undefined })
+    const r = await dismiss(entry)
+    expect(JSON.stringify(r.card)).toContain("菜单已关闭")
+    expect(entry.closed).toBe(true)
+
+    const late = await submit(entry, GOOD_VALUES)
+    expect(late.toast).toMatchObject({ type: "warning", content: expect.stringContaining("已过期") })
+    expect(queued()).toEqual([])
+  })
+
+  it("submitByAnyone 的表：任何人点叉都能关", async () => {
+    const entry = seedForm({ spec: { ...SPEC, submitByAnyone: true } })
+    await dismiss(entry, "ou_anyone")
+    expect(entry.closed).toBe(true)
   })
 })

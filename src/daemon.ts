@@ -3515,9 +3515,10 @@ function sealGenericFormCard(entry: GenericFormEntry): void {
     .catch((e: any) => log("WARN", `[GenericForm] 关闭卡面异常 form=${entry.formId}: ${e?.message ?? e}`));
 }
 
-/** 通用表单的阻塞等待目标：提交了就把提交文本当工具结果交回；被打字代替就关表 */
+/** 通用表单的阻塞等待目标：提交了就把提交文本当工具结果交回；被打字代替就关表；点叉关闭同样关表，只是结算口径不同 */
 function genericFormWaitTarget(entry: GenericFormEntry): WaitTarget {
   return {
+    tag: entry.formId,
     takeIfComplete: () => {
       if (entry.delivered || entry.closed || !entry.submittedText) return undefined;
       entry.delivered = true;
@@ -3531,6 +3532,14 @@ function genericFormWaitTarget(entry: GenericFormEntry): WaitTarget {
       scheduleGenericFormSave();
       sealGenericFormCard(entry);
       return {};
+    },
+    closeOnDismiss: (mayClose) => {
+      if (entry.delivered || entry.closed || entry.submittedText) return undefined;
+      if (!mayClose(entry.owner)) return undefined;
+      // 卡面由 dismiss 回调当场换成「菜单已关闭」，这里不再 patch 一次
+      entry.closed = true;
+      scheduleGenericFormSave();
+      return { text: "用户关闭了表单。" };
     },
   };
 }
@@ -4860,6 +4869,21 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
   }
 
   if (value?.kind === "dismiss") {
+    // 通用表单卡的小叉要认领登记：先结算可能在原地等这张表的调用，没人等时只关登记；
+    // 能不能关和能不能提交是同一套规则，无权的人点了只提示，卡留着给有权的人用
+    const formEntry = findGenericForm((value as { formId?: string }).formId, evt.messageId);
+    if (formEntry && !formEntry.submittedText && !formEntry.delivered && !formEntry.closed) {
+      const mayClose = (owner: string | undefined) => formEntry.spec.submitByAnyone || clickerMayAnswer(rt, evt, owner);
+      if (!mayClose(formEntry.owner)) {
+        return { toast: { type: "warning", content: GENERIC_FORM_NOT_YOURS_TOAST } };
+      }
+      if (formEntry.sessionKey) questionWaits.notifyDismissed(formEntry.sessionKey, mayClose, formEntry.formId);
+      if (!formEntry.closed) {
+        formEntry.closed = true;
+        scheduleGenericFormSave();
+      }
+      log("INFO", `[GenericForm] 表单已关闭 form=${formEntry.formId} title=${formEntry.spec.title} by=${evt.operatorOpenId ?? "-"}`);
+    }
     return { card: { type: "raw", data: LarkSender.buildDismissedCard() } };
   }
 

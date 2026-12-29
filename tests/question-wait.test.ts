@@ -226,6 +226,68 @@ describe("QuestionWaits 用户打字", () => {
   })
 })
 
+describe("QuestionWaits 用户关卡", () => {
+  /** 一批可关的等待：closeOnDismiss 记一次消费并返回关闭说明，tag 区分是哪一批 */
+  function closableBatch(tag: string, owner?: string, text?: string) {
+    let consumed = 0
+    const target: WaitTarget = {
+      tag,
+      takeIfComplete: () => undefined,
+      closeOnTyped: (mayClose: OwnerFilter) => (mayClose(owner) ? {} : undefined),
+      closeOnDismiss: (mayClose: OwnerFilter) => {
+        if (!mayClose(owner)) return undefined
+        consumed++
+        return text ? { text } : {}
+      },
+    }
+    return { target, consumed: () => consumed }
+  }
+
+  it("给了 tag：只结算 tag 对上的那一批，另一批继续等", async () => {
+    const waits = new QuestionWaits()
+    const first = closableBatch("form_1")
+    const second = closableBatch("form_2")
+    const done: string[] = []
+    void waits.wait(SESSION, first.target, 60_000).then((o) => done.push(`first:${o.kind}`))
+    void waits.wait(SESSION, second.target, 60_000).then((o) => done.push(`second:${o.kind}`))
+
+    waits.notifyDismissed(SESSION, anyone, "form_1")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).toEqual(["first:dismissed"])
+    expect(first.consumed()).toBe(1)
+    expect(second.consumed()).toBe(0)
+    expect(waits.has(SESSION)).toBe(true)
+  })
+
+  it("管不了这批的人关卡：不结算；归属人关：按 dismissed 结算，文案就是关闭那句", async () => {
+    const waits = new QuestionWaits()
+    const b = closableBatch("form_1", "ou_owner", "用户关闭了表单。")
+    let outcome: WaitOutcome | undefined
+    void waits.wait(SESSION, b.target, 60_000).then((o) => { outcome = o })
+
+    waits.notifyDismissed(SESSION, (owner) => owner === "ou_someone_else", "form_1")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(outcome).toBeUndefined()
+    expect(b.consumed()).toBe(0)
+
+    waits.notifyDismissed(SESSION, (owner) => owner === "ou_owner", "form_1")
+    await vi.advanceTimersByTimeAsync(0)
+    expect(outcome).toEqual({ kind: "dismissed", text: "用户关闭了表单。" })
+    expect(b.consumed()).toBe(1)
+  })
+
+  it("没给 tag：会话里能关的等待都按关闭结算", async () => {
+    const waits = new QuestionWaits()
+    const b = closableBatch("form_1")
+    let outcome: WaitOutcome | undefined
+    void waits.wait(SESSION, b.target, 60_000).then((o) => { outcome = o })
+
+    waits.notifyDismissed(SESSION, anyone)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(outcome).toEqual({ kind: "dismissed" })
+  })
+})
+
 describe("QuestionWaits 取消", () => {
   it("这一轮结束：会话里所有等待作废，什么都不消费", async () => {
     const waits = new QuestionWaits()
@@ -302,6 +364,11 @@ describe("formatWaitOutcome（写给 Agent 看的话）", () => {
     const t = formatWaitOutcome({ kind: "typed" }, 180)
     expect(t).toContain("新消息会在你结束本轮后交给你")
     expect(t).not.toContain("题目的情况")
+  })
+
+  it("关卡：只说用户关闭了表单，不带任何其他指令", () => {
+    expect(formatWaitOutcome({ kind: "dismissed", text: "用户关闭了表单。" }, 180)).toBe("用户关闭了表单。")
+    expect(formatWaitOutcome({ kind: "dismissed" }, 180)).toBe("用户关闭了表单。")
   })
 
   it("取消", () => {
