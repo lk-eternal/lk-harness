@@ -48,6 +48,18 @@ function resourceSubtitle(r: AgentResource): string {
   return builtinProviderLabel(r.providerId)
 }
 
+/** 详情页标题用供应商名；资源名称已在左侧列表和「名称」字段里出现，不重复 */
+function resourceProviderTitle(r: AgentResource): string {
+  if (r.type === "sdk") return "Cursor SDK"
+  if (r.type === "antigravity") {
+    if (r.authMode === "api-key") return "Google Antigravity · Gemini API Key"
+    if (r.authMode === "gcp") return "Google Antigravity · Google Cloud"
+    return "Google Antigravity"
+  }
+  if (r.type === "llm-custom") return "自定义网关"
+  return builtinProviderLabel(r.providerId)
+}
+
 function emptyResource(kind: AddKind, providerId?: string): AgentResource {
   if (kind === "sdk") {
     const n = 1
@@ -447,7 +459,7 @@ export default function AgentPanel() {
           {draft ? (
             <>
               <div className={PANEL_SCROLL}>
-                <h3 className="text-sm font-medium text-fg-soft">{draft.name || "新 Agent"}</h3>
+                <h3 className="text-sm font-medium text-fg-soft">{resourceProviderTitle(draft)}</h3>
                 {usedByCount > 0 && (
                   <p className="mt-1 text-xs text-accent">{usedByCount} 个通道使用中</p>
                 )}
@@ -576,10 +588,6 @@ export default function AgentPanel() {
 
                   {draft.type === "llm-builtin" && (
                     <>
-                      <div>
-                        <label className="mb-1 block text-xs text-fg-muted">供应商</label>
-                        <input type="text" readOnly value={builtinProviderLabel(draft.providerId)} className={inputCls + " text-fg-muted"} />
-                      </div>
                       <div>
                         <label className="mb-1 block text-xs text-fg-muted">API Key</label>
                         <div className="relative">
