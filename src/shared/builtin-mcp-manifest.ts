@@ -36,6 +36,7 @@ export function getBuiltinMcpManifest(): BuiltinMcpGroup[] {
         { name: "send_image", description: "发送本地图片到飞书/微信。" },
         { name: "send_file", description: "发送本地文件到飞书/微信。" },
         { name: "send_question", description: "向用户提问并给出选项按钮，支持单选 / 多选、一次问多道；发完默认原地等用户答完。" },
+        { name: "send_form", description: "发一张通用表单卡让用户一次填多项（飞书群聊/私聊）：字段表定类型、必填和选项，一次提交整表，答案直接回给调用方。" },
         { name: "withdraw_question", description: "撤回本轮自己发出、不再需要的题（按 send_question 返回的题号）。" },
         { name: "render_branch_diff", description: "生成分支对比单文件 HTML，返回本地绝对路径。" },
         { name: "set_session_title", description: "给应用内对话的新会话起标题（会话还没有标题时由提示词提醒调用，已有标题不覆盖）。" },

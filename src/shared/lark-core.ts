@@ -6,6 +6,7 @@ import { RepeatLogGate } from "./stream-card-failure.js";
 import type { ImageSize } from "./image-size.js";
 import type { TurnFooterPart, TurnFooterStatus } from "./turn-footer.js";
 import { formatFoldCounts, type FoldCounts } from "./turn-fold.js";
+import { displayGenericFormValues, type GenericFormSpec } from "./generic-form.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as os from "node:os";
@@ -879,6 +880,95 @@ export class LarkSender {
       },
       body: { horizontal_align: "left", elements },
     }
+  }
+
+  /**
+   * 通用表单卡（send_form）：按字段表一次渲染全部字段，一个提交按钮收回整表。
+   * 回调值只带 formId 和会话键；字段表和归属人以 daemon 的登记为准，不信回调里带回来的任何字段描述。
+   */
+  static buildGenericFormCard(spec: GenericFormSpec, formId: string, sessionKey?: string): any {
+    const formElements: any[] = []
+    for (const field of spec.fields) {
+      if (field.type === "text") {
+        const el: any = {
+          tag: "input",
+          name: field.key,
+          required: !!field.required,
+          label_position: "top",
+          width: "fill",
+          label: { tag: "plain_text", content: field.label },
+        }
+        if (field.placeholder) el.placeholder = { tag: "plain_text", content: field.placeholder }
+        if (field.default) el.default_value = field.default
+        formElements.push(el)
+      } else {
+        formElements.push({ tag: "markdown", content: field.label })
+        formElements.push({
+          tag: field.type === "select" ? "select_static" : "multi_select_static",
+          name: field.key,
+          required: !!field.required,
+          width: "fill",
+          ...(field.placeholder ? { placeholder: { tag: "plain_text", content: field.placeholder } } : {}),
+          options: (field.options ?? []).map((o) => ({
+            text: { tag: "plain_text", content: o.label },
+            value: o.value,
+          })),
+        })
+      }
+    }
+    formElements.push({
+      tag: "button",
+      name: "submit",
+      text: { tag: "plain_text", content: spec.submitLabel || "提交" },
+      type: "primary",
+      width: "fill",
+      form_action_type: "submit",
+      behaviors: [{
+        type: "callback",
+        value: { kind: "generic_form", formId, ...(sessionKey ? { sk: sessionKey } : {}) },
+      }],
+    })
+    const elements: any[] = [{ tag: "form", name: "generic_form", elements: formElements }]
+    elements.unshift(LarkSender.dismissTopRowElement());
+    return {
+      schema: "2.0",
+      config: { update_multi: true, width_mode: "fill" },
+      header: {
+        title: { tag: "plain_text", content: spec.title },
+        template: "orange",
+      },
+      body: { horizontal_align: "left", elements },
+    }
+  }
+
+  /** 通用表单提交后的卡面：逐项一行定格 + 已提交标记，不再可填 */
+  static buildGenericFormSubmittedCard(spec: GenericFormSpec, values: Record<string, string | string[]>): any {
+    const lines = displayGenericFormValues(spec, values).map(({ field, display }) => `- ${field.label}：${display}`)
+    return {
+      schema: "2.0",
+      config: { update_multi: true, width_mode: "fill" },
+      header: {
+        title: { tag: "plain_text", content: spec.title },
+        template: "green",
+      },
+      body: {
+        horizontal_align: "left",
+        elements: [
+          { tag: "markdown", content: [...lines, "", "✅ 已提交"].join("\n") },
+        ],
+      },
+    }
+  }
+
+  /** 发独立的通用表单卡；返回值约定同 sendCardWithButtons（null = 已回复成功但无 message_id，不得再直发） */
+  async sendGenericFormCard(
+    spec: GenericFormSpec,
+    formId: string,
+    sessionKey: string | undefined,
+    replyMessageId?: string,
+    chatId?: string,
+  ): Promise<string | null | undefined> {
+    return this.sendInteractiveCard(LarkSender.buildGenericFormCard(spec, formId, sessionKey), replyMessageId, chatId);
   }
 
   /** patch 任意卡片 JSON（单卡多视图导航用：原卡在 总览↔表单 间跳转） */

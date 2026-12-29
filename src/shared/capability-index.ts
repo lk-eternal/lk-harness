@@ -23,9 +23,12 @@ function group(title: string, body: string): string {
   return `## ${title}\n\n${body}`
 }
 
-/** 基础组：访客只有提问（发图片、发文件能把本机任意文件发出去，访客碰不得）；独立任务多一个交结果的工具 */
+/** 基础组：访客只有提问和表单（发图片、发文件能把本机任意文件发出去，访客碰不得）；独立任务多一个交结果的工具 */
 function baseGroup(endpoint: HarnessMcpEndpoint): string {
-  const lines = ["- send_question、withdraw_question：需要用户做选择时，发点选题；发出去又不需要了，撤回它。"]
+  const lines = [
+    "- send_question、withdraw_question：需要用户做选择时，发点选题；发出去又不需要了，撤回它。",
+    "- send_form：发一张通用表单卡让用户一次填多项（飞书群聊/私聊）；应用内对话暂不支持，会报错让你改用 send_question。",
+  ]
   if (endpoint !== "visitor") {
     lines.push(
       "- send_image、send_file：把本机图片、文件发给用户。",

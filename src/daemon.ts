@@ -37,6 +37,7 @@ import {
   questionWaitBudgetMs,
   type WaitTarget,
 } from "./shared/question-wait.js";
+import { GENERIC_FORM_MAX_FIELDS, GENERIC_FORM_MAX_OPTIONS, formatGenericFormAnswer, formatGenericFormTextFallback, normalizeGenericFormSpec, validateGenericFormValues, type GenericFormSpec } from "./shared/generic-form.js";
 import { CARD_OVER_SIZE_CODE, streamCardBackoffMs, tightenByteBudget } from "./shared/stream-card-failure.js";
 import { buildTurnFooter } from "./shared/turn-footer.js";
 import { findTurnFolds, type TurnSegmentKind } from "./shared/turn-fold.js";
@@ -125,7 +126,7 @@ import { getHostRpc } from "./shared/host-rpc.js";
 import { resolveMcpSendSessionKey } from "./shared/mcp-outbound-session-key.js";
 import { configDir, sessionStateDir, migrateDataLayout } from "./shared/data-paths.js";
 import { ensureSessionLayoutMigrated } from "./shared/session-layout-migrate.js";
-import { ensureGlobalCommandsDir, globalCardQuestionsPath, globalRoutingPath } from "./shared/session-entry-paths.js";
+import { ensureGlobalCommandsDir, globalCardQuestionsPath, globalGenericFormsPath, globalRoutingPath } from "./shared/session-entry-paths.js";
 import { initSessionModelStore, setSessionOverride } from "./shared/session-model-store.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -3414,6 +3415,126 @@ function rememberCardQuestion(messageId: string, entry: CardQuestionEntry): void
   scheduleCardQuestionSave();
 }
 
+// ── 通用表单卡（send_form）的登记：和题卡同一套收口 ──────────────────────────────
+// 一张表按 formId 存（回调值里带 formId），messageId 只是发送后回填的附带信息。
+// 落盘独立一个文件 generic-forms.json（内部全局目录），重启后未过期的表单还能接着交。
+
+interface GenericFormEntry {
+  formId: string
+  /** 发送成功后回填的卡片消息 ID；回复成功但没回 ID 时为缺省，首次回调时补上 */
+  messageId?: string
+  sessionKey?: string
+  chatKey?: string
+  /** 发起这一轮的发言人：默认只有他本人和管理员能提交（submitByAnyone 的表除外） */
+  owner?: string
+  /** 发表单时所在的那一轮；独立任务的表单没有轮次，提交即交 */
+  round?: string
+  spec: GenericFormSpec
+  createdAt: number
+  /** 已提交：给 Agent 的文本和按 key 存的机器值 */
+  submittedText?: string
+  submittedValues?: Record<string, string | string[]>
+  submittedBy?: string
+  /** 提交文本已经交出去了（原地等待的工具结果，或排进队列的消息），只许交一次 */
+  delivered?: boolean
+  /** 没等到提交就被打字代替而关闭 */
+  closed?: boolean
+}
+
+const genericForms = new Map<string, GenericFormEntry>();
+const GENERIC_FORM_MAX = 200;
+const GENERIC_FORM_EXPIRE_MS = 24 * 3600_000;
+
+function genericFormFilePath(): string {
+  if (!APP_DATA_DIR) return path.join(sessionStateDir("."), "generic-forms.json");
+  return globalGenericFormsPath(APP_DATA_DIR);
+}
+let genericFormSaveTimer: NodeJS.Timeout | null = null;
+
+function loadGenericForms(): void {
+  try {
+    const file = genericFormFilePath();
+    if (!APP_DATA_DIR || !fs.existsSync(file)) return;
+    const raw = JSON.parse(fs.readFileSync(file, "utf-8")) as Record<string, GenericFormEntry>;
+    const now = Date.now();
+    let n = 0;
+    for (const [formId, entry] of Object.entries(raw)) {
+      if (!entry?.spec?.title || !Array.isArray(entry.spec.fields) || entry.spec.fields.length === 0) continue;
+      if (entry.createdAt && now - entry.createdAt > GENERIC_FORM_EXPIRE_MS) continue;
+      genericForms.set(entry.formId || formId, entry);
+      n++;
+    }
+    if (n > 0) log("INFO", `[GenericForm] 未决表单卡已恢复: ${n}`);
+  } catch (e: any) {
+    log("WARN", `[GenericForm] 恢复失败: ${e?.message ?? e}`);
+  }
+}
+
+function scheduleGenericFormSave(): void {
+  if (!APP_DATA_DIR || genericFormSaveTimer) return;
+  genericFormSaveTimer = setTimeout(() => {
+    genericFormSaveTimer = null;
+    try {
+      const file = genericFormFilePath();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file + ".tmp", JSON.stringify(Object.fromEntries(genericForms)));
+      fs.renameSync(file + ".tmp", file);
+    } catch { /* ignore */ }
+  }, 500);
+  genericFormSaveTimer.unref?.();
+}
+
+function rememberGenericForm(entry: GenericFormEntry): void {
+  if (genericForms.size >= GENERIC_FORM_MAX) {
+    const oldest = genericForms.keys().next().value;
+    if (oldest) genericForms.delete(oldest);
+  }
+  genericForms.set(entry.formId, entry);
+  scheduleGenericFormSave();
+}
+
+/** 按 formId 找登记；回调没带 formId 时按卡片消息 ID 反查 */
+function findGenericForm(formId: string | undefined, messageId: string): GenericFormEntry | undefined {
+  if (formId && genericForms.has(formId)) return genericForms.get(formId);
+  if (!messageId) return undefined;
+  for (const entry of genericForms.values()) {
+    if (entry.messageId === messageId) return entry;
+  }
+  return undefined;
+}
+
+/** 把一张已关闭的表单卡定格（失败只记日志，不影响已结算的等待） */
+function sealGenericFormCard(entry: GenericFormEntry): void {
+  if (!entry.messageId) return;
+  const ch = entry.sessionKey
+    ? resolveChannel(entry.sessionKey, { allowDefault: false })
+    : entry.chatKey ? resolveChannel(entry.chatKey, { allowDefault: false }) : undefined;
+  if (!ch || ch.type !== "feishu" || !ch.rt.sender) return;
+  void ch.rt.sender.patchCard(entry.messageId, "⌛ 表单已关闭", entry.spec.title)
+    .then((ok) => { if (!ok) log("WARN", `[GenericForm] 关闭卡面更新失败 form=${entry.formId}`); })
+    .catch((e: any) => log("WARN", `[GenericForm] 关闭卡面异常 form=${entry.formId}: ${e?.message ?? e}`));
+}
+
+/** 通用表单的阻塞等待目标：提交了就把提交文本当工具结果交回；被打字代替就关表 */
+function genericFormWaitTarget(entry: GenericFormEntry): WaitTarget {
+  return {
+    takeIfComplete: () => {
+      if (entry.delivered || entry.closed || !entry.submittedText) return undefined;
+      entry.delivered = true;
+      scheduleGenericFormSave();
+      return entry.submittedText;
+    },
+    closeOnTyped: (mayClose) => {
+      if (entry.delivered || entry.closed || entry.submittedText) return undefined;
+      if (!mayClose(entry.owner)) return undefined;
+      entry.closed = true;
+      scheduleGenericFormSave();
+      sealGenericFormCard(entry);
+      return {};
+    },
+  };
+}
+
 function expireOpenCardQuestions(chatKey: string, note: string): void {
   if (!chatKey) return;
   const targets: { messageId: string; entry: CardQuestionEntry }[] = [];
@@ -3940,6 +4061,17 @@ function deliverReadyQuestionAnswers(sessionKey: string): void {
   for (const [messageId, entry] of [...cardQuestionMap]) {
     if (entry.isStreamCard && isSameSession(entry.sessionKey, sessionKey)) deliverCardAnswersIfReady(messageId, entry);
   }
+  // 通用表单：发表单那一轮已结束、表单已提交的，按同一规矩把提交文本交出去（只交一次）
+  for (const entry of [...genericForms.values()]) {
+    if (!entry.submittedText || entry.delivered || entry.closed) continue;
+    if (!entry.sessionKey || !isSameSession(entry.sessionKey, sessionKey)) continue;
+    entry.delivered = true;
+    scheduleGenericFormSave();
+    enqueueCardAnswers({
+      messageId: entry.messageId ?? "", sessionKey: entry.sessionKey, chatKey: entry.chatKey,
+      operatorOpenId: entry.submittedBy, summary: entry.submittedText,
+    });
+  }
 }
 
 /** 应用内对话的答案作为用户消息排进会话队列；anchorId 是其中一道题的 messageId，没有路由绑定时靠它回到原会话 */
@@ -4116,6 +4248,62 @@ function answerStandaloneQuestion(
   return {
     toast: { type: "success", content: answeredQuestionToast(opt, entry) },
     card: { type: "raw", data: LarkSender.buildCard(body, entry?.title, undefined, undefined, answeredQuestionFooter(opt, entry)) },
+  };
+}
+
+/** 通用表单提交的提示语（和题卡同一套口径） */
+const GENERIC_FORM_EXPIRED_TOAST = { toast: { type: "warning", content: "该表单已过期或已关闭，请直接发消息告知填写内容" } };
+const GENERIC_FORM_NOT_YOURS_TOAST = "这张表单是发给另一位成员填的，请让他本人填写";
+
+/**
+ * 通用表单卡「提交」的回调：按登记里的字段表校验整表，过了就定格卡面并交答案。
+ * 交法和独立题卡一致：正在原地等（send_form 的阻塞等待）就直接作工具结果；
+ * 没人等而发表单那一轮已经结束就立刻排队；那一轮还在跑就先留着，等轮末（deliverReadyQuestionAnswers）交。
+ */
+function handleGenericFormSubmit(
+  rt: ChannelRuntime,
+  evt: LarkCardActionEvent,
+  value: { formId?: string; sk?: string },
+): Record<string, unknown> {
+  const entry = findGenericForm(value.formId, evt.messageId);
+  if (!entry || entry.closed) return GENERIC_FORM_EXPIRED_TOAST;
+  if (entry.submittedText) return { toast: { type: "info", content: "已提交，请稍候" } };
+  if (!entry.spec.submitByAnyone && !clickerMayAnswer(rt, evt, entry.owner)) {
+    return { toast: { type: "warning", content: GENERIC_FORM_NOT_YOURS_TOAST } };
+  }
+  const checked = validateGenericFormValues(entry.spec, evt.formValue);
+  if (!checked.ok) return { toast: { type: "warning", content: checked.reason } };
+
+  entry.submittedText = formatGenericFormAnswer(entry.spec, checked.values);
+  entry.submittedValues = checked.values;
+  entry.submittedBy = evt.operatorOpenId;
+  if (evt.messageId && !entry.messageId) entry.messageId = evt.messageId;
+  scheduleGenericFormSave();
+  log("INFO", `[GenericForm] 表单已提交 form=${entry.formId} title=${entry.spec.title} session=${entry.sessionKey ?? "-"}`);
+  if (entry.sessionKey && evt.messageId) trackMessageSession(evt.messageId, entry.sessionKey);
+
+  // 有人在原地等这张表就当场交（takeIfComplete 会把 delivered 置位）；没人等就按轮次决定立刻排队还是等轮末
+  if (entry.sessionKey) questionWaits.notifyAnswered(entry.sessionKey);
+  let waitsForRound = false;
+  if (!entry.delivered) {
+    const roundEnded = !entry.round || (entry.sessionKey ? questionRounds.isEnded(entry.sessionKey, entry.round) : true);
+    if (roundEnded) {
+      entry.delivered = true;
+      scheduleGenericFormSave();
+      enqueueCardAnswers({
+        messageId: evt.messageId, sessionKey: entry.sessionKey, chatKey: entry.chatKey,
+        operatorOpenId: evt.operatorOpenId, summary: entry.submittedText,
+      });
+    } else {
+      waitsForRound = true;
+    }
+  }
+  return {
+    toast: {
+      type: "success",
+      content: waitsForRound ? `已提交${QUESTION_WAIT_TOAST_SUFFIX}` : "已提交，正在通知 Agent",
+    },
+    card: { type: "raw", data: LarkSender.buildGenericFormSubmittedCard(entry.spec, checked.values) },
   };
 }
 
@@ -4513,11 +4701,11 @@ async function handleStandalonePageAction(
 }
 
 // 测试入口：卡片回调是个有状态的状态机（提交 / 作答），要在测试里连同它读写的卡片状态一起驱动
-export { handleCardAction, agentStreamCards, standbyStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, clearStandbyStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, streamQuestionElementId, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients };
+export { handleCardAction, agentStreamCards, standbyStreamCards, cardQuestionMap, channels, activeSessionMap, updateAgentStreamCard, finishAgentStreamCard, clearStandbyStreamCard, expireOpenCardQuestionsForSession, sealActiveStreamCardOnDelivery, pushMessage, questionRounds, questionWaits, streamQuestionWaitTarget, deliverReadyQuestionAnswers, endQuestionRound, rememberStreamCardQuestion, withdrawStreamQuestions, streamQuestionElementId, collectFreshAndTrack, handleMessageRecalled, wireReplyTargetRecalled, sseClients, genericForms, genericFormWaitTarget, handleGenericFormSubmit };
 
 /** 卡片按钮点击回调；返回值作为 card.action.trigger 响应（toast + 更新卡片） */
 async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): Promise<unknown> {
-  const value = evt.value as { kind?: string; opt?: string; cmd?: string; sk?: string; approve?: string; dir?: string; blockId?: string; b?: string; n?: number; a?: string; i?: number } | undefined;
+  const value = evt.value as { kind?: string; opt?: string; cmd?: string; sk?: string; approve?: string; dir?: string; blockId?: string; b?: string; n?: number; a?: string; i?: number; formId?: string } | undefined;
   const chatKey = makeChatKey(rt.cfg.id, evt.chatId);
 
   const panelMatch = evt.elementId?.match(/^(?:think|tool)_(.+)$/);
@@ -4546,6 +4734,11 @@ async function handleCardAction(rt: ChannelRuntime, evt: LarkCardActionEvent): P
 
   // 题表单的「提交」：升级前发出的表单版旧卡，一次提问的几道题一起提交
   if (value?.kind === "question_form") return handleQuestionFormSubmit(rt, evt, value);
+
+  // 通用表单卡（send_form）的提交：字段表以登记为准，校验后答案回会话
+  if (value?.kind === "generic_form") {
+    return handleGenericFormSubmit(rt, evt, value as { formId?: string; sk?: string });
+  }
 
   // 以下三种是题表单之前的旧卡（升级前发出、还留在聊天里的）：每道题各自回调。
   // question：单选点一下即作答 / 输入框自由输入（含「手动输入」）；question_submit：多选题提交，答案取表单里的勾选
@@ -5314,7 +5507,7 @@ function resolveSendSessionKeyForMcp(): string | undefined {
   );
 }
 
-/** visitor：受限访客会话只给提问和撤回提问（媒体 / Diff 工具能读写本机任意路径） */
+/** visitor：受限访客会话只给提问、撤回提问和表单（媒体 / Diff 工具能读写本机任意路径） */
 export function registerAgentOutboundTools(s: McpServer, opts?: { taskResult?: boolean; visitor?: boolean }): void {
   if (opts?.taskResult === true) {
     s.tool(
@@ -5342,6 +5535,7 @@ export function registerAgentOutboundTools(s: McpServer, opts?: { taskResult?: b
 
   if (opts?.visitor !== true) registerMediaOutboundTools(s);
   registerQuestionOutboundTool(s);
+  registerFormOutboundTool(s);
   if (opts?.visitor !== true) registerDiffTools(s);
   if (opts?.visitor !== true) registerSessionTitleTool(s);
 }
@@ -5545,6 +5739,87 @@ function registerQuestionOutboundTool(s: McpServer): void {
   );
 }
 
+const SEND_FORM_DESCRIPTION = [
+  "发一张通用表单卡给用户一次填多项（飞书群聊/私聊）：先给字段表，再一次提交全部字段。适合要收集多个结构化参数的场景（如学号、订单号、查询类型一次收齐），字段多或要自由填写时用它；只需要选一个答案时用 send_question。",
+  "字段表：title 是卡片标题；fields 每项含 key（提交值里的键名，字母开头、整表唯一，起名用下游参数名）、label（给人看的标签）、type（text 文本 / select 单选 / multi_select 多选）。select 和 multi_select 必须给 options（{label, value} 或纯字符串数组，label=value）；required 的项没填不能提交；default 是没选/没填时的提交值（文本框会预填，单选多选在提交时补上）。一次最多 10 个字段。",
+  "默认只有本轮发言人本人和管理员能提交这张表（群里别人点了只会收到提示）；要在群里收集所有人的填写时传 submit_by_anyone=true。",
+  `发出后默认原地等用户提交（最多 wait_seconds 秒，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}，引擎单次调用超时会自动收紧）：提交后答案就是本次调用的返回（含逐项「标签：值」和一行按 key 的参数 JSON），你接着往下做。用户改打字回复，这张表关闭，打字内容下一轮交给你；到点没交仍然有效。wait_seconds=0 或独立定时任务不等待：提交后答案在本轮结束后作为一条消息交给你。应用内对话暂不支持表单卡（会直接报错让你改用 send_question）；微信无卡时降级为文本，用户打字回复。`,
+].join("\n");
+
+/** send_form 能不能原地等：飞书交互会话才等得了（独立定时任务没有回合，微信没有交互卡） */
+function resolveGenericFormWaitTarget(
+  routeKey: string,
+  invokerSessionKey: string | undefined,
+  messageId: string | undefined,
+  formId: string,
+): { sessionKey: string; target: WaitTarget } | { reason: string } {
+  const ch = resolveChannel(routeTargetKey(routeKey, messageId), { allowDefault: false });
+  if (ch.type === "error") return { reason: ch.message };
+  if (isIndependentTaskSend(routeKey, invokerSessionKey)) return { reason: "独立定时任务没有会话回合" };
+  if (ch.type !== "feishu") return { reason: "这个渠道没有交互卡片，用户直接回复文字" };
+  const entry = findGenericForm(formId, "");
+  if (!entry) return { reason: "这张表单不在登记里" };
+  return { sessionKey: entry.sessionKey || routeKey, target: genericFormWaitTarget(entry) };
+}
+
+function registerFormOutboundTool(s: McpServer): void {
+  s.tool(
+    "send_form",
+    SEND_FORM_DESCRIPTION,
+    {
+      title: z.string().min(1).describe("表单卡标题，如「表单查询」"),
+      fields: z.array(z.object({
+        key: z.string().describe("提交值里的键名：字母开头、只含字母数字下划线、整表唯一，建议用下游要用的参数名"),
+        label: z.string().describe("给填写人看的字段标签"),
+        type: z.enum(["text", "select", "multi_select"]).describe("text=文本框，select=单选下拉，multi_select=多选下拉"),
+        required: z.boolean().optional().describe("true=必填，没填不能提交"),
+        placeholder: z.string().optional().describe("输入框占位提示"),
+        default: z.string().optional().describe("默认值：文本框预填该值；单选/多选是没选时的提交值（须为 options 里的某个 value）"),
+        options: z.array(z.union([z.string(), z.object({ label: z.string(), value: z.string() })])).min(1).max(GENERIC_FORM_MAX_OPTIONS).optional().describe("select/multi_select 的选项，每项 {label, value} 或纯字符串（label=value）；最多 20 个"),
+      })).min(1).max(GENERIC_FORM_MAX_FIELDS).describe("字段表（最多 10 个字段），按填写顺序排列"),
+      submit_label: z.string().optional().describe("提交按钮文字，缺省「提交」"),
+      submit_by_anyone: z.boolean().optional().describe("true=任何人都能提交这张表；缺省只有本轮发言人本人和管理员能提交"),
+      wait_seconds: z.number().optional().describe(`发完后原地等用户提交的秒数，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}（引擎超时自动收紧）；0 = 不等，提交后答案在本轮结束后作为消息交给你`),
+      message_id: z.string().optional().describe("要回复的消息 ID（取自用户消息 <message> 标签的 id 属性）；传入后以回复模式发送"),
+    },
+    async ({ title, fields, submit_label, submit_by_anyone, wait_seconds, message_id }, extra) => {
+      try {
+        const routeKey = resolveSendSessionKeyForMcp();
+        if (!routeKey) return { content: [{ type: "text" as const, text: MCP_SEND_NO_ROUTE }] };
+        const normalized = normalizeGenericFormSpec({ title, fields, submit_label, submit_by_anyone });
+        if (!normalized.ok) return { content: [{ type: "text" as const, text: `[send_failed] ${normalized.error}` }] };
+
+        const invokerSessionKey = getMcpInvokerSessionKey();
+        const startedAt = Date.now();
+        const budgetMs = questionWaitBudgetMs(getMcpClientRequestTimeoutMs());
+        const r = await httpJson<{ ok: boolean; degraded?: boolean; form_id?: string; error?: string }>(localDaemonUrl("/api/send-form"), {
+          title, fields, submit_label, submit_by_anyone, message_id, session_key: routeKey, invoker_session_key: invokerSessionKey,
+        });
+        if (!r?.ok || !r.form_id) {
+          return { content: [{ type: "text" as const, text: `[send_failed] ${r?.error?.trim() || "表单发送失败"}` }] };
+        }
+        const sent = r.degraded ? "表单已以文本形式发送（该渠道无交互卡片）" : "表单已发送";
+        const seconds = clampWaitSeconds(wait_seconds, budgetMs);
+        if (seconds === 0) return { content: [{ type: "text" as const, text: sent }] };
+
+        const waitable = r.degraded
+          ? { reason: "这个渠道没有交互卡片，用户直接回复文字" }
+          : resolveGenericFormWaitTarget(routeKey, invokerSessionKey, message_id, r.form_id);
+        if ("reason" in waitable) return { content: [{ type: "text" as const, text: `${sent}。${formatNotWaitable(waitable.reason)}` }] };
+
+        const waitMs = Math.max(0, Math.min(seconds * 1000, budgetMs - (Date.now() - startedAt)));
+        log("INFO", `[send-form] 等待提交 session=${waitable.sessionKey} form=${r.form_id} 最长 ${Math.round(waitMs / 1000)}s`);
+        const outcome = await questionWaits.wait(waitable.sessionKey, waitable.target, waitMs, extra.signal);
+        log("INFO", `[send-form] 等待结束 session=${waitable.sessionKey} form=${r.form_id} 结果=${outcome.kind}`);
+        return { content: [{ type: "text" as const, text: `${sent}。\n\n${formatWaitOutcome(outcome, Math.round(waitMs / 1000))}` }] };
+      } catch (e: any) {
+        log("ERROR", `send_form 异常: ${e?.message ?? e}`);
+        return { content: [{ type: "text" as const, text: `[error] ${e?.message ?? "unknown error"}` }] };
+      }
+    },
+  );
+}
+
 /**
  * 单次请求连续对话里发回复：用户只看得到这个工具发出的内容（协议见 shared/loop-protocol）。
  * 走和其他出站正文同一条 /api/send-text：飞书并进当前回合卡，应用内并进回合卡当前位置，微信发一条文本。
@@ -5591,11 +5866,11 @@ function createInteractiveMcpServer(): McpServer {
 }
 
 /**
- * 访客会话（其他人，受限档）：只有 send_question / withdraw_question。
+ * 访客会话（其他人，受限档）：只有 send_question / withdraw_question / send_form。
  * send_image / send_file 接收本机任意绝对路径，访客一句话就能让 AI 把本机文件发给自己；render_branch_diff 会读本机仓库。
  */
 function createVisitorMcpServer(): McpServer {
-  const s = new McpServer({ name: "lk-harness-visitor", version: PKG_VERSION, description: "访客会话 – 仅点选提问" });
+  const s = new McpServer({ name: "lk-harness-visitor", version: PKG_VERSION, description: "访客会话 – 仅点选提问与表单" });
   registerAgentOutboundTools(s, { visitor: true });
   return s;
 }
@@ -5644,7 +5919,7 @@ function startHttpServer(): Promise<number> {
       try {
         if (pathname === "/mcp-task" || pathname === "/mcp-admin" || pathname === "/mcp-interactive" || pathname === "/mcp-visitor" || pathname === "/mcp-project" || pathname === "/mcp-schedule" || pathname === "/mcp-memory" || pathname === "/mcp-loop") {
           const isTask = pathname === "/mcp-task";
-          // 访客会话的内置端点只有提问和撤回提问、连续对话的端点只有发回复：和交互端点一样算「会话在用 MCP」
+          // 访客会话的内置端点只有提问、撤回提问和表单、连续对话的端点只有发回复：和交互端点一样算「会话在用 MCP」
           const isVisitor = pathname === "/mcp-visitor";
           const isLoop = pathname === "/mcp-loop";
           const isInteractive = pathname === "/mcp-interactive" || isVisitor || isLoop;
@@ -7128,6 +7403,79 @@ async function handleAdminApi(pathname: string, method: string, req: http.Incomi
     return true;
   }
 
+  if (method === "POST" && pathname === "/api/send-form") {
+    const body = JSON.parse(await readBody(req));
+    const { title, fields, submit_label, submit_by_anyone, message_id, session_key, invoker_session_key } = body as {
+      title?: unknown; fields?: unknown; submit_label?: unknown; submit_by_anyone?: unknown;
+      message_id?: string; session_key?: string; invoker_session_key?: string;
+    };
+    const normalized = normalizeGenericFormSpec({ title, fields, submit_label, submit_by_anyone });
+    if (!normalized.ok) { json(res, { ok: false, error: normalized.error }, 400); return true; }
+    if (rejectUnroutedSend(res, "send-form", session_key, message_id)) return true;
+
+    const ch = resolveChannel(routeTargetKey(session_key, message_id), { allowDefault: false });
+    if (ch.type === "error") { log("WARN", `[send-form] 通道解析失败: ${ch.message}`); json(res, { ok: false, error: ch.message }, 400); return true; }
+    if (ch.type === "app") {
+      json(res, { ok: false, error: "应用内对话这版暂不支持表单卡，请改用 send_question 向用户收集信息" }, 400);
+      return true;
+    }
+
+    const spec = normalized.spec;
+    if (ch.type === "wechat") {
+      // 微信无交互卡片：降级为文本字段清单，用户打字回复
+      const sent = await ch.rt.wechat!.sendText(ch.chatId, formatGenericFormTextFallback(spec));
+      json(res, { ok: sent, degraded: true });
+      return true;
+    }
+
+    const sender = ch.rt.sender!;
+    const formId = randomUUID();
+    const resolvedSessionKey = session_key || (message_id ? messageSessionMap.get(message_id) : undefined);
+    const independent = !!resolvedSessionKey && isIndependentTaskSend(resolvedSessionKey, invoker_session_key);
+    const entry: GenericFormEntry = {
+      formId,
+      sessionKey: resolvedSessionKey,
+      chatKey: ch.chatId ? makeChatKey(ch.rt.cfg.id, ch.chatId) : (resolvedSessionKey ? chatIdFromSessionKey(resolvedSessionKey) : undefined),
+      owner: resolvedSessionKey ? questionRounds.owner(resolvedSessionKey) : undefined,
+      round: resolvedSessionKey && !independent ? questionRounds.current(resolvedSessionKey) : undefined,
+      spec,
+      createdAt: Date.now(),
+    };
+    // 先登记再发卡：用户点得再快，回调进来时字段表已经在册
+    rememberGenericForm(entry);
+    const sendForm = (replyId?: string, chatId?: string) => sender.sendGenericFormCard(spec, formId, resolvedSessionKey, replyId, chatId);
+    let sentMsgId: string | null | undefined;
+    if (shouldReplyToMessage(ch, message_id)) {
+      sentMsgId = await sendForm(message_id);
+      if (sentMsgId === undefined) {
+        log("INFO", `[send-form] 回复退避: message_id=${message_id} → ${ch.chatId ? `chat_id=${ch.chatId}` : "无目标"}`);
+        if (ch.chatId) sentMsgId = await sendForm(undefined, ch.chatId);
+      }
+    } else {
+      if (!ch.chatId) {
+        genericForms.delete(formId);
+        scheduleGenericFormSave();
+        json(res, { ok: false, error: "无法解析发送目标 chatId" }, 400);
+        return true;
+      }
+      sentMsgId = await sendForm(undefined, ch.chatId);
+    }
+    if (sentMsgId === undefined) {
+      genericForms.delete(formId);
+      scheduleGenericFormSave();
+      json(res, { ok: false, error: "表单卡发送失败" }, 500);
+      return true;
+    }
+    if (typeof sentMsgId === "string" && sentMsgId) {
+      entry.messageId = sentMsgId;
+      scheduleGenericFormSave();
+      if (resolvedSessionKey) trackMessageSession(sentMsgId, resolvedSessionKey);
+    }
+    json(res, { ok: true, form_id: formId, message_id: typeof sentMsgId === "string" ? sentMsgId : undefined });
+    if (resolvedSessionKey) touchSessionLastReply(resolvedSessionKey);
+    return true;
+  }
+
   if (method === "POST" && pathname === "/api/withdraw-question") {
     const body = JSON.parse(await readBody(req));
     const { numbers, message_id, session_key, invoker_session_key } = body as { numbers: unknown; message_id?: string; session_key?: string; invoker_session_key?: string };
@@ -8369,6 +8717,7 @@ export async function daemonMain(): Promise<void> {
   loadRoutingMaps();
   seedMainUserOpenIdFromQueue();
   loadCardQuestions();
+  loadGenericForms();
   if (APP_DATA_DIR) {
     initProjectStore(APP_DATA_DIR);
     initSessionModelStore(APP_DATA_DIR);

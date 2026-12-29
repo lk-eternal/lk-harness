@@ -27,21 +27,21 @@ const groupNames = (key: string): string[] =>
   (getBuiltinMcpManifest().find((g) => g.key === key)?.tools ?? []).map((t) => t.name).sort()
 
 describe("builtin manifest 与代码注册一致（单一真相锁死）", () => {
-  it("interactive 端点：通用 6 工具，无 send_result、无 project_*", () => {
+  it("interactive 端点：通用 7 工具，无 send_result、无 project_*", () => {
     expect(namesOf(registerAgentOutboundTools as Register, { taskResult: false })).toEqual(
-      ["render_branch_diff", "send_file", "send_image", "send_question", "set_session_title", "withdraw_question"],
+      ["render_branch_diff", "send_file", "send_form", "send_image", "send_question", "set_session_title", "withdraw_question"],
     )
   })
 
-  it("visitor 端点（其他人的受限会话）：只有提问和撤回提问，没有任何能读写本机路径的工具", () => {
+  it("visitor 端点（其他人的受限会话）：只有提问、表单和撤回提问，没有任何能读写本机路径的工具", () => {
     const names = namesOf(registerAgentOutboundTools as Register, { visitor: true })
-    expect(names).toEqual(["send_question", "withdraw_question"])
+    expect(names).toEqual(["send_form", "send_question", "withdraw_question"])
     for (const n of ["send_image", "send_file", "render_branch_diff", "send_result", "set_session_title"]) expect(names).not.toContain(n)
   })
 
   it("task 端点：interactive 全集＋send_result，且不再有 send_text", () => {
     const names = namesOf(registerAgentOutboundTools as Register, { taskResult: true })
-    expect(names).toEqual(["render_branch_diff", "send_file", "send_image", "send_question", "send_result", "set_session_title", "withdraw_question"])
+    expect(names).toEqual(["render_branch_diff", "send_file", "send_form", "send_image", "send_question", "send_result", "set_session_title", "withdraw_question"])
     expect(names).not.toContain("send_text")
   })
 

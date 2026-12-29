@@ -43,6 +43,18 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
       ],
       notes: "每道题发出后返回题号（本轮内从 1 起），用 withdraw_question 撤回时要用。微信是纯文本选项，没有题号。原地等待时：答完 → 答案作为返回；用户直接打字 → 返回已选答案和被关掉的题，新消息下一轮交给 AI；到点没答完 → 返回「没有答完」，题仍然有效；要等本轮的题都选完、AI 结束本轮后，答案才作为一条消息交给它，答了一部分的不会先交。独立定时任务、微信没有原地等待，发完就返回。用户每道题还能点灰字「跳过」（回答显示为「[用户选择跳过，不想回答这道题]」，不要追问）或手动输入选项里没有的回答，所以不用自己加「其他」「跳过」选项，回答可能不在选项里。",
     },
+    send_form: {
+      summary: "发一张通用表单卡让用户一次填多项（仅飞书群聊/私聊有卡，应用内不支持，微信降级为文本）。适合一次收集多个结构化参数；只选一个答案时用 send_question。",
+      params: [
+        { name: "title", required: true, type: "string", description: "表单卡标题，如「表单查询」" },
+        { name: "fields", required: true, type: "{ key, label, type, required?, placeholder?, default?, options? }[]", description: "字段表（最多 10 个）：key 是提交值里的键名（字母开头、整表唯一）；type=text 文本框 / select 单选下拉 / multi_select 多选下拉；required=true 必填；options 给单选多选用，每项 {label, value} 或纯字符串" },
+        { name: "submit_label", type: "string", description: "提交按钮文字，缺省「提交」" },
+        { name: "submit_by_anyone", type: "boolean", description: "true=群里任何人能提交；缺省只有本轮发言人本人和管理员能提交" },
+        { name: "wait_seconds", type: "number", description: "发完默认原地等用户提交（默认 180、上限 240，引擎超时会自动收紧）：提交后答案（逐项标签：值 + 按 key 的参数 JSON）就是本次返回；0 = 不等，答案在本轮结束后作为消息交给你" },
+        { name: "message_id", type: "string", description: "回复模式可选" },
+      ],
+      notes: "填了必填项才能提交，提交值不在选项内会被拒。用户改用打字回复则表单关闭。独立定时任务没有原地等待，提交后答案作为消息投进任务会话。访客会话也挂了这个工具。",
+    },
     withdraw_question: {
       summary: "撤回本轮自己用 send_question 发出、不再需要的题。",
       params: [
