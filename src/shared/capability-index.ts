@@ -27,7 +27,7 @@ function group(title: string, body: string): string {
 function baseGroup(endpoint: HarnessMcpEndpoint): string {
   const lines = [
     "- send_question、withdraw_question：需要用户做选择时，发点选题；发出去又不需要了，撤回它。",
-    "- send_form：发一张通用表单卡让用户一次填多项（飞书群聊/私聊）；应用内对话暂不支持，会报错让你改用 send_question。",
+    "- send_form：发一张通用表单卡让用户一次填多项。",
   ]
   if (endpoint !== "visitor") {
     lines.push(
