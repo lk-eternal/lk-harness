@@ -49,9 +49,9 @@ export function setCursorSessionUsage(sessionKey: string, tokens: SessionTokenUs
  * 切换供应商没清干净（或主进程没重启上新代码）时记录里会留着别家的数，
  * 按存量判就会把旧供应商的用量当成现在的显示出来（切到 antigravity 还显示 cursor 的数）。
  */
-function currentResourceType(resourceId: string | undefined): string | undefined {
+function currentResource(resourceId: string | undefined): ReturnType<typeof getAgentResource> | undefined {
   try {
-    return getAgentResource(resourceId).type
+    return getAgentResource(resourceId)
   } catch {
     return undefined
   }
@@ -81,11 +81,13 @@ function refreshAgyQuotaIfStale(): Promise<void> {
 
 export async function getSessionUsageView(sessionKey: string): Promise<SessionUsageInfo | undefined> {
   let base: SessionUsageInfo | undefined
+  let resource: ReturnType<typeof getAgentResource> | undefined
   let resourceType: string | undefined
   try {
     const rec = getSessionRecord(sessionKey)
     base = rec?.usage
-    resourceType = currentResourceType(rec?.resourceId)
+    resource = currentResource(rec?.resourceId)
+    resourceType = resource?.type
   } catch {
     return undefined
   }
@@ -97,6 +99,9 @@ export async function getSessionUsageView(sessionKey: string): Promise<SessionUs
     : undefined
   if (expectedEngine && base?.engine !== expectedEngine) base = undefined
   if (resourceType !== "antigravity") return base
+  // 额度桶是座席登录账号的数：当前会话不是座席登录（api-key/gcp）就不显示，
+  // 别家的（login 资源拉进全局缓存的）桶也不能贴上来
+  if (planAgyAuth(resource ?? {}).mode !== "login") return undefined
   // 冷缓存没有旧值可返：等首次拉取完成（内部自带超时）；有旧缓存则照旧先返旧值、后台刷新
   if (!agyCache) await refreshAgyQuotaIfStale()
   else void refreshAgyQuotaIfStale()

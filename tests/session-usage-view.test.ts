@@ -49,6 +49,8 @@ describe("getSessionUsageView 按当前供应商判引擎", () => {
     h.resources = [
       { id: "res-sdk", type: "sdk", name: "Cursor" },
       { id: "res-agy", type: "antigravity", name: "Antigravity" },
+      { id: "res-agy-key", type: "antigravity", name: "Gemini", authMode: "api-key" },
+      { id: "res-agy-gcp", type: "antigravity", name: "GCP", authMode: "gcp" },
       { id: "res-llm", type: "llm-custom", name: "JY" },
     ]
     initSessionModelStore(h.userData)
@@ -79,6 +81,17 @@ describe("getSessionUsageView 按当前供应商判引擎", () => {
   it("没有用量记录 → undefined", async () => {
     patchSessionRecord("sk1", { resourceId: "res-sdk" })
     expect(await getSessionUsageView("sk1")).toBeUndefined()
+  })
+
+  it("缓存里已有座席额度时，api-key/gcp 会话不显示，login 会话照常显示", async () => {
+    h.agyOk = true
+    // 先由 login 会话把全局缓存拉出来（复现「别家资源把额度拉进缓存」）
+    patchSessionRecord("sk-login", { resourceId: "res-agy" })
+    expect((await getSessionUsageView("sk-login"))?.agyQuota?.[0]?.remainingPercent).toBeCloseTo(41)
+    patchSessionRecord("sk-key", { resourceId: "res-agy-key" })
+    expect(await getSessionUsageView("sk-key")).toBeUndefined()
+    patchSessionRecord("sk-gcp", { resourceId: "res-agy-gcp" })
+    expect(await getSessionUsageView("sk-gcp")).toBeUndefined()
   })
 
   it("antigravity 冷缓存首次读 → 等拉取完成返回额度，不用等下一轮轮询", async () => {
