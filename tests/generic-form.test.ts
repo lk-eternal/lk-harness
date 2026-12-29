@@ -168,6 +168,10 @@ describe("提交值校验和答案文本", () => {
 describe("建卡结构", () => {
   it("一整张表单：文本/单选/多选字段都在，提交按钮回调带 formId", () => {
     const card = LarkSender.buildGenericFormCard(SPEC, "form_x", SESSION)
+    // 标题走我们自己的横幅样式，不用飞书彩色 header；小叉与横幅同一行（首行是 column_set）
+    expect(card.header).toBeUndefined()
+    expect(JSON.stringify(card.body.elements[0])).toContain("表单查询")
+    expect(JSON.stringify(card.body.elements[0])).toContain('"kind":"dismiss"')
     expect(findElements(card, "form")).toHaveLength(1)
     const names = [...findElements(card, "input"), ...findElements(card, "select_static"), ...findElements(card, "multi_select_static")].map((e) => e.name)
     expect(names).toEqual(["student_id", "order_no", "query_type", "tags"])

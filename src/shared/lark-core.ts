@@ -928,32 +928,30 @@ export class LarkSender {
         value: { kind: "generic_form", formId, ...(sessionKey ? { sk: sessionKey } : {}) },
       }],
     })
-    const elements: any[] = [{ tag: "form", name: "generic_form", elements: formElements }]
-    elements.unshift(LarkSender.dismissTopRowElement());
+    // 标题用我们自己的会话横幅样式（灰字一行 + 细线），不用飞书的彩色 header；小叉与横幅同一行
+    const banner = LarkSender.buildSessionBannerElements(spec.title);
+    const elements: any[] = [
+      LarkSender.dismissTopRowElement([banner[0]!]),
+      { tag: "hr" },
+      { tag: "form", name: "generic_form", elements: formElements },
+    ];
     return {
       schema: "2.0",
       config: { update_multi: true, width_mode: "fill" },
-      header: {
-        title: { tag: "plain_text", content: spec.title },
-        template: "orange",
-      },
       body: { horizontal_align: "left", elements },
     }
   }
 
-  /** 通用表单提交后的卡面：逐项一行定格 + 已提交标记，不再可填 */
+  /** 通用表单提交后的卡面：和待填卡同一套横幅标题，逐项一行定格 + 已提交标记，不再可填 */
   static buildGenericFormSubmittedCard(spec: GenericFormSpec, values: Record<string, string | string[]>): any {
     const lines = displayGenericFormValues(spec, values).map(({ field, display }) => `- ${field.label}：${display}`)
     return {
       schema: "2.0",
       config: { update_multi: true, width_mode: "fill" },
-      header: {
-        title: { tag: "plain_text", content: spec.title },
-        template: "green",
-      },
       body: {
         horizontal_align: "left",
         elements: [
+          ...LarkSender.buildSessionBannerElements(spec.title),
           { tag: "markdown", content: [...lines, "", "✅ 已提交"].join("\n") },
         ],
       },
