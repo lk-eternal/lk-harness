@@ -900,6 +900,12 @@ export class LarkSender {
         }
         if (field.placeholder) el.placeholder = { tag: "plain_text", content: field.placeholder }
         if (field.default) el.default_value = field.default
+        if (field.multiline) {
+          el.input_type = "multiline_text"
+          el.rows = 3
+          el.auto_resize = true
+          el.max_rows = 8
+        }
         formElements.push(el)
       } else {
         // 下拉组件没有自带 label、飞书不会给它挂必填星号，标签行手拼红星；文本框带 label 由飞书原生挂星，不走这里

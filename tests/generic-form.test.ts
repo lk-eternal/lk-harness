@@ -119,6 +119,19 @@ describe("字段表归一", () => {
     }
   })
 
+  it("text 带 multiline 保留标记；非 text 带 multiline 报错", () => {
+    const r = normalizeGenericFormSpec({
+      title: "t",
+      fields: [{ key: "ids", label: "学号", type: "text", multiline: true }],
+    })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.spec.fields[0]).toMatchObject({ key: "ids", multiline: true })
+    expect(normalizeGenericFormSpec({
+      title: "t",
+      fields: [{ key: "a", label: "一", type: "select", multiline: true, options: ["x"] }],
+    })).toMatchObject({ ok: false, error: expect.stringContaining("multiline 只有 text") })
+  })
+
   it("key 不合法、重复、单选没有选项、default 不在选项里：逐个报错说清", () => {
     expect(normalizeGenericFormSpec({ title: "t", fields: [{ key: "1bad", label: "x", type: "text" }] }))
       .toMatchObject({ ok: false, error: expect.stringContaining("key 不合法") })
@@ -158,6 +171,20 @@ describe("提交值校验和答案文本", () => {
     expect(validateGenericFormValues(spec, {})).toEqual({ ok: true, values: { k: "all" } })
   })
 
+  it("多行文本值带换行原样保留在提交值和参数 JSON 里", () => {
+    const spec: GenericFormSpec = {
+      title: "t",
+      fields: [{ key: "ids", label: "学号", type: "text", multiline: true }],
+    }
+    const checked = validateGenericFormValues(spec, { ids: " 123\n456\n" })
+    expect(checked).toEqual({ ok: true, values: { ids: "123\n456" } })
+    if (checked.ok) {
+      const answer = formatGenericFormAnswer(spec, checked.values)
+      expect(answer).toContain("学号：123\n456")
+      expect(answer).toContain('"ids":"123\\n456"')
+    }
+  })
+
   it("答案文本：逐项给人看（选项显 label、多选按选项表顺序），末尾带按 key 的参数 JSON", () => {
     const checked = validateGenericFormValues(SPEC, GOOD_VALUES)
     expect(checked.ok).toBe(true)
@@ -184,6 +211,20 @@ describe("建卡结构", () => {
     const submitBtn = findElements(card, "button").find((b) => b.name === "submit")!
     expect(submitBtn.form_action_type).toBe("submit")
     expect(submitBtn.behaviors[0].value).toMatchObject({ kind: "generic_form", formId: "form_x", sk: SESSION })
+  })
+
+  it("multiline 文本字段渲染多行输入框，普通文本不设多行属性", () => {
+    const card = LarkSender.buildGenericFormCard({
+      title: "t",
+      fields: [
+        { key: "a", label: "甲", type: "text", multiline: true },
+        { key: "b", label: "乙", type: "text" },
+      ],
+    }, "form_m")
+    const inputs = findElements(card, "input")
+    expect(inputs.map((e) => e.name)).toEqual(["a", "b"])
+    expect(inputs[0]).toMatchObject({ input_type: "multiline_text", rows: 3, auto_resize: true, max_rows: 8 })
+    expect(inputs[1].input_type).toBeUndefined()
   })
 })
 

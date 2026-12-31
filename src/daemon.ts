@@ -5766,7 +5766,7 @@ function registerQuestionOutboundTool(s: McpServer): void {
 
 const SEND_FORM_DESCRIPTION = [
   "发一张通用表单卡给用户一次填多项（飞书群聊/私聊）：先给字段表，再一次提交全部字段。适合要收集多个结构化参数的场景（如学号、订单号、查询类型一次收齐），字段多或要自由填写时用它；只需要选一个答案时用 send_question。",
-  "字段表：title 是卡片标题；fields 每项含 key（提交值里的键名，字母开头、整表唯一，起名用下游参数名）、label（给人看的标签）、type（text 文本 / select 单选 / multi_select 多选）。select 和 multi_select 必须给 options（{label, value} 或纯字符串数组，label=value）；required 的项没填不能提交；default 是没选/没填时的提交值（文本框会预填，单选多选在提交时补上）。一次最多 10 个字段。",
+  "字段表：title 是卡片标题；fields 每项含 key（提交值里的键名，字母开头、整表唯一，起名用下游参数名）、label（给人看的标签）、type（text 文本 / select 单选 / multi_select 多选）。text 字段可加 multiline=true 用多行文本框（回车换行，适合整段粘贴多行内容，提交值带换行符）；select 和 multi_select 必须给 options（{label, value} 或纯字符串数组，label=value）；required 的项没填不能提交；default 是没选/没填时的提交值（文本框会预填，单选多选在提交时补上）。一次最多 10 个字段。",
   "默认只有本轮发言人本人和管理员能提交这张表（群里别人点了只会收到提示）；要在群里收集所有人的填写时传 submit_by_anyone=true。",
   `发出后默认原地等用户提交（最多 wait_seconds 秒，默认 ${QUESTION_WAIT_DEFAULT_SECONDS}，上限 ${QUESTION_WAIT_MAX_SECONDS}，引擎单次调用超时会自动收紧）：提交后答案就是本次调用的返回（含逐项「标签：值」和一行按 key 的参数 JSON），你接着往下做。用户改打字回复，这张表关闭，打字内容下一轮交给你；到点没交仍然有效。wait_seconds=0 或独立定时任务不等待：提交后答案在本轮结束后作为一条消息交给你。应用内对话暂不支持表单卡（会直接报错让你改用 send_question）；微信无卡时降级为文本，用户打字回复。`,
 ].join("\n");
@@ -5798,6 +5798,7 @@ function registerFormOutboundTool(s: McpServer): void {
         label: z.string().describe("给填写人看的字段标签"),
         type: z.enum(["text", "select", "multi_select"]).describe("text=文本框，select=单选下拉，multi_select=多选下拉"),
         required: z.boolean().optional().describe("true=必填，没填不能提交"),
+        multiline: z.boolean().optional().describe("仅 text 字段：true=多行文本框（回车换行，可整段粘贴多行内容）"),
         placeholder: z.string().optional().describe("输入框占位提示"),
         default: z.string().optional().describe("默认值：文本框预填该值；单选/多选是没选时的提交值（须为 options 里的某个 value）"),
         options: z.array(z.union([z.string(), z.object({ label: z.string(), value: z.string() })])).min(1).max(GENERIC_FORM_MAX_OPTIONS).optional().describe("select/multi_select 的选项，每项 {label, value} 或纯字符串（label=value）；最多 20 个"),

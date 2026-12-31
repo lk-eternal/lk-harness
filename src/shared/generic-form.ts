@@ -16,6 +16,8 @@ export interface GenericFormField {
   label: string
   type: GenericFormFieldType
   required?: boolean
+  /** 仅 text：true = 多行文本框（回车换行，可整段粘贴多行内容） */
+  multiline?: boolean
   placeholder?: string
   /** 文本框的预填值；单选的默认选中项写 value */
   default?: string
@@ -37,6 +39,7 @@ export interface GenericFormFieldInput {
   label?: string
   type?: string
   required?: boolean
+  multiline?: unknown
   placeholder?: string
   default?: string
   options?: Array<string | { label?: string; value?: string }>
@@ -85,6 +88,10 @@ export function normalizeGenericFormSpec(input: {
     if (raw.required === true) field.required = true
     if (typeof raw.placeholder === "string" && raw.placeholder.trim()) field.placeholder = raw.placeholder.trim().slice(0, 100)
     if (typeof raw.default === "string" && raw.default) field.default = raw.default
+    if (raw.multiline === true) {
+      if (type !== "text") return { ok: false, error: `${at}（${label}）的 multiline 只有 text 字段可以设` }
+      field.multiline = true
+    }
 
     if (type === "text") {
       if (Array.isArray(raw.options) && raw.options.length > 0) {

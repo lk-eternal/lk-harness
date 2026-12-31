@@ -47,7 +47,7 @@ export const BUILTIN_MCP_TOOL_DOCS: Record<string, Record<string, BuiltinToolDoc
       summary: "发一张通用表单卡让用户一次填多项（仅飞书群聊/私聊有卡，应用内不支持，微信降级为文本）。适合一次收集多个结构化参数；只选一个答案时用 send_question。",
       params: [
         { name: "title", required: true, type: "string", description: "表单卡标题，如「表单查询」" },
-        { name: "fields", required: true, type: "{ key, label, type, required?, placeholder?, default?, options? }[]", description: "字段表（最多 10 个）：key 是提交值里的键名（字母开头、整表唯一）；type=text 文本框 / select 单选下拉 / multi_select 多选下拉；required=true 必填；options 给单选多选用，每项 {label, value} 或纯字符串" },
+        { name: "fields", required: true, type: "{ key, label, type, required?, multiline?, placeholder?, default?, options? }[]", description: "字段表（最多 10 个）：key 是提交值里的键名（字母开头、整表唯一）；type=text 文本框 / select 单选下拉 / multi_select 多选下拉；text 字段 multiline=true 为多行文本框（回车换行）；required=true 必填；options 给单选多选用，每项 {label, value} 或纯字符串" },
         { name: "submit_label", type: "string", description: "提交按钮文字，缺省「提交」" },
         { name: "submit_by_anyone", type: "boolean", description: "true=群里任何人能提交；缺省只有本轮发言人本人和管理员能提交" },
         { name: "wait_seconds", type: "number", description: "发完默认原地等用户提交（默认 180、上限 240，引擎超时会自动收紧）：提交后答案（逐项标签：值 + 按 key 的参数 JSON）就是本次返回；0 = 不等，答案在本轮结束后作为消息交给你" },
