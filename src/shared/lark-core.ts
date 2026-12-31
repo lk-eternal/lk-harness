@@ -2780,7 +2780,15 @@ export class LarkSender {
               switch (el.tag) {
                 case "text": if (el.text) segs.push(el.text); break;
                 case "a": if (el.text) segs.push(el.href ? `${el.text}(${el.href})` : el.text); break;
-                case "at": if (el.user_name) segs.push(`@${el.user_name}`); break;
+                case "at": {
+                  // 图文混排的 @ 元素自带用户 id：保留成带 id 的 at 标签，由下游按 id 对回 mentions。
+                  // 只剩名字对不上占位符，指令识别（@机器人 /f …）就认不出来，@ 的是谁也标不准。
+                  const atUserId = String(el.user_id ?? el.user_open_id ?? "");
+                  if (atUserId === "all") segs.push("<at id=all></at>");
+                  else if (atUserId) segs.push(`<at user_id="${atUserId}">${el.user_name ?? ""}</at>`);
+                  else if (el.user_name) segs.push(`@${el.user_name}`);
+                  break;
+                }
                 case "img":
                   if (el.image_key) { result.imageKeys.push({ messageId, imageKey: el.image_key }); segs.push("[图片]"); }
                   break;

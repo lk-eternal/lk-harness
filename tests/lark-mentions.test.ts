@@ -9,7 +9,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { COMMANDS } from "../src/shared/command-catalog.js"
-import type { LarkMention } from "../src/shared/lark-core.js"
+import { LarkSender, type LarkMention } from "../src/shared/lark-core.js"
 import { SELF_MENTION_NOTE, bindCardAtTags, resolveInboundTexts, resolveMentionTags } from "../src/shared/lark-mentions.js"
 
 const SELF = "ou_self_bot"
@@ -221,6 +221,39 @@ describe("bindCardAtTags：卡片里的 <at id=…> 还原", () => {
   })
 })
 
+describe("图文混排消息：解析保留 id、绑定回占位符后认得出指令", () => {
+  const postText = (elements: unknown[]): string =>
+    LarkSender.parseMessageContent("om_post", "post", JSON.stringify({ zh_cn: { content: [elements] } })).text
+
+  it("带图 /f：@机器人被剥掉认出指令，给 Agent 的那份标明 @ 的是自己", () => {
+    const raw = postText([
+      { tag: "at", user_id: SELF, user_name: "安若流年" },
+      { tag: "text", text: " /f 为什么是直接commit的？" },
+      { tag: "img", image_key: "img_v1" },
+    ])
+    const mentions = [self("@_user_1", "安若流年")]
+    const body = resolveInboundTexts(bindCardAtTags(raw, mentions), mentions, SELF, "group")
+    expect(isCommand(body.command)).toBe(true)
+    expect(body.command).toBe("/f 为什么是直接commit的？[图片]")
+    expect(body.agent).toBe("@安若流年(你自己) /f 为什么是直接commit的？[图片]")
+  })
+
+  it("@别人时给 Agent 的那份带上 open_id，@所有人整段删掉", () => {
+    const rawOther = postText([
+      { tag: "at", user_id: "ou_a", user_name: "安若" },
+      { tag: "text", text: " 你好" },
+    ])
+    const mentionsOther = [other("@_user_1", "ou_a", "安若")]
+    expect(resolveInboundTexts(bindCardAtTags(rawOther, mentionsOther), mentionsOther, SELF, "group").agent).toBe("@安若(open_id=ou_a) 你好")
+    const rawAll = postText([
+      { tag: "at", user_id: "all", user_name: "所有人" },
+      { tag: "text", text: " 今晚发布" },
+    ])
+    const mentionsAll = [all()]
+    expect(resolveInboundTexts(bindCardAtTags(rawAll, mentionsAll), mentionsAll, SELF, "group").command).toBe("今晚发布")
+  })
+})
+
 /**
  * daemon 的状态是模块级的、没法在单测里直接跑，这里把接线钉住：
  * 指令识别、建项草稿、管理指令判断用剥掉 @ 的那份；入队给 Agent 的用保留 @ 的那份。
@@ -240,7 +273,7 @@ describe("daemon 接线", () => {
   it("从共享模块拿两份文本，daemon 里不再留一份自己的 resolveMentionTags", () => {
     expect(src).toContain('from "./shared/lark-mentions.js"')
     expect(src).not.toMatch(/function resolveMentionTags\(/)
-    expect(feishu).toMatch(/const \{ command: cleanText, agent: agentText \} = resolveInboundTexts\(text, ev\.mentions, rt\.botOpenId, chatType\)/)
+    expect(feishu).toMatch(/const \{ command: cleanText, agent: agentText \} = resolveInboundTexts\(bindCardAtTags\(text, ev\.mentions\), ev\.mentions, rt\.botOpenId, chatType\)/)
   })
 
   it("文本消息：指令、建项草稿、管理指令判断都用 cleanText；入队给 Agent 的是 agentText", () => {
@@ -253,7 +286,7 @@ describe("daemon 接线", () => {
 
   it("非文本消息（富文本、卡片、带图指令）：同样 command 判指令、agent 入队，兜底也入 agentText", () => {
     expect(feishu).toMatch(/const raw = result \|\| text;/)
-    expect(feishu).toMatch(/resolveInboundTexts\(messageType === "interactive" \? bindCardAtTags\(raw, ev\.mentions\) : raw, ev\.mentions, rt\.botOpenId, chatType\)/)
+    expect(feishu).toMatch(/resolveInboundTexts\(bindCardAtTags\(raw, ev\.mentions\), ev\.mentions, rt\.botOpenId, chatType\)/)
     expect(feishu).toMatch(/isCommand\(body\.command\)/)
     expect(feishu).toMatch(/handleCommand\(body\.command, messageId, chatKey/)
     expect(feishu).toMatch(/enqueue\(body\.agent\)/)

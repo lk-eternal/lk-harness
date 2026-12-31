@@ -1900,8 +1900,9 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
 
     // 两份文本：cleanText 剥掉 @ 自己——指令识别（含 p2p 里 @_user_1 /p 这种）、建项草稿、日志、判空都用它，
     // 否则 isCommand 认不出「@机器人 /p use xxx」；agentText 给 Agent 看，群聊里保留 @ 自己，
-    // 让它知道这条消息点名了谁、其中有没有自己（只 @ 了机器人、正文为空时仍是空串，交给 pushMessage 的兜底）
-    const { command: cleanText, agent: agentText } = resolveInboundTexts(text, ev.mentions, rt.botOpenId, chatType);
+    // 让它知道这条消息点名了谁、其中有没有自己（只 @ 了机器人、正文为空时仍是空串，交给 pushMessage 的兜底）。
+    // 图文混排的 @ 在解析后是带用户 id 的 at 标签（纯文本是 @_user_N 占位符），先 bindCardAtTags 按 id 对回占位符。
+    const { command: cleanText, agent: agentText } = resolveInboundTexts(bindCardAtTags(text, ev.mentions), ev.mentions, rt.botOpenId, chatType);
 
     // 入口准入：其他人私聊 / 群聊没开放的，这里直接丢掉（不入队、不起 Agent）。
     // 例外：主用户在还没开通的群里发 /group，那是开通这个群的唯一入口。
@@ -1970,7 +1971,7 @@ export async function startFeishuChannel(rt: ChannelRuntime): Promise<void> {
         .then((result) => {
           // 其他机器人发来的卡片，@ 是 <at id=…></at>（名字空、id 是对方应用视角的），先对到事件的 mentions 再统一还原
           const raw = result || text;
-          const body = resolveInboundTexts(messageType === "interactive" ? bindCardAtTags(raw, ev.mentions) : raw, ev.mentions, rt.botOpenId, chatType);
+          const body = resolveInboundTexts(bindCardAtTags(raw, ev.mentions), ev.mentions, rt.botOpenId, chatType);
           if (isCommand(body.command)) {
             handleCommand(body.command, messageId, chatKey, chatType, undefined, senderOpenId).catch((e: any) =>
               log("ERROR", `指令处理失败: ${e?.message ?? e}`),
